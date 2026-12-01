@@ -145,6 +145,10 @@ public static class BoxGridRenderer
         WellLayer? wellLayer = null)
     {
         var front = carriedGroup > 0 ? viewModel.MarkedSummaries(CarriedGroupShown) : null;
+        // A ROM hack's own species wear its game's box icons when the save has a linked ROM
+        // (never read mid-write: the session is only looked at while nothing is being written).
+        if (!viewModel.IsBusy)
+            Services.SaveRomIcons.Attach(viewModel.VisibleSlots.Append(viewModel.CarriedSummary).Concat(front ?? []), invalidate);
         var scene = new StorageScene(
             viewModel.VisibleSlots,
             viewModel.SelectedSlot,

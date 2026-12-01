@@ -66,6 +66,13 @@ public sealed class RomNames(ISaveFileAccess files, JsonRomLinkStore links)
     /// <summary>True when these bytes are a Gen 3 GBA record a ROM could name.</summary>
     public static bool CanName(SlotExport export) => EntityBytes.RawGen3(export.Data, export.Format) is not null;
 
+    /// <summary>The ROM as already read this run, without reading it: false when it has not been
+    /// read yet; true with null when reading it failed.</summary>
+    public bool TryLoaded(string romDocumentId, out RomInfo? info)
+    {
+        lock (_gate) return _loaded.TryGetValue(romDocumentId, out info);
+    }
+
     /// <summary>Reads a ROM once (cached for the run; <paramref name="refresh"/> reads it again).
     /// Null when it cannot be read: moved, deleted or no longer granted.</summary>
     public async Task<RomInfo?> ReadAsync(string romDocumentId, bool refresh = false)
