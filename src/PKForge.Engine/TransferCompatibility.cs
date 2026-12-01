@@ -21,6 +21,13 @@ public static class TransferCompatibility
     {
         ArgumentNullException.ThrowIfNull(entityBytes);
         var context = Enum.TryParse<EntityContext>(targetFormat, out var parsed) ? parsed : EntityContext.None;
+        // A sealed record only ever goes back to its own hack, unchanged, into an empty box slot.
+        if (Expansion.ExpansionEntity.Recognize(format) is { } sealedFormat)
+        {
+            var hack = Expansion.ExpansionEntity.GameName(sealedFormat);
+            return $"{nickname} cannot go to {targetLabel}. It is stored exactly as {hack} keeps it, " +
+                   $"so only a {hack} save can take it back, into an empty box slot.";
+        }
         var entity = EntityBytes.Parse(entityBytes, format, context);
         if ((entity is null || entity.Species == 0) && RadicalRed.CfruEntity.Recognize(format) is { } cfru)
             return $"{nickname} cannot go to {targetLabel}. " + (RadicalRed.CfruEntity.Pk3Refusal(entityBytes, cfru) is { } why

@@ -50,6 +50,14 @@ public static partial class EntityBytes
     /// <summary>CFRU hack formats (<see cref="CfruEntity"/>): the game's own compact record, no PKHeX type.</summary>
     private static readonly HashSet<string> Native = new(CfruEntity.Formats, StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>Sealed ROM-hack records (<see cref="Expansion.ExpansionEntity"/>): kept by the Bank
+    /// as exact bytes for their own hack only. No PKHeX type ever reads them.</summary>
+    private static readonly HashSet<string> Sealed = new(Expansion.ExpansionEntity.Formats, StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>True when <paramref name="format"/> names a sealed record: storage only, never
+    /// converted, edited or sent to another game.</summary>
+    public static bool IsSealed(string? format) => Normalize(format) is { } name && Sealed.Contains(name);
+
     /// <summary>The format name recorded for <paramref name="pk"/> ("PB8", "PK6", ...).</summary>
     public static string FormatOf(PKM pk) => pk.GetType().Name;
 
@@ -61,11 +69,12 @@ public static partial class EntityBytes
     {
         if (string.IsNullOrWhiteSpace(format)) return null;
         var name = format.Trim();
-        if (!Direct.ContainsKey(name) && !ByContent.Contains(name) && !Native.Contains(name))
+        if (!Direct.ContainsKey(name) && !ByContent.Contains(name) && !Native.Contains(name) && !Sealed.Contains(name))
             name = Path.GetExtension(name).TrimStart('.');
         if (Direct.ContainsKey(name)) return Direct.Keys.First(k => k.Equals(name, StringComparison.OrdinalIgnoreCase));
         if (ByContent.Contains(name)) return ByContent.First(k => k.Equals(name, StringComparison.OrdinalIgnoreCase));
-        return Native.TryGetValue(name, out var native) ? native : null;
+        if (Native.TryGetValue(name, out var native)) return native;
+        return Sealed.TryGetValue(name, out var sealedFormat) ? sealedFormat : null;
     }
 
     /// <summary>The context a format belongs to (None when unknown or context-free).</summary>
@@ -75,7 +84,9 @@ public static partial class EntityBytes
     /// <summary>The ROM hack whose own record <paramref name="format"/> names ("Radical Red"),
     /// or null for a PKHeX format. Only that game can edit or take back such a record exactly.</summary>
     public static string? RomHackGame(string? format) =>
-        CfruEntity.Recognize(format) is { } cfru ? CfruEntity.GameName(cfru) : null;
+        CfruEntity.Recognize(format) is { } cfru ? CfruEntity.GameName(cfru)
+        : Expansion.ExpansionEntity.Recognize(format) is { } expansion ? Expansion.ExpansionEntity.GameName(expansion)
+        : null;
 
     /// <summary>
     /// Egg flag, gender, ball and held item of stored bytes, for sorting and filtering: a ROM
@@ -86,6 +97,8 @@ public static partial class EntityBytes
     {
         if (CfruEntity.Recognize(entry.Info.Format) is { } cfru)
             return CfruEntity.Facts(bytes, cfru);
+        if (Expansion.ExpansionEntity.Recognize(entry.Info.Format) is { } expansion)
+            return Expansion.ExpansionEntity.Facts(bytes, expansion);
         return Parse(entry, bytes) is { } pk ? (pk.IsEgg, pk.Gender, pk.Ball, pk.HeldItem) : null;
     }
 
@@ -102,6 +115,10 @@ public static partial class EntityBytes
     {
         ArgumentNullException.ThrowIfNull(bytes);
         var name = Normalize(format);
+        // A sealed record has no PKHeX reading at all: guessing one (an 80-byte record looks
+        // like a PK3) would let it reach editors, legality and other games as something else.
+        if (name is not null && Sealed.Contains(name))
+            return null;
         if (name is not null && Native.Contains(name))
             return CfruEntity.ToPk3(bytes, name); // another game's view; the hack itself imports the bytes as they are
         var hint = name is not null && Direct.TryGetValue(name, out var direct) ? direct.Context : prefer;

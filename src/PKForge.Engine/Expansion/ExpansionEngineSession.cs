@@ -656,8 +656,57 @@ internal sealed class ExpansionEngineSession : ISaveEngineSession
     public void SwapBoxes(int a, int b) => throw NotYet("Box swapping");
     public void DeleteBox(int box) => throw NotYet("Box management");
 
-    public SlotExport ExportSlot(int box, int slot) => throw NotYet("Entity export");
-    public bool ImportSlot(int box, int slot, byte[] fileBytes, string? format = null) => throw NotYet("Entity import");
+    /// <summary>The sealed format of this hack's own records (see <see cref="ExpansionEntity"/>).</summary>
+    internal string EntityFormat => ExpansionEntity.FormatOf(_profile);
+
+    /// <summary>
+    /// The boxed record exactly as the save stores it, for the Bank. A party Pokémon gives the
+    /// first 80 bytes of its record, which is its boxed record byte for byte (the game's own
+    /// deposit copies the same bytes); the party-only tail (status, level, stats, HP) is the
+    /// game's to recompute when it is withdrawn.
+    /// </summary>
+    public SlotExport ExportSlot(int box, int slot)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        var mon = TryMon(box, slot);
+        if (mon is null || mon.IsEmpty)
+            throw new InvalidOperationException("That slot is empty.");
+        if (!mon.LooksValid)
+            throw new InvalidOperationException("That Pokémon's data does not check out, so it was not exported.");
+        var bytes = mon.RawRecord().AsSpan(0, _profile.BoxMonSize).ToArray();
+        var name = string.Concat(_tables.SpeciesName(mon.Species).Select(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or ' ' ? c : '_'));
+        return new SlotExport(bytes, $"{name}.{EntityFormat.ToLowerInvariant()}", EntityFormat);
+    }
+
+    /// <summary>
+    /// Takes back this hack's own sealed records only, byte for byte, into an empty box slot.
+    /// The party is refused: the game builds a party Pokémon's stats itself on withdrawal.
+    /// Any other format stays unsupported.
+    /// </summary>
+    public bool ImportSlot(int box, int slot, byte[] fileBytes, string? format = null)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        ArgumentNullException.ThrowIfNull(fileBytes);
+        if (EntityBytes.Normalize(format) != EntityFormat)
+        {
+            // Another hack's sealed record: a plain refusal, which the transfer explains.
+            if (ExpansionEntity.Recognize(format) is not null)
+                return false;
+            throw NotYet("Entity import");
+        }
+        if (box == -1 || fileBytes.Length != _profile.BoxMonSize)
+            return false;
+        if (ResolveBoxSlot(box, slot) is not { } offset)
+            return false;
+        if (TryMon(box, slot) is not { IsEmpty: true })
+            return false; // an arrival never replaces what a slot holds
+        var incoming = new ExpansionMon(fileBytes.ToArray(), 0, false, _tables, _profile.Codec);
+        if (incoming.IsEmpty || !incoming.LooksValid)
+            return false;
+        fileBytes.CopyTo(_storage, offset);
+        CommitStorageRange(offset, _profile.BoxMonSize);
+        return true;
+    }
 
     // ── Bag ──
 

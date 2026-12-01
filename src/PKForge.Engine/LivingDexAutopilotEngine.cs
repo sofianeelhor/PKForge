@@ -122,7 +122,8 @@ public static class LivingDexSources
 
     public static LivingDexSource FromBank(IBankService bank) => new(
         LivingDexPlanner.BankId, "Bank", LivingDexSourceKind.Bank, 0, CollectionDex.MaxSpecies,
-        [.. bank.GetAll().Where(e => e.Info.Species > 0).Select(e => new LivingDexHolding(
+        // Sealed ROM-hack records are storage for their own hack only: never planned anywhere.
+        [.. bank.GetAll().Where(e => e.Info.Species > 0 && !EntityBytes.IsSealed(e.Info.Format)).Select(e => new LivingDexHolding(
             e.Info.Species, e.Info.Form, e.Info.Shiny, e.Box, e.Slot, e.Info.Generation, BankId: e.Id, Nickname: e.Info.Nickname))],
         BoxCount: bank.BoxCount);
 }

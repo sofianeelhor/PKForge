@@ -74,6 +74,7 @@ public sealed class TransferPreviewService
                 return null;
             var own = EntityBytes.Normalize(format) is { } normalized
                 && (scratch is CfruEngineSession cfru ? cfru.EntityFormat == normalized
+                    : scratch is Expansion.ExpansionEngineSession expansion ? expansion.EntityFormat == normalized
                     : scratch is Unbound.UnboundEngineSession && normalized == CfruEntity.Unbound);
             // A Pokémon from another game may lose an ability the hack does not give its species.
             IReadOnlyList<string> adjustments = !own && EntityBytes.Parse(entityBytes, format) is { } incoming
