@@ -102,6 +102,26 @@ public static partial class EntityBytes
         return Parse(entry, bytes) is { } pk ? (pk.IsEgg, pk.Gender, pk.Ball, pk.HeldItem) : null;
     }
 
+    /// <summary>
+    /// The raw species id a Gen 3 GBA game's own tables index a record by (the hack's numbering,
+    /// not the national dex) and the record's stored nickname field: a sealed expansion record and
+    /// a CFRU record through their own layouts, a PK3 by its internal id. Null for anything else
+    /// (GameCube records included) or unreadable bytes. The id is what to look up in the ROM the
+    /// record came from (see <see cref="Roms.Gen3SpeciesNameTable"/>); the nickname field holds
+    /// that same name unless the Pokémon was renamed, which proves the lookup.
+    /// </summary>
+    public static (int Species, string Nickname)? RawGen3(byte[] bytes, string? format)
+    {
+        ArgumentNullException.ThrowIfNull(bytes);
+        if (Expansion.ExpansionEntity.Recognize(format) is { } expansion)
+            return Expansion.ExpansionEntity.RawSpecies(bytes, expansion);
+        if (CfruEntity.Recognize(format) is { } cfru)
+            return CfruEntity.RawSpecies(bytes, cfru);
+        return Parse(bytes, format) is PK3 { ChecksumValid: true } pk && pk.SpeciesInternal != 0
+            ? (pk.SpeciesInternal, pk.Nickname)
+            : null;
+    }
+
     /// <summary>Parses a bank entry's bytes as the format recorded at deposit.</summary>
     public static PKM? Parse(BankEntry entry, byte[] bytes) => Parse(bytes, entry.Info.Format);
 

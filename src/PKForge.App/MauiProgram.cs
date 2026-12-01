@@ -75,6 +75,10 @@ public static class MauiProgram
             new FileCustomGameArtStore(Path.Combine(FileSystem.AppDataDirectory, CustomGameArt.Folder)));
         builder.Services.AddSingleton<ISaveIdentityStore>(_ =>
             new JsonSaveIdentityStore(Path.Combine(FileSystem.AppDataDirectory, "save-identities.json")));
+        // Which ROM belongs to which save, so the Bank can show a Gen 3 game's own species names.
+        builder.Services.AddSingleton(_ =>
+            new JsonRomLinkStore(Path.Combine(FileSystem.AppDataDirectory, "rom-links.json")));
+        builder.Services.AddSingleton<Services.RomNames>();
         builder.Services.AddSingleton<ISaveSessionService>(sp => new SaveSessionService(
             sp.GetRequiredService<ISaveFileAccess>(), sp.GetRequiredService<ISaveEngine>(),
             sp.GetRequiredService<ISaveIdentityStore>()));

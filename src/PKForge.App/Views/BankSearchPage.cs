@@ -558,7 +558,7 @@ public sealed class BankSearchPage : IPadPagingHandler
             return;
         }
         var entry = EntryAt(_page * PageSize + _cursor);
-        var name = SpeciesName(entry.Info.Species);
+        var name = _facts.SpeciesName(entry.Info);
         var nickname = string.Equals(entry.Info.Nickname, name, StringComparison.OrdinalIgnoreCase)
             ? ""
             : $" “{entry.Info.Nickname}”";

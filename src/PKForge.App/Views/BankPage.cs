@@ -775,7 +775,7 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
 
     private string Describe(BankEntry entry)
     {
-        var species = _facts.SpeciesName(entry.Info.Species);
+        var species = _facts.SpeciesName(entry.Info);
         var nickname = BankFilter.IsDefaultNamed(entry.Info.Nickname, species) ? "" : $" “{entry.Info.Nickname}”";
         return $"#{entry.Info.Species:000} {species}{nickname} Lv.{entry.Info.Level} · Gen {entry.Info.Generation} · {entry.Info.SourceName}";
     }
@@ -2147,8 +2147,11 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
 
         var info = entry.Info;
         var summary = _panelSummary is { } loaded && _panelFor == entry.Id ? loaded : null;
-        var species = summary?.SpeciesName
-            ?? ((uint)info.Species < (uint)_data.SpeciesNames.Count ? _data.SpeciesNames[info.Species] : $"#{info.Species}");
+        var national = (uint)info.Species < (uint)_data.SpeciesNames.Count ? _data.SpeciesNames[info.Species] : $"#{info.Species}";
+        // The name its own game gives it (read from the ROM at deposit) wins over any national guess.
+        var species = info.Rom?.SpeciesName is { Length: > 0 } inGame ? inGame : summary?.SpeciesName ?? national;
+        // A species its game names differently is not the national one: no Pokédex entry fits it.
+        var ownSpecies = !string.Equals(species, national, StringComparison.OrdinalIgnoreCase) && info.Rom?.SpeciesName is { Length: > 0 };
         var name = summary?.DisplayName ?? (string.IsNullOrWhiteSpace(info.Nickname) ? species : info.Nickname);
         SKColor? accent = summary?.Types is { Count: > 0 } types ? InfoKit.TypeColor(types[0]).ToSKColor() : null;
 
@@ -2166,7 +2169,7 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
 
         // The Pokédex entry card along the bottom, as tall as its text.
         const float dexText = 28;
-        var (dexLines, version) = DexEntryLines(entry.Id, info.Species, dexText, width - 100);
+        var (dexLines, version) = ownSpecies ? (new List<string>(), "") : DexEntryLines(entry.Id, info.Species, dexText, width - 100);
         var dexHeight = dexLines.Count == 0 ? 0 : 40 + dexLines.Count * SummaryInk.Leading(dexText);
         var dexTop = height - 24 - dexHeight;
 

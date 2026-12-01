@@ -38,6 +38,7 @@ public static class SaveIdentitySheet
         options.Add(new PadOption(ColorOption, Glyph: "●", Accent: SaveColors.For(resolved?.ColorKey, save.Generation),
             Detail: "The colour of this save's cartridge on the Home shelf."));
         if (guess is not null) options.Add(new PadOption(GameOption, IconPath: "game", Detail: "Say which game this is, or which game a ROM hack is built on."));
+        if (RomLinkFlow.Applies(save)) options.Add(new PadOption(RomLinkFlow.MenuOption, IconPath: "file", Detail: RomLinkFlow.MenuDetail(save)));
         options.Add(new PadOption(ArtOption, Glyph: "▣", Detail: ArtStore?.HasAny(save.CustomArtKey ?? "") == true
             ? "Your own images are set. Change or reset them."
             : "Use your own cartridge art, logo and banner for this game."));
@@ -68,6 +69,9 @@ public static class SaveIdentitySheet
                 return false;
             case ArtOption:
                 await GameArtAsync(host, store, current, save);
+                return false;
+            case RomLinkFlow.MenuOption:
+                await RomLinkFlow.ManageAsync(host, save);
                 return false;
             case RomHackNotice.EditOption when flaggedHack:
                 if (await PadMenu.ConfirmAsync(host, RomHackNotice.Title, RomHackNotice.Warning, RomHackNotice.EditOption))

@@ -22,6 +22,8 @@ public sealed class AndroidEmulatorScanner(ISaveEngine engine) : IIncrementalEmu
         public EmulatorKind Kind;
         /// <summary>Names in the folder currently being walked, for ROM-name hints.</summary>
         public IReadOnlyList<string>? Siblings;
+        /// <summary>The same files' document ids by name, so a ROM beside a save can be opened later.</summary>
+        public IReadOnlyDictionary<string, string>? SiblingDocIds;
         /// <summary>The linked folder's document id: a save's path is judged from here down.</summary>
         public string RootDocId = "";
         public readonly List<string> Rejected = [];
@@ -237,6 +239,7 @@ public sealed class AndroidEmulatorScanner(ISaveEngine engine) : IIncrementalEmu
         if (savesDirs.Length > 0)
         {
             state.Siblings = rootChildren.Where(x => !x.IsDirectory).Select(x => x.Name).ToArray();
+            state.SiblingDocIds = DocIdsByName(rootChildren);
             foreach (var file in rootChildren.Where(x => !x.IsDirectory))
                 OnFile(file);
             foreach (var savesDir in savesDirs)
@@ -399,6 +402,10 @@ public sealed class AndroidEmulatorScanner(ISaveEngine engine) : IIncrementalEmu
 
             // The label comes from the bytes alone; the save/ROM name is only a Rename prefill.
             var romName = EmulatorSaveHeuristics.FindSiblingRom(child.Name, state.Siblings);
+            // The ROM's own document, so the Bank can read the game's species names from it later.
+            var romDocumentId = romName is not null && state.SiblingDocIds?.TryGetValue(romName, out var romDocId) == true
+                ? DocumentsContract.BuildDocumentUriUsingTree(treeUri, romDocId)?.ToString()
+                : null;
             var guess = SaveIdentityRules.Guess(description.GameName, description.Generation, child.Name, romName, gameLabel);
             state.Trace($"IDENTITY label={guess.Label} family={guess.Family} format={guess.Format} language={description.Language ?? "-"} rom={romName ?? "-"}");
             var detected = new DetectedSave(
@@ -416,7 +423,8 @@ public sealed class AndroidEmulatorScanner(ISaveEngine engine) : IIncrementalEmu
                 EmulatorSaveHeuristics.FolderHint(child.DocId),
                 Language: description.Language,
                 IsCopy: isCopy,
-                TrainerId: description.TrainerId);
+                TrainerId: description.TrainerId,
+                RomDocumentId: romDocumentId);
             ScanCache.Store(cacheKey, modifiedTicks, detected);
             return detected;
         }
@@ -467,7 +475,7 @@ public sealed class AndroidEmulatorScanner(ISaveEngine engine) : IIncrementalEmu
     {
         // Detection support can expand between releases. Keep cached negative
         // results versioned so a newly supported save is always retried once.
-        private const string Key = "scan_cache_v7"; // v7: Elite Redux saves are read (v6 cached them as rejected)
+        private const string Key = "scan_cache_v8"; // v8: saves remember the ROM beside them (RomDocumentId); v7: Elite Redux saves are read
         private const int MaxEntries = 512;
         private static Dictionary<string, CacheEntry>? _entries;
         private static readonly Lock Gate = new();
@@ -530,6 +538,12 @@ public sealed class AndroidEmulatorScanner(ISaveEngine engine) : IIncrementalEmu
         }
     }
 
+    /// <summary>The files of one folder listing by name (the first of any duplicate name wins).</summary>
+    private static IReadOnlyDictionary<string, string> DocIdsByName(IEnumerable<ChildDocument> children) =>
+        children.Where(x => !x.IsDirectory)
+            .GroupBy(x => x.Name, StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => g.First().DocId, StringComparer.Ordinal);
+
     private void FindFilesRecursive(AndroidUri treeUri, string parentDocId, int maxDepth,
         CancellationToken cancellationToken, Action<ChildDocument> onFile, ScanState state,
         bool diagnostic = false)
@@ -541,6 +555,7 @@ public sealed class AndroidEmulatorScanner(ISaveEngine engine) : IIncrementalEmu
         }
         var children = ListChildren(treeUri, parentDocId);
         var siblings = children.Where(x => !x.IsDirectory).Select(x => x.Name).ToArray();
+        var siblingDocIds = DocIdsByName(children);
         if (diagnostic) state.Trace($"WALK depthRemaining={maxDepth} parent={parentDocId} children={children.Count}");
         foreach (var child in children)
         {
@@ -558,6 +573,7 @@ public sealed class AndroidEmulatorScanner(ISaveEngine engine) : IIncrementalEmu
             else
             {
                 state.Siblings = siblings;
+                state.SiblingDocIds = siblingDocIds;
                 onFile(child);
             }
         }

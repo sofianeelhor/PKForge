@@ -22,6 +22,9 @@ public sealed class BankFacts(IBankService bank, IGameDataService data) : IBankF
     public string SpeciesName(int species) =>
         species >= 0 && species < data.SpeciesNames.Count ? data.SpeciesNames[species] : "";
 
+    /// <summary>The entry's species name: its own game's, read from the ROM at deposit, else the national one.</summary>
+    public string SpeciesName(BankEntryInfo info) => info.SpeciesNameOr(SpeciesName(info.Species));
+
     /// <summary>True while the stored mon is an unhatched egg. The index keeps no egg flag
     /// (the bytes are authoritative), so this is the one filter fact worth a file read.</summary>
     public bool IsEgg(BankEntry entry) => Probe(entry).IsEgg;

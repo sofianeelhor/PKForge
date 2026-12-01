@@ -51,8 +51,11 @@ public sealed record DetectedSave(
     ResolvedSaveIdentity? Identity = null,
     string? Language = null,
     bool IsCopy = false,
-    int? TrainerId = null)
+    int? TrainerId = null,
+    string? RomDocumentId = null)
 {
+    // RomDocumentId: the ROM beside the save (RomFileName), openable through the same folder
+    // grant; the Bank reads the game's own species names from it (Gen 3).
     // IsCopy: found in a backup or hidden folder, or named as a backup (see SaveNoise). It
     // starts in Hidden saves rather than on the shelf, until the player shows it.
 

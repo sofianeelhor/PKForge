@@ -84,6 +84,20 @@ internal static class CfruEntity
     }
 
     /// <summary>What the Bank shows for these bytes, or null when they are not a mon of that game.</summary>
+    /// <summary>The compact record's raw species id, as the hack numbers it, and its stored
+    /// nickname field; null when unreadable.</summary>
+    public static (int Species, string Nickname)? RawSpecies(byte[] bytes, string format)
+    {
+        if (bytes.Length != RadicalRedFormat.PcMonSize) return null;
+        if (format == Unbound)
+        {
+            var mon = new UnboundMon(bytes.ToArray(), 0, party: false);
+            return mon.LooksValid ? (mon.Species, mon.Nickname) : null;
+        }
+        var cfru = new RadicalRedMon(bytes.ToArray(), 0, false, DataOf(format));
+        return cfru.LooksValid ? (cfru.Species, cfru.Nickname) : null;
+    }
+
     public static BankEntryInfo? Describe(byte[] bytes, string format, string sourceName)
     {
         if (bytes.Length != RadicalRedFormat.PcMonSize) return null;

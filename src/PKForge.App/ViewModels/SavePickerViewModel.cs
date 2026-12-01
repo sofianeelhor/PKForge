@@ -616,6 +616,8 @@ public partial class SavePickerViewModel : ObservableObject
             var opening = _sessions.OpenAsync(new PickedDocument(save.DocumentId, save.EngineHint));
             PerfTrace.Log("open.ui-thread-blocked", syncWatch);
             await opening;
+            // A ROM found beside the save becomes its ROM, for the Bank's in-game names.
+            IPlatformApplication.Current?.Services.GetService<Services.RomNames>()?.RememberFound(save.DocumentId, save.RomDocumentId, save.RomFileName);
             syncWatch.Restart();
             _boxBrowser.RefreshFromCurrentSession();
             PerfTrace.Log("open.refresh-snapshot", syncWatch);

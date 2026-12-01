@@ -74,6 +74,11 @@ internal static class ExpansionEntity
         return new BankEntryInfo(species, 0, mon.IsShiny, nickname, mon.Level, 3, sourceName, name, 0, default(SpriteTraits));
     }
 
+    /// <summary>The record's raw species id, as the hack numbers it, and its stored nickname
+    /// field; null when unreadable.</summary>
+    public static (int Species, string Nickname)? RawSpecies(byte[] bytes, string format) =>
+        Recognize(format) is { } name && Read(bytes, name) is { } mon ? (mon.Species, mon.Nickname) : null;
+
     /// <summary>Egg flag, gender and ball for Bank sorting and filters; null when unreadable.</summary>
     public static (bool IsEgg, int Gender, int Ball, int HeldItem)? Facts(byte[] bytes, string format)
     {

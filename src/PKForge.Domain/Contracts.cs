@@ -279,10 +279,16 @@ public sealed record BankDeposit(byte[] Data, BankEntryInfo Info, int Box = -1, 
 /// Null only on entries from an index written before the field existed and not yet migrated
 /// (or whose format could not be proven); those fall back to PKHeX's heuristics.
 /// </param>
+/// <param name="Rom">The game a Gen 3 Pokémon came from, read from its save's ROM at deposit; null
+/// when no ROM was available. Its species name wins over the national one PKForge guesses.</param>
 public sealed record BankEntryInfo(
     int Species, int Form, bool Shiny, string Nickname, int Level, int Generation, string SourceName,
-    string? Format = null, int? HeldItem = null, SpriteTraits? Traits = null)
+    string? Format = null, int? HeldItem = null, SpriteTraits? Traits = null, RomOrigin? Rom = null)
 {
+    /// <summary>The species name to show: the one the Pokémon's own game gives it when its ROM
+    /// was read at deposit (a hack's fakemon included), else <paramref name="national"/>.</summary>
+    public string SpeciesNameOr(string national) => Rom?.SpeciesName is { Length: > 0 } inGame ? inGame : national;
+
     /// <summary>The sprite key of this entry. <see cref="Traits"/> (gender art, Alcremie sweet,
     /// cosplay) is null on entries indexed before the field existed until
     /// EntityBytes.MigrateSpriteTraits reads it from the stored bytes.</summary>
@@ -294,6 +300,17 @@ public sealed record BankEntryInfo(
     [System.Text.Json.Serialization.JsonIgnore]
     public bool HasItem => HeldItem is > 0;
 }
+
+/// <summary>
+/// Where a Gen 3 Pokémon came from, as read from the ROM of the save it left. A save names no ROM
+/// and hacks keep the retail header, so the ROM's SHA-1 is the only exact game id: every copy of
+/// one hack version hashes the same. <see cref="SpeciesName"/> is what that game calls the
+/// Pokémon's raw species id (a fakemon included); <see cref="NameMatchesNickname"/> is true when
+/// the Pokémon's nickname field, which the game fills with the species name unless renamed, says
+/// the same, proving the record was decoded and the name table found correctly.
+/// </summary>
+/// <param name="Title">The GBA header title, for display only ("MARIOMON 1.5"; most hacks keep the retail one).</param>
+public sealed record RomOrigin(string Sha1, string? Title, int RawSpecies, string? SpeciesName, bool NameMatchesNickname);
 
 public sealed record BankEntry(
     Guid Id, int Box, int Slot, BankEntryInfo Info, DateTimeOffset AddedUtc);
