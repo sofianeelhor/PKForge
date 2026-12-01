@@ -143,31 +143,31 @@ internal sealed class ExpansionMon
     {
         get
         {
+            // Gen 3 text ends at 0xFF only: 0x00 is the space character ("PIRANHA P."), so it
+            // must not end the name. A field padded with zeros instead of a terminator reads as
+            // trailing spaces, which are trimmed below.
             var bytes = new byte[12];
-            var count = 0;
-            var terminated = false;
             var first = Data.Slice(0x08, 10);
-            for (var i = 0; i < first.Length && count < bytes.Length; i++)
-            {
-                var value = first[i];
-                if (value is 0xFF or 0x00)
-                {
-                    terminated = true;
-                    break;
-                }
-                bytes[count++] = value;
-            }
-            // The 11th/12th characters only exist when the 10-byte field is full; a
-            // terminator inside it ends the string and the spare bits may hold stale data.
-            if (!terminated && KnowsLongNickname)
+            var end = first.IndexOf((byte)0xFF);
+            var text = end < 0 ? first : first[..end];
+            text.CopyTo(bytes);
+            var count = text.Length;
+            // The 11th/12th characters only exist when the 10-byte field is full of characters;
+            // a terminator inside it ends the string and the spare bits may hold stale data. A
+            // zero in the last byte is padding, not a 10th character, so it ends the name too.
+            if (end < 0 && first[^1] != 0x00 && KnowsLongNickname)
             {
                 var nickname11 = (byte)ReadBits(0, 53, 8);
                 var nickname12 = (byte)ReadBits(0, 86, 8);
-                if (nickname11 is not (0xFF or 0x00) && count < bytes.Length)
+                if (nickname11 != 0xFF)
+                {
                     bytes[count++] = nickname11;
-                if (nickname12 is not (0xFF or 0x00) && count < bytes.Length)
-                    bytes[count++] = nickname12;
+                    if (nickname12 != 0xFF)
+                        bytes[count++] = nickname12;
+                }
             }
+            while (count > 0 && bytes[count - 1] == 0x00)
+                count--;
             return StringConverter3.GetString(bytes.AsSpan(0, count), jp: false);
         }
         set
