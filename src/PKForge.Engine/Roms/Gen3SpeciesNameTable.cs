@@ -110,7 +110,44 @@ public sealed class Gen3SpeciesNameTable
                 }
             }
         }
+
+        // A hack that renamed every species (Pokémon Clover) keeps no vanilla name to anchor on,
+        // but every Gen 3 game names species 0 (SPECIES_NONE) "??????????": the table starts there,
+        // at the spacing where the next entries read as names.
+        var none = Encode("??????????");
+        for (var at = rom.IndexOf(none); at >= 0;)
+        {
+            for (var stride = none.Length; stride <= MaxStride; stride++)
+            {
+                if (!IsName(rom, at + stride, stride) || !IsName(rom, at + 2 * stride, stride) || !IsName(rom, at + 3 * stride, stride))
+                    continue;
+                if (!seen.Add((at, stride)))
+                    continue;
+                var read = ReadNames(rom, at, stride);
+                if (best is null || Named(read) > Named(best._names))
+                    best = new Gen3SpeciesNameTable(at, stride, read);
+            }
+            var next = rom[(at + 1)..].IndexOf(none);
+            at = next < 0 ? -1 : at + 1 + next;
+        }
         return best;
+    }
+
+    /// <summary>
+    /// True when a whole species name of two or more characters starts at <paramref name="at"/>:
+    /// right after the previous entry's terminator or padding, and not with a space. A wrong
+    /// spacing lands mid-name ("ASAUR" of "BULBASAUR") or on padding before one, and fails.
+    /// </summary>
+    private static bool IsName(ReadOnlySpan<byte> rom, int at, int stride)
+    {
+        var width = Math.Min(stride, MaxNameBytes);
+        if (at < 1 || at + width > rom.Length)
+            return false;
+        if (rom[at - 1] is not (Terminator or 0x00) || rom[at] == 0x00)
+            return false;
+        var entry = rom.Slice(at, width);
+        var end = entry.IndexOf(Terminator);
+        return end >= 2 && IsText(entry[..end]);
     }
 
     private static bool Matches(ReadOnlySpan<byte> rom, int at, ReadOnlySpan<byte> expected) =>

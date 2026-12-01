@@ -73,6 +73,32 @@ public sealed class Gen3IconTableTests
     }
 
     [Fact]
+    public void RecolouredIconsAreFoundFromTheLayoutBeforeThePalettes()
+    {
+        // No palette-index list matches (every species recoloured, as in Pokémon Clover), but the
+        // pokeemerald layout holds: icon table, one index per species, then the palette table.
+        var rom = new byte[0x80000];
+        const int species = 300, table = 0x4000, icons = 0x10000;
+        for (var s = 0; s < species; s++)
+        {
+            WriteIcon(rom, icons + s * 0x400, (byte)(s % 15 + 1));
+            BinaryPrimitives.WriteUInt32LittleEndian(rom.AsSpan(table + s * 4), RomBase + (uint)(icons + s * 0x400));
+        }
+        var indices = table + species * 4;
+        for (var s = 0; s < species; s++)
+            rom[indices + s] = (byte)((s + 1) % 3); // nothing like either known scheme
+        var palettes = WritePalettes(rom, indices + species, count: 3);
+
+        var found = Gen3IconTable.Find(rom, names: null);
+
+        Assert.NotNull(found);
+        Assert.Contains("before the palettes", found.Layout);
+        Assert.Equal(palettes[2], found.IconOf(1)!.Palette);
+        Assert.Equal(palettes[0], found.IconOf(2)!.Palette);
+        Assert.Equal(6, found.IconOf(5)!.Pixels[0]);
+    }
+
+    [Fact]
     public void NoIconPalettesMeansNoIcons()
     {
         Assert.Null(Gen3IconTable.Find(new byte[0x10000], names: null));
@@ -117,8 +143,15 @@ public sealed class Gen3IconTableTests
                     File.WriteAllBytes(Path.Combine(output, $"{file[..Math.Min(12, file.Length)]}-{s:0000}.png"), icon.ToPng());
                 }
             }
-            // Bulbasaur's palette: 1 in vanilla Emerald, 4 in both hacks (expansion's scheme).
-            Assert.Equal(file.Contains("Emerald (U)", StringComparison.Ordinal) ? 1 : 4, icons.PaletteIndexOf(1));
+            // Bulbasaur's palette where it was checked by eye: 1 in vanilla Emerald, 4 in Super
+            // Mariomon and Seaglass (expansion's scheme). Clover recoloured its icons: no reference
+            // list matches, so its icons are found from the layout before the palettes.
+            if (file.Contains("Emerald (U)", StringComparison.Ordinal))
+                Assert.Equal(1, icons.PaletteIndexOf(1));
+            else if (file.Contains("Mariomon", StringComparison.OrdinalIgnoreCase) || file.Contains("Seaglass", StringComparison.OrdinalIgnoreCase))
+                Assert.Equal(4, icons.PaletteIndexOf(1));
+            else if (file.Contains("Clover", StringComparison.OrdinalIgnoreCase))
+                Assert.Contains("before the palettes", icons.Layout);
         }
     }
 

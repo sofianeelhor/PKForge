@@ -57,11 +57,11 @@ public sealed class Gen3IconTable
     public static Gen3IconTable? Find(byte[] rom, Gen3SpeciesNameTable? names)
     {
         ArgumentNullException.ThrowIfNull(rom);
-        if (Palettes(rom) is not { } palettes)
+        if (Palettes(rom) is not ({ } paletteTable, { } palettes))
             return null;
         if (names is { Stride: >= 32 } && InRecords(rom, palettes, names) is { } records)
             return records;
-        return InTables(rom, palettes);
+        return InTables(rom, palettes) ?? BeforePalettes(rom, paletteTable, palettes);
     }
 
     /// <summary>Which shared palette raw species id <paramref name="species"/> uses, or null when it has no icon.</summary>
@@ -91,8 +91,8 @@ public sealed class Gen3IconTable
 
     // ── The shared palettes ──
 
-    /// <summary>The icon palette table: {u32 pointer, u16 56000+i, u16} entries, at least three.</summary>
-    private static uint[][]? Palettes(byte[] rom)
+    /// <summary>The icon palette table and its palettes: {u32 pointer, u16 56000+i, u16} entries, at least three.</summary>
+    private static (int Table, uint[][] Palettes)? Palettes(byte[] rom)
     {
         Span<byte> tag = stackalloc byte[2];
         BinaryPrimitives.WriteUInt16LittleEndian(tag, PaletteTag);
@@ -106,7 +106,7 @@ public sealed class Gen3IconTable
                        && BinaryPrimitives.ReadUInt16LittleEndian(rom.AsSpan(table + count * 8 + 4)) == PaletteTag + count)
                     count++;
                 if (count is >= 3 and <= 16 && ReadPalettes(rom, table, count) is { } palettes)
-                    return palettes;
+                    return (table, palettes);
             }
             var next = rom.AsSpan(at + 1).IndexOf(tag);
             at = next < 0 ? -1 : at + 1 + next;
@@ -166,6 +166,45 @@ public sealed class Gen3IconTable
                 return null; // an unused id, or past the table
             return (icon, rom[found.Indices + species] % palettes.Length);
         }, $"table at 0x{found.Table:X}, palette indices at 0x{found.Indices:X}");
+    }
+
+    /// <summary>
+    /// The pokeemerald layout read backwards, for a ROM whose icon palettes were recoloured so no
+    /// palette-index list matches (Pokémon Clover): the icon table, one palette index per species
+    /// and the palette table follow each other (Emerald: 440 pointers at 0x57BCA8, 440 indices,
+    /// the palettes at 0x57C540). The longest table that fits is the one: a longer guess would
+    /// read the table's last pointers as palette indices, which are never that small.
+    /// </summary>
+    private static Gen3IconTable? BeforePalettes(byte[] rom, int paletteTable, uint[][] palettes)
+    {
+        var indexValues = Enumerable.Range(0, palettes.Length).Select(i => (byte)i).ToArray();
+        for (var count = 4096; count >= 252; count--)
+        {
+            for (var pad = 0; pad < 4; pad++)
+            {
+                var indices = paletteTable - pad - count;
+                var table = indices - 4 * count;
+                if (table < 0 || table % 4 != 0)
+                    continue;
+                if (rom.AsSpan(indices + count, pad).IndexOfAnyExcept((byte)0) >= 0)
+                    continue; // alignment padding is zero
+                if (rom.AsSpan(indices, count).IndexOfAnyExcept(indexValues) >= 0)
+                    continue;
+                var used = 0;
+                var ok = true;
+                for (var s = 0; s < count && ok; s++)
+                {
+                    if (Pointer(rom, table + s * 4) is not null) used++;
+                    else ok = Word(rom, table + s * 4) == 0 && s > 3; // nulls only for unused ids, never the first species
+                }
+                if (!ok || used * 5 < count)
+                    continue;
+                return new Gen3IconTable(rom, palettes, species =>
+                    species < count && Pointer(rom, table + species * 4) is { } icon ? (icon, rom[indices + species]) : null,
+                    $"table at 0x{table:X}, palette indices at 0x{indices:X} (laid out before the palettes)");
+            }
+        }
+        return null;
     }
 
     /// <summary>Starts of runs of at least <paramref name="minimum"/> consecutive ROM pointers.</summary>

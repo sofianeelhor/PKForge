@@ -82,6 +82,21 @@ public sealed class Gen3RomNameTableTests
     }
 
     [Fact]
+    public void FindsATableWhoseEverySpeciesWasRenamed()
+    {
+        // No vanilla name to anchor on (Pokémon Clover): species 0's "??????????" starts the table.
+        var rom = new byte[0x8000];
+        Write(rom, 0x2400, 11, ["??????????", "Grasshole", "Analgae", "Rectreem", "Arabomb", "", "Pikotton"]);
+
+        var table = Gen3SpeciesNameTable.Find(rom);
+
+        Assert.NotNull(table);
+        Assert.Equal((0x2400, 11), (table.Offset, table.Stride));
+        Assert.Equal("Grasshole", table.NameOf(1));
+        Assert.Equal("Pikotton", table.NameOf(6));
+    }
+
+    [Fact]
     public void NoTableMeansNull()
     {
         var rom = new byte[0x8000];
@@ -99,8 +114,15 @@ public sealed class Gen3RomNameTableTests
             var table = Gen3SpeciesNameTable.Find(File.ReadAllBytes(path));
             var file = Path.GetFileName(path);
             Assert.True(table is not null, $"no name table in {file}");
-            Assert.Equal("BULBASAUR", table.NameOf(1)?.ToUpperInvariant());
             // Spot checks on the hacks this was proven on, when they are the ones provided.
+            if (file.Contains("Clover", StringComparison.OrdinalIgnoreCase))
+            {
+                // Every species renamed: found from the "??????????" entry of species 0.
+                Assert.Equal("Grasshole", table.NameOf(1));
+                Assert.Equal("Somboludo", table.NameOf(90));
+                continue;
+            }
+            Assert.Equal("BULBASAUR", table.NameOf(1)?.ToUpperInvariant());
             if (file.Contains("Mariomon", StringComparison.OrdinalIgnoreCase))
             {
                 Assert.Equal("PIRANHA P.", table.NameOf(906));
