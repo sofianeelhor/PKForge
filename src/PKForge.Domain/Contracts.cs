@@ -310,7 +310,9 @@ public sealed record BankEntryInfo(
 /// the same, proving the record was decoded and the name table found correctly.
 /// </summary>
 /// <param name="Title">The GBA header title, for display only ("MARIOMON 1.5"; most hacks keep the retail one).</param>
-public sealed record RomOrigin(string Sha1, string? Title, int RawSpecies, string? SpeciesName, bool NameMatchesNickname);
+/// <param name="Icon">The box icon the game draws for this species: a 32×32 indexed PNG of its first
+/// frame, colour 0 transparent. Null when the ROM's icons could not be found.</param>
+public sealed record RomOrigin(string Sha1, string? Title, int RawSpecies, string? SpeciesName, bool NameMatchesNickname, byte[]? Icon = null);
 
 public sealed record BankEntry(
     Guid Id, int Box, int Slot, BankEntryInfo Info, DateTimeOffset AddedUtc);

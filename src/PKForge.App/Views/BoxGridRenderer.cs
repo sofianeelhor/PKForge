@@ -397,6 +397,20 @@ public static class BoxGridRenderer
     private static readonly Dictionary<SKRectI, SKRectI> IconFootprints = [];
 
     /// <summary>
+    /// Icons a page supplies for particular slots, drawn instead of PKForge's own: the Bank gives a
+    /// ROM hack's Pokémon the icon its game draws. Keyed by the slot object itself (not its value),
+    /// so an icon lives exactly as long as the slot built for that paint.
+    /// </summary>
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Domain.SlotSummary, SKImage> OwnIcons = new();
+
+    /// <summary>Draws <paramref name="icon"/> for <paramref name="slot"/> (this very object) instead of its species' icon.</summary>
+    internal static Domain.SlotSummary WithOwnIcon(Domain.SlotSummary slot, SKImage? icon)
+    {
+        if (icon is not null) OwnIcons.AddOrUpdate(slot, icon);
+        return slot;
+    }
+
+    /// <summary>
     /// Draws one Pokémon standing on the cell's ground line, <paramref name="lift"/> pixels up.
     /// Order: the BDSP add-on icon (BDSP saves), the Showdown icon (a shiny wears PKHeX's shiny
     /// art at the icon's size, or keeps the icon when no shiny art exists), then PKHeX's art for
@@ -406,6 +420,14 @@ public static class BoxGridRenderer
     private static void DrawStanding(SKCanvas canvas, SKRect cell, float unit, float lift, Domain.SlotSummary slot,
         ISpriteService sprites, Action invalidate, Ink ink, bool bdspStyle)
     {
+        // The Pokémon's own game's box icon (a ROM hack's fakemon), when its page gave one.
+        if (OwnIcons.TryGetValue(slot, out var own))
+        {
+            var side = Math.Min(cell.Width, cell.Height) * 0.98f;
+            var bottom = cell.Bottom - lift;
+            canvas.DrawImage(own, new SKRect(cell.MidX - side / 2, bottom - side, cell.MidX + side / 2, bottom), SpriteSampling);
+            return;
+        }
         var look = slot.Look;
         if (bdspStyle)
         {

@@ -13,8 +13,9 @@ namespace PKForge.App.Services;
 /// </summary>
 public sealed class RomNames(ISaveFileAccess files, JsonRomLinkStore links)
 {
-    /// <summary>What one read of a ROM keeps.</summary>
-    public sealed record RomInfo(string Sha1, string? Title, Gen3SpeciesNameTable? Names);
+    /// <summary>What one read of a ROM keeps: its id, its species names, and its box icons as small
+    /// PNGs by raw species id (decoded once, so the ROM itself is not kept in memory).</summary>
+    public sealed record RomInfo(string Sha1, string? Title, Gen3SpeciesNameTable? Names, IReadOnlyDictionary<int, byte[]> Icons);
 
     private readonly Dictionary<string, RomInfo?> _loaded = new(StringComparer.Ordinal);
     private readonly Lock _gate = new();
@@ -55,7 +56,11 @@ public sealed class RomNames(ISaveFileAccess files, JsonRomLinkStore links)
         if (links.Get(saveDocumentId)?.RomDocumentId is not { } romDocumentId) return info;
         if (await ReadAsync(romDocumentId).ConfigureAwait(false) is not { } rom) return info;
         var name = rom.Names?.NameOf(record.Species);
-        return info with { Rom = new RomOrigin(rom.Sha1, rom.Title, record.Species, name, Gen3RomMatch.SameName(name, record.Nickname)) };
+        return info with
+        {
+            Rom = new RomOrigin(rom.Sha1, rom.Title, record.Species, name, Gen3RomMatch.SameName(name, record.Nickname),
+                rom.Icons.GetValueOrDefault(record.Species)),
+        };
     }
 
     /// <summary>True when these bytes are a Gen 3 GBA record a ROM could name.</summary>
@@ -75,8 +80,9 @@ public sealed class RomNames(ISaveFileAccess files, JsonRomLinkStore links)
             var bytes = await files.ReadAsync(romDocumentId).ConfigureAwait(false);
             loaded = await Task.Run(() =>
             {
-                var span = bytes.Span;
-                return new RomInfo(RomIdentity.Sha1(span), RomIdentity.HeaderTitle(span), Gen3SpeciesNameTable.Find(span));
+                var rom = bytes.ToArray();
+                var names = Gen3SpeciesNameTable.Find(rom);
+                return new RomInfo(RomIdentity.Sha1(rom), RomIdentity.HeaderTitle(rom), names, IconsOf(rom, names));
             }).ConfigureAwait(false);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException
@@ -86,5 +92,18 @@ public sealed class RomNames(ISaveFileAccess files, JsonRomLinkStore links)
         }
         lock (_gate) _loaded[romDocumentId] = loaded;
         return loaded;
+    }
+
+    /// <summary>Every box icon the ROM has, by raw species id, as PNGs (a few hundred bytes each).</summary>
+    private static Dictionary<int, byte[]> IconsOf(byte[] rom, Gen3SpeciesNameTable? names)
+    {
+        var icons = new Dictionary<int, byte[]>();
+        if (Gen3IconTable.Find(rom, names) is not { } table)
+            return icons;
+        var last = Math.Max(names?.Count ?? 0, 512);
+        for (var species = 0; species < last; species++)
+            if (table.IconOf(species) is { } icon)
+                icons[species] = icon.ToPng();
+        return icons;
     }
 }

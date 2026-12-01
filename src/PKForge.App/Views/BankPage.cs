@@ -2041,8 +2041,31 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
 
     /// <summary>A Bank entry as a storage slot (what the box painter draws).</summary>
     private SlotSummary Slot(BankEntry entry, int slot) =>
-        new(_boxIndex, slot, entry.Info.Species, entry.Info.Nickname, entry.Info.Shiny, true, entry.Info.Form,
-            HeldItem: _facts.HeldItem(entry), Traits: entry.Info.Traits ?? default);
+        BoxGridRenderer.WithOwnIcon(
+            new(_boxIndex, slot, entry.Info.Species, entry.Info.Nickname, entry.Info.Shiny, true, entry.Info.Form,
+                HeldItem: _facts.HeldItem(entry), Traits: entry.Info.Traits ?? default),
+            OwnIcon(entry.Info));
+
+    /// <summary>
+    /// The box icon the Pokémon's own game draws, read from its ROM at deposit, when that game's
+    /// species is not the national one PKForge would draw (a ROM hack's fakemon); else null and
+    /// the usual sprite is shown. Decoded once per stored icon.
+    /// </summary>
+    private SKImage? OwnIcon(BankEntryInfo info)
+    {
+        if (info.Rom is not { Icon: { Length: > 0 } png, SpeciesName: { Length: > 0 } inGame })
+            return null;
+        var national = (uint)info.Species < (uint)_data.SpeciesNames.Count ? _data.SpeciesNames[info.Species] : "";
+        if (string.Equals(inGame.Trim(), national, StringComparison.OrdinalIgnoreCase))
+            return null;
+        if (OwnIconImages.TryGetValue(png, out var image))
+            return image;
+        image = SKImage.FromEncodedData(png);
+        if (image is not null) OwnIconImages.AddOrUpdate(png, image);
+        return image;
+    }
+
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<byte[], SKImage> OwnIconImages = new();
 
     private readonly CarryHand _hand = new();
     private readonly WellLayer _wellLayer = new();
@@ -2177,7 +2200,7 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
         var top = EditorPaint.DesignHeaderHeight + 18;
         var bottom = (dexLines.Count > 0 ? dexTop : height) - 18;
         var portrait = new SKRect(24, top, 280, Math.Min(bottom, top + 330));
-        PaintPortrait(canvas, portrait, info.Look, accent);
+        PaintPortrait(canvas, portrait, info.Look, accent, OwnIcon(info));
 
         var rows = new List<(string Label, Action<float> Value)>();
         const float labelX = 304, valueX = 440;
@@ -2240,7 +2263,7 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
     /// The HOME render on a card lit in the type colour; the pixel sprite stands in only when
     /// no render will come, and while it loads the card stays empty for a blink.
     /// </summary>
-    private void PaintPortrait(SKCanvas canvas, SKRect card, SpriteLook look, SKColor? accent)
+    private void PaintPortrait(SKCanvas canvas, SKRect card, SpriteLook look, SKColor? accent, SKImage? own = null)
     {
         var glow = accent ?? EditorPaint.Cyan;
         using (var shader = SKShader.CreateRadialGradient(new SKPoint(card.MidX, card.MidY + card.Height * 0.12f), card.Width * 0.75f,
@@ -2249,6 +2272,15 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
             canvas.DrawRoundRect(card, 22, 22, fill);
         using (var rim = new SKPaint { Color = PksmPaint.Mix(glow, SKColors.White, 0.3f).WithAlpha(200), IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = 3 })
             canvas.DrawRoundRect(SKRect.Inflate(card, -1.5f, -1.5f), 22, 22, rim);
+
+        // A ROM hack's own species: its game's box icon, scaled up pixel for pixel.
+        if (own is not null)
+        {
+            var edge = Math.Min(card.Width, card.Height) - 24;
+            canvas.DrawImage(own, new SKRect(card.MidX - edge / 2, card.MidY - edge / 2, card.MidX + edge / 2, card.MidY + edge / 2),
+                BoxGridRenderer.SpriteSampling);
+            return;
+        }
 
         var home = _sprites.GetHome(look);
         if (home is null) _sprites.WarmHome(look, _frame.Request);
