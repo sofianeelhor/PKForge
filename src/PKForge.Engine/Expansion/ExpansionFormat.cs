@@ -199,6 +199,22 @@ internal sealed record ExpansionProfile
     };
 
     /// <summary>
+    /// Team Rocket Edition's save geometry (4084-byte chunks, 14 boxes) holding pokeemerald-expansion's
+    /// own records: language alone at 0x12, the flags at 0x13 (hasSpecies on every record), the
+    /// trainer's name at 0x14. Super Mariomon writes these: read through Team Rocket Edition's
+    /// header its trainer showed as "ェIgnica", friendship as 0 and no ball; read as expansion
+    /// records its party's friendship, ball, PP Ups (3 on a 20-PP move stored at 32 PP) and stats
+    /// check out. It is the same game to the Bank (<see cref="ExpansionGame.TeamRocketEdition"/>,
+    /// tag PK3XTRE), so Pokémon banked before it was told apart go back where they came from;
+    /// the base-stat guards stay (its species are its own).
+    /// </summary>
+    public static readonly ExpansionProfile TeamRocketEditionGeometry = TeamRocketEdition with
+    {
+        GameName = "pokeemerald-expansion",
+        Codec = ExpansionMonCodec.Standard,
+    };
+
+    /// <summary>
     /// Black Pearl Emerald before 2.1 (tags bpe/v1.0.1 on expansion 1.8.6, bpe/v2.0.x on
     /// 1.16.3; 2.1 moved to a save engine of its own and refuses these saves). Its global.h is
     /// the expansion's, but its config grows SaveBlock1 (PC_ITEMS_COUNT 30, BAG_ITEMS_COUNT 150,
@@ -331,7 +347,9 @@ internal static class ExpansionFormat
         if (MatchesStandard(bytes, sections, ExpansionProfile.StandardExpansionGrownSaveBlock2))
             return NameStandard(bytes, sections, ExpansionProfile.StandardExpansionGrownSaveBlock2);
         if (MatchesTeamRocketEdition(bytes, sections))
-            return ExpansionProfile.TeamRocketEdition;
+            return HoldsStandardRecords(bytes, sections, ExpansionProfile.TeamRocketEdition)
+                ? ExpansionProfile.TeamRocketEditionGeometry
+                : ExpansionProfile.TeamRocketEdition;
         if (MatchesPerfectEmerald(bytes, sections))
             return ExpansionProfile.PerfectEmerald;
         if (MatchesBlackPearlLegacy(bytes, sections))
@@ -724,6 +742,46 @@ internal static class ExpansionFormat
                 return false;
         }
         return true;
+    }
+
+    /// <summary>
+    /// True when a record's header is pokeemerald-expansion's, not Team Rocket Edition's: the
+    /// flags byte 0x13 has hasSpecies set and isBadEgg clear (Team Rocket Edition's 0x13 is the
+    /// first letter of the trainer's name), and 0x12 holds no flag at bit 4 (Team Rocket Edition
+    /// sets it on every record; the expansion keeps the language and the hidden-nature modifier
+    /// there, which a mint can set). One record alone is judged by both; a save by all of its
+    /// records (<see cref="HoldsStandardRecords"/>).
+    /// </summary>
+    internal static bool HasStandardHeader(ReadOnlySpan<byte> record) =>
+        record.Length >= 0x20 && (record[0x13] & 0x03) == 0x02 && (record[0x12] & 0x10) == 0;
+
+    /// <summary>
+    /// True when a Team Rocket Edition-shaped save holds expansion records: every record (party
+    /// and boxes) has hasSpecies set and isBadEgg clear at 0x13, and at least one leaves bit 4 of
+    /// 0x12 clear (on Team Rocket Edition's every record sets it, and its 0x13 is a letter).
+    /// </summary>
+    private static bool HoldsStandardRecords(ReadOnlySpan<byte> data, int[] sections, ExpansionProfile profile)
+    {
+        var saveBlock1 = ReadBlock(data, sections, profile, SaveBlock1FirstSection, SaveBlock1Sections, profile.SaveBlock1Size);
+        var storage = ReadBlock(data, sections, profile, StorageFirstSection, StorageSections, profile.StorageSize);
+        var records = new List<(byte[] Block, int Offset)>();
+        for (var i = 0; i < Math.Min((int)saveBlock1[profile.PartyCountOffset], 6); i++)
+            records.Add((saveBlock1, profile.PartyOffset + i * profile.PartyMonSize));
+        for (var i = 0; i < profile.BoxCount * profile.BoxSlotCount; i++)
+            records.Add((storage, profile.StorageBoxOffset + i * profile.BoxMonSize));
+        var seen = 0;
+        var bitFourClear = false;
+        foreach (var (block, offset) in records)
+        {
+            var record = block.AsSpan(offset, profile.BoxMonSize);
+            if (BinaryPrimitives.ReadUInt32LittleEndian(record) == 0 && BinaryPrimitives.ReadUInt32LittleEndian(record[4..]) == 0)
+                continue; // an empty slot
+            seen++;
+            if ((record[0x13] & 0x03) != 0x02)
+                return false;
+            bitFourClear |= (record[0x12] & 0x10) == 0;
+        }
+        return seen > 0 && bitFourClear;
     }
 
     /// <summary>

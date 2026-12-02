@@ -44,7 +44,9 @@ internal sealed class ExpansionEngineSession : ISaveEngineSession
         _displayName = displayName;
     }
 
-    private bool TeamRocket => _profile.Codec == ExpansionMonCodec.TeamRocketEdition;
+    /// <summary>Team Rocket Edition's game (its own records, or Super Mariomon's expansion records
+    /// in its geometry): base stats the tables do not hold, so stats and species stay unproven.</summary>
+    private bool TeamRocket => _profile.Game == ExpansionGame.TeamRocketEdition;
 
     /// <summary>
     /// A party record's stats are recomputed (level, EVs, IVs) only where the tables reproduce

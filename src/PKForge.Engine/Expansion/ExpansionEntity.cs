@@ -53,7 +53,12 @@ internal static class ExpansionEntity
         var profile = ProfileOf(format);
         if (bytes.Length != profile.BoxMonSize)
             return null;
-        var mon = new ExpansionMon(bytes.ToArray(), 0, false, profile.TableData, profile.Codec);
+        // One tag covers Team Rocket Edition's geometry whichever records it holds: Super
+        // Mariomon's are the expansion's own, told apart by their header.
+        var codec = profile.Codec == ExpansionMonCodec.TeamRocketEdition && ExpansionFormat.HasStandardHeader(bytes)
+            ? ExpansionMonCodec.Standard
+            : profile.Codec;
+        var mon = new ExpansionMon(bytes.ToArray(), 0, false, profile.TableData, codec);
         return mon.IsEmpty || !mon.LooksValid ? null : mon;
     }
 
