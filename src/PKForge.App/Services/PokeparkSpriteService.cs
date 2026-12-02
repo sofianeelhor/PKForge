@@ -63,7 +63,7 @@ public sealed class PokeparkSpriteService
 
     /// <summary><see cref="GetFrame(int, int, bool, ParkPose, int, long)"/> for a resident: its own icon when it has one.</summary>
     public ParkSpriteFrame? FrameOf(string? residentId, int species, int form, bool shiny, ParkPose pose, int direction, long elapsedMs) =>
-        ParkOwnIcons.Frame(residentId, pose, elapsedMs) ?? GetFrame(species, form, shiny, pose, direction, elapsedMs);
+        ParkOwnIcons.Frame(residentId, pose, direction, elapsedMs) ?? GetFrame(species, form, shiny, pose, direction, elapsedMs);
 
     /// <summary><see cref="GetPortrait"/> for a resident: its own icon when it has one.</summary>
     public SKBitmap? PortraitOf(string? residentId, int species, int form, bool shiny, string emotion = "Normal") =>
@@ -79,7 +79,7 @@ public sealed class PokeparkSpriteService
 
     /// <summary><see cref="GetClip"/> for a resident: its own icon when it has one.</summary>
     public ParkSpriteClip? ClipOf(string? residentId, int species, int form, bool shiny, ParkPose pose, int direction) =>
-        ParkOwnIcons.Clip(residentId, pose) ?? GetClip(species, form, shiny, pose, direction);
+        ParkOwnIcons.Clip(residentId, pose, direction) ?? GetClip(species, form, shiny, pose, direction);
 
     /// <summary>A standing or walking frame, for cards and bubbles.</summary>
     public ParkSpriteFrame? GetFrame(int species, int form, bool shiny, int direction, long elapsedMs, bool isWalking = true) =>
