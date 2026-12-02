@@ -111,7 +111,7 @@ public sealed class PokeparkDaycareService(PokeparkService park, IBankService ba
         {
             var entry = bank.GetAll().FirstOrDefault(e => e.Id == id);
             if (entry is null || ParkDaycareService.GrowBytes(source.Data, source.Format, exp) is not { } grown) return $"{hello} It grew {grew}, but its Bank entry could not be updated.";
-            bank.Replace(id, grown.Data, engine.TryDescribeEntity(grown.Data, entry.Info.SourceName, source.Format) ?? entry.Info);
+            bank.Replace(id, grown.Data, engine.TryDescribeEntity(grown.Data, entry.Info.SourceName, source.Format)?.FromSameOrigin(entry.Info) ?? entry.Info);
             return $"{hello} It grew {grew}, and its Bank entry is updated.";
         }
         var written = await boxes.RunMutationAsync(session =>

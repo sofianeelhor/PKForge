@@ -277,7 +277,7 @@ public sealed class PalParkEditor : IPadHandler
                 .OrderBy(e => e.Info.Generation == 3 ? 0 : 1).ThenBy(e => e.Box).ThenBy(e => e.Slot).ToList();
             if (entries.Count == 0) { Say("The Bank has no Pokémon the Pal Park knows."); return null; }
             var items = entries.Select((e, i) => new PickItem(i, $"{Label(e.Info.Nickname, e.Info.Species)} Lv. {e.Info.Level}",
-                Detail: $"Bank box {e.Box + 1}, slot {e.Slot + 1} · {e.Info.SourceName}")
+                Detail: $"Bank box {e.Box + 1}, slot {e.Slot + 1} · {Services.BankOrigins.NameOf(e.Info)}")
             { Tag = e.Info.Format, Muted = e.Info.Generation != 3 }).ToList();
             var picked = await PickerMenu.ShowAsync(_host, "From the Bank", items);
             if (picked is null) return null;

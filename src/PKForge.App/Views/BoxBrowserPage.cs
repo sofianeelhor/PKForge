@@ -1578,6 +1578,8 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
     /// </summary>
     private async Task<BankEntryInfo> WithGameNameAsync(BankEntryInfo info, SlotExport export, bool mayAsk)
     {
+        // The save it leaves, so the Bank names it as the save is named now (a rename follows).
+        if (DocumentId is { } source) info = info with { SourceDocumentId = source };
         var rom = IPlatformApplication.Current?.Services.GetService<Services.RomNames>();
         if (rom is null || DocumentId is not { } documentId || !Services.RomNames.CanName(export)) return info;
         if (mayAsk && !rom.HasRom(documentId) && rom.MayAsk(documentId))

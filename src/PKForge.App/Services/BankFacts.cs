@@ -22,6 +22,9 @@ public sealed class BankFacts(IBankService bank, IGameDataService data) : IBankF
     public string SpeciesName(int species) =>
         species >= 0 && species < data.SpeciesNames.Count ? data.SpeciesNames[species] : "";
 
+    /// <summary>Where the entry came from: its save's current name (<see cref="BankOrigins"/>).</summary>
+    public string SourceName(BankEntryInfo info) => BankOrigins.NameOf(info);
+
     /// <summary>The entry's species name: its own game's, read from the ROM at deposit, else the national one.</summary>
     public string SpeciesName(BankEntryInfo info) => info.SpeciesNameOr(SpeciesName(info.Species));
 

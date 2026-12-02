@@ -54,6 +54,34 @@ public sealed class BankOrganizationTests
         },
     };
 
+    // ── Source names ───────────────────────────────────────────────────────────
+
+    /// <summary>Facts that name a save by the name the player gave it.</summary>
+    private sealed class NamedSaveFacts : IBankFacts
+    {
+        public string SpeciesName(int species) => "";
+        public bool IsEgg(BankEntry entry) => false;
+        public IReadOnlyList<int> Types(int species, int form) => [];
+        public int Gender(BankEntry entry) => 2;
+        public int Ball(BankEntry entry) => 0;
+        public string SourceName(BankEntryInfo info) => info.SourceDocumentId == "doc:clover" ? "My Clover run" : info.SourceName;
+    }
+
+    [Fact]
+    public void FiltersAndSortsBySourceAsItIsShown()
+    {
+        var renamed = new BankEntry(Guid.NewGuid(), 0, 0,
+            new BankEntryInfo(25, 0, false, "", 5, 3, "aa.sav", SourceDocumentId: "doc:clover"), Deposit); // stored, it would sort first
+        var other = Entry(1, source: "Emerald");
+        var facts = new NamedSaveFacts();
+
+        Assert.True(new BankFilter { SourceName = "my clover RUN" }.Matches(renamed, facts));
+        Assert.False(new BankFilter { SourceName = "aa.sav" }.Matches(renamed, facts));
+        Assert.Equal([other.Id, renamed.Id], BankSorting.Order([renamed, other], BankSortOrder.SourceGame, facts).Select(e => e.Id));
+        // Facts that do not name saves keep the stored name.
+        Assert.True(new BankFilter { SourceName = "aa.sav" }.Matches(renamed, StandardFacts()));
+    }
+
     // ── Sorting ────────────────────────────────────────────────────────────────
 
     [Fact]

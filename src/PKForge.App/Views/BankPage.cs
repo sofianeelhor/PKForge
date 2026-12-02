@@ -183,6 +183,10 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
         _secondClaim?.Activate();
         var host = IPlatformApplication.Current?.Services.GetService<ISecondaryDisplayHost>();
         if (host?.IsAvailable == true) { try { _ = host.ShowAsync(); } catch { } }
+        // Entries deposited before their save was recorded: linked by file name, so their
+        // origin shows the save's own name from now on.
+        try { Services.BankOrigins.LinkOld(_bank); }
+        catch (IOException error) { AppLog.Warn("bank", $"Linking origins failed: {error.Message}"); }
         RefreshBoxEntries();
         UpdatePreview();
         UpdateStatus();
@@ -777,7 +781,7 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
     {
         var species = _facts.SpeciesName(entry.Info);
         var nickname = BankFilter.IsDefaultNamed(entry.Info.Nickname, species) ? "" : $" “{entry.Info.Nickname}”";
-        return $"#{entry.Info.Species:000} {species}{nickname} Lv.{entry.Info.Level} · Gen {entry.Info.Generation} · {entry.Info.SourceName}";
+        return $"#{entry.Info.Species:000} {species}{nickname} Lv.{entry.Info.Level} · Gen {entry.Info.Generation} · {Services.BankOrigins.NameOf(entry.Info)}";
     }
 
     /// <summary>The cursor slot's mark, as the Y button and the footer chip both do it.</summary>
@@ -953,7 +957,7 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
             options.Add(new PadOption("Release to the Wilds", IconPath: "release", Detail: "It leaves the bank and lives on in the wild lands around the Poképark. It may come back to visit."));
         }
         var choice = await PadMenu.ShowAsync(_hostGrid, entry.Info.Nickname,
-            Note($"From {entry.Info.SourceName} · Gen {entry.Info.Generation} · deposited {entry.AddedUtc:yyyy-MM-dd}"
+            Note($"From {Services.BankOrigins.NameOf(entry.Info)} · Gen {entry.Info.Generation} · deposited {entry.AddedUtc:yyyy-MM-dd}"
                 + (held ? $" · box {entry.Box + 1:00} is locked" : "")),
             options.ToArray());
         switch (choice)
@@ -1041,7 +1045,7 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
         var residentId = $"bank:{entry.Id:N}";
         var park = services.GetService<PokeparkService>();
         var lived = park?.LoadRoster().Any(p => p.Id == residentId) == true;
-        var friend = wilds.Describe(entry.Info.Species, entry.Info.Form, entry.Info.Shiny, entry.Info.Nickname, trainer, entry.Info.SourceName,
+        var friend = wilds.Describe(entry.Info.Species, entry.Info.Form, entry.Info.Shiny, entry.Info.Nickname, trainer, Services.BankOrigins.NameOf(entry.Info),
             lived ? residentId : null, Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(data)));
         await WildsFarewell.RunAsync(_hostGrid, friend, () =>
         {
@@ -1728,7 +1732,7 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
         if (outcome.Success)
         {
             var export = session.ExportSlot(0, 0);
-            var info = engine.TryDescribeEntity(export.Data, entry.Info.SourceName, export.Format) ?? entry.Info;
+            var info = engine.TryDescribeEntity(export.Data, entry.Info.SourceName, export.Format)?.FromSameOrigin(entry.Info) ?? entry.Info;
             _bank.Replace(entry.Id, export.Data, info);
             RefreshBoxEntries();
             ForgetPanelSummary(); // same id, new Pokémon: the panel must read it again
@@ -2186,7 +2190,8 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
             using var paint = new SKPaint { Shader = shader, IsAntialias = true };
             canvas.DrawRoundRect(new SKRect(3, 3, width - 3, height - 3), 25, 25, paint);
         }
-        var from = string.IsNullOrWhiteSpace(info.SourceName) ? $"Gen {info.Generation}" : $"From {info.SourceName}";
+        var source = Services.BankOrigins.NameOf(info);
+        var from = string.IsNullOrWhiteSpace(source) ? $"Gen {info.Generation}" : $"From {source}";
         EditorPaint.PaintHeader(canvas, new SKRect(0, 0, width, EditorPaint.DesignHeaderHeight),
             // The summary's level when loaded: a ROM hack's species grows at its own game's rate.
             new EditorPaint.Header(name, summary?.Level ?? info.Level, info.Shiny, summary?.Gender ?? -1, species, from, accent), face, 1);

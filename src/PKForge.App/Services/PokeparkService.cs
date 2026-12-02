@@ -40,7 +40,7 @@ public sealed class PokeparkService(IBankService bank, ISaveSessionService saves
         var result = bank.GetAll().Where(e => e.Info.Species > 0).Select(e =>
             new ParkPokemon($"bank:{e.Id:N}", e.Info.Species, e.Info.Form, e.Info.Shiny,
                 Name(e.Info.Nickname, e.Info.Species), $"Bank · Box {e.Box + 1} · Slot {e.Slot + 1}",
-                GameName: $"Gen {e.Info.Generation}", TrainerName: "", Origin: e.Info.SourceName,
+                GameName: $"Gen {e.Info.Generation}", TrainerName: "", Origin: BankOrigins.NameOf(e.Info),
                 Soul: BankSoul(e), Icon: BankIcon(e.Info))).ToList();
         var session = saves.CurrentSession;
         var document = saves.Current?.Document;
@@ -283,7 +283,7 @@ public sealed class PokeparkService(IBankService bank, ISaveSessionService saves
         return AddVisitor(new ParkPokemon($"bank:{entry.Id:N}", entry.Info.Species, entry.Info.Form,
             entry.Info.Shiny, Name(entry.Info.Nickname, entry.Info.Species),
             $"Bank · Box {entry.Box + 1} · Slot {entry.Slot + 1}",
-            GameName: $"Gen {entry.Info.Generation}", TrainerName: "", Origin: entry.Info.SourceName, Soul: BankSoul(entry),
+            GameName: $"Gen {entry.Info.Generation}", TrainerName: "", Origin: BankOrigins.NameOf(entry.Info), Soul: BankSoul(entry),
             Icon: BankIcon(entry.Info)));
     }
 

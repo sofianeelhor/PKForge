@@ -322,7 +322,8 @@ public static class BankEntryEditor
             var d = _detail;
             var species = NameOf(_data.SpeciesNames, d.Species);
             var name = string.IsNullOrWhiteSpace(d.Nickname) ? species : d.Nickname;
-            var from = string.IsNullOrWhiteSpace(_entry.Info.SourceName) ? null : $"From {_entry.Info.SourceName}";
+            var source = Services.BankOrigins.NameOf(_entry.Info);
+            var from = string.IsNullOrWhiteSpace(source) ? null : $"From {source}";
             var unit = Math.Min(args.Info.Width / EditorPaint.DesignWidth, args.Info.Height / EditorPaint.DesignHeaderHeight);
             var accent = d.Types is { Count: > 0 } types ? InfoKit.TypeColor(types[0]).ToSKColor() : (SKColor?)null;
             EditorPaint.PaintHeader(canvas, new SKRect(0, 0, EditorPaint.DesignWidth * unit, args.Info.Height),
@@ -804,7 +805,7 @@ public static class BankEntryEditor
                 return;
             }
             var export = _session.ExportSlot(0, 0);
-            var info = _engine.TryDescribeEntity(export.Data, _entry.Info.SourceName, export.Format) ?? _entry.Info;
+            var info = _engine.TryDescribeEntity(export.Data, _entry.Info.SourceName, export.Format)?.FromSameOrigin(_entry.Info) ?? _entry.Info;
             _bank.Replace(_entry.Id, export.Data, info);
             Close(true);
         }

@@ -381,6 +381,9 @@ public partial class SavePickerViewModel : ObservableObject
         return detected with { GameLabel = identity.DisplayName, Guess = guess, Identity = identity };
     }
 
+    /// <summary>Every save found with its identity, hidden ones and backup copies included (the Bank links its old entries' origins by them).</summary>
+    public IReadOnlyList<DetectedSave> AllDetected => [.. _detected.Select(Resolve)];
+
     /// <summary>The save as detected, before the player's identity (for the identity sheet).</summary>
     public DetectedSave? DetectedFor(string documentId) => _detected.FirstOrDefault(s => s.DocumentId == documentId);
 

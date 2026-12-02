@@ -141,7 +141,7 @@ public sealed class PokewalkerStrolls(PokeparkService park, IBankService bank, I
             if (entry is null) return $"{hello} Its Bank entry is gone.";
             var why = "";
             if (await Task.Run(() => WalkerService.ComeHome(source.Data, source.Format, home, out why)) is not { } grown) return $"{hello} {why}";
-            bank.Replace(id, grown.Data, engine.TryDescribeEntity(grown.Data, entry.Info.SourceName, source.Format) ?? entry.Info);
+            bank.Replace(id, grown.Data, engine.TryDescribeEntity(grown.Data, entry.Info.SourceName, source.Format)?.FromSameOrigin(entry.Info) ?? entry.Info);
             return $"{hello} {Grew(grown.Growth)} Its Bank entry is updated.";
         }
         var message = "";

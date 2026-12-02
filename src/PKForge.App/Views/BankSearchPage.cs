@@ -358,7 +358,7 @@ public sealed class BankSearchPage : IPadPagingHandler
 
     private async Task<bool> PickSourceAsync()
     {
-        var sources = _all.Select(e => e.Info.SourceName)
+        var sources = _all.Select(e => _facts.SourceName(e.Info))
             .Where(s => s.Length > 0)
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .Order(StringComparer.OrdinalIgnoreCase)
@@ -563,7 +563,7 @@ public sealed class BankSearchPage : IPadPagingHandler
             ? ""
             : $" “{entry.Info.Nickname}”";
         _cursorInfo.Text =
-            $"#{entry.Info.Species:000} {name}{nickname} · Box {entry.Box + 1:00} slot {entry.Slot + 1:00} · Gen {entry.Info.Generation} · {entry.Info.SourceName}"
+            $"#{entry.Info.Species:000} {name}{nickname} · Box {entry.Box + 1:00} slot {entry.Slot + 1:00} · Gen {entry.Info.Generation} · {Services.BankOrigins.NameOf(entry.Info)}"
             + (_facts.HeldItem(entry) is not 0 and var item ? $" · holds {HeldItemSearch.NameOf(_data.ItemNames, item)}" : "");
     }
 

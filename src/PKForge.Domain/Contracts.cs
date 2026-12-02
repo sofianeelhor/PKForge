@@ -281,10 +281,21 @@ public sealed record BankDeposit(byte[] Data, BankEntryInfo Info, int Box = -1, 
 /// </param>
 /// <param name="Rom">The game a Gen 3 Pokémon came from, read from its save's ROM at deposit; null
 /// when no ROM was available. Its species name wins over the national one PKForge guesses.</param>
+/// <param name="SourceName">Where it came from as text at deposit: the save's file name, or a
+/// label ("QR transfer", "Poképark").</param>
+/// <param name="SourceDocumentId">The save file it was deposited from, so its origin shows that
+/// save's current name (a rename follows); null for other origins, entries deposited before the
+/// field existed and not linked yet, and a save that could not be told apart by its file name.</param>
 public sealed record BankEntryInfo(
     int Species, int Form, bool Shiny, string Nickname, int Level, int Generation, string SourceName,
-    string? Format = null, int? HeldItem = null, SpriteTraits? Traits = null, RomOrigin? Rom = null)
+    string? Format = null, int? HeldItem = null, SpriteTraits? Traits = null, RomOrigin? Rom = null,
+    string? SourceDocumentId = null)
 {
+    /// <summary>These facts, re-read from new bytes, keeping where the Pokémon came from
+    /// (an edit or evolution in the Bank does not change its origin).</summary>
+    public BankEntryInfo FromSameOrigin(BankEntryInfo before) =>
+        this with { SourceName = before.SourceName, SourceDocumentId = before.SourceDocumentId };
+
     /// <summary>The species name to show: the one the Pokémon's own game gives it when its ROM
     /// was read at deposit (a hack's fakemon included), else <paramref name="national"/>.</summary>
     public string SpeciesNameOr(string national) => Rom?.SpeciesName is { Length: > 0 } inGame ? inGame : national;

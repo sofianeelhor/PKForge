@@ -30,6 +30,21 @@ public sealed class FileBankServiceTests : IDisposable
     }
 
     [Fact]
+    public void TheSourceSaveIsKeptAndAnEditKeepsIt()
+    {
+        var bank = new FileBankService(_root);
+        var info = new BankEntryInfo(25, 0, false, "Sparky", 30, 3, "clover.sav", "PK3", SourceDocumentId: "content://saves/clover");
+        var entry = bank.Add([1, 2, 3], info);
+        Assert.Equal("content://saves/clover", new FileBankService(_root).GetAll().Single(e => e.Id == entry.Id).Info.SourceDocumentId);
+
+        // Re-read after an edit or evolution: new facts, same origin.
+        var reread = new BankEntryInfo(26, 0, false, "Sparky", 31, 3, "clover.sav", "PK3");
+        Assert.Equal(("clover.sav", "content://saves/clover"),
+            (reread.FromSameOrigin(info).SourceName, reread.FromSameOrigin(info).SourceDocumentId));
+        Assert.Equal(26, reread.FromSameOrigin(info).Species);
+    }
+
+    [Fact]
     public void BoxRemapsMoveEveryEntryWithItsBoxInOneWrite()
     {
         var bank = new FileBankService(_root);

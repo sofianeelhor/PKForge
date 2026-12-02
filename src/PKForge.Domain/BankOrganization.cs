@@ -11,6 +11,10 @@ public interface IBankFacts
     /// <summary>Display name of a species id; empty when the id is outside the table.</summary>
     string SpeciesName(int species);
 
+    /// <summary>Where the entry came from as shown: its save's current name when the player named
+    /// it (see <see cref="BankEntryInfo.SourceDocumentId"/>), else the name stored at deposit.</summary>
+    string SourceName(BankEntryInfo info) => info.SourceName;
+
     /// <summary>True while the stored bytes are an unhatched egg - read from the entity itself,
     /// never from the index. Callers should ask for this last: it is the only costly fact.</summary>
     bool IsEgg(BankEntry entry);
@@ -58,7 +62,7 @@ public sealed record BankFilter
     public bool ShinyOnly { get; init; }
     /// <summary>Source generation of the stored mon (its format), not the game it came from.</summary>
     public int? Generation { get; init; }
-    /// <summary>Source game name as captured at deposit time (e.g. "Emerald").</summary>
+    /// <summary>Where it came from, as <see cref="IBankFacts.SourceName"/> shows it (a save's name, "QR transfer").</summary>
     public string? SourceName { get; init; }
     /// <summary>A canonical <see cref="ParkType"/> id; either of the mon's types may match.</summary>
     public int? TypeId { get; init; }
@@ -113,7 +117,7 @@ public sealed record BankFilter
         if (ShinyOnly && !info.Shiny) return false;
         if (Generation is { } generation && info.Generation != generation) return false;
         if (SourceName is { Length: > 0 } source
-            && !string.Equals(info.SourceName, source, StringComparison.OrdinalIgnoreCase)) return false;
+            && !string.Equals(facts.SourceName(info), source, StringComparison.OrdinalIgnoreCase)) return false;
         if (LevelMin is { } min && info.Level < min) return false;
         if (LevelMax is { } max && info.Level > max) return false;
         if (Rarity != BankRarity.Any && !MatchesRarity(info.Species)) return false;
@@ -213,7 +217,7 @@ public static class BankSorting
             BankSortOrder.Generation => By(entries, e => e.Info.Generation, reverse),
             BankSortOrder.Nickname => By(entries, e => e.Info.Nickname, reverse, names),
             BankSortOrder.Type => By(entries, e => TypeKey(facts.Types(e.Info.Species, e.Info.Form)), reverse),
-            BankSortOrder.SourceGame => By(entries, e => e.Info.SourceName, reverse, names),
+            BankSortOrder.SourceGame => By(entries, e => facts.SourceName(e.Info), reverse, names),
             BankSortOrder.Rarity => By(entries, e => RarityRank(e.Info.Species), reverse),
             BankSortOrder.Gender => By(entries, facts.Gender, reverse),
             BankSortOrder.Ball => By(entries, facts.Ball, reverse),
