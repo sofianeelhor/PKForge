@@ -332,7 +332,7 @@ public sealed class PokeparkScene(ISpriteService sprites, PokeparkSpriteService 
     {
         // Its own shape, dark under the water (an oval until its sprite has loaded).
         var mon = _residents.FirstOrDefault(r => r.Id == actor.Resident.Id) ?? Visitor(actor);
-        if (mon is not null && walking.GetFrame(mon.Species, mon.Form, mon.Shiny, actor.Pose, actor.Facing, time - actor.PoseSince) is { } frame)
+        if (mon is not null && walking.FrameOf(mon.Id, mon.Species, mon.Form, mon.Shiny, actor.Pose, actor.Facing, time - actor.PoseSince) is { } frame)
         {
             var middle = new SKPoint(actor.X - frame.Feet.X, actor.Y - frame.Feet.Y);
             ParkWater.Deep(c, p, frame.Bitmap, frame.Source, middle, new SKPoint(actor.X, actor.Y), time);
@@ -346,7 +346,7 @@ public sealed class PokeparkScene(ISpriteService sprites, PokeparkSpriteService 
     private void DrawFlightShadow(SKCanvas c, SKPaint p, ParkActor actor, bool selected)
     {
         var mon = _residents.FirstOrDefault(r => r.Id == actor.Resident.Id) ?? Visitor(actor);
-        var size = mon is null ? 1 : walking.GetShadowSize(mon.Species, mon.Form, mon.Shiny) ?? 1;
+        var size = mon is null ? 1 : walking.ShadowSizeOf(mon.Id, mon.Species, mon.Form, mon.Shiny) ?? 1;
         var shrink = 1 - Math.Clamp(actor.Altitude / 60f, 0, .5f);
         if (selected)
         {
@@ -376,7 +376,7 @@ public sealed class PokeparkScene(ISpriteService sprites, PokeparkSpriteService 
         // No shadow on the ground for one lying up on top of another (Snorlax's belly).
         if (!swimming && !actor.InFlight && actor.Altitude == 0)
         {
-            var size = walking.GetShadowSize(mon.Species, mon.Form, mon.Shiny) ?? 1;
+            var size = walking.ShadowSizeOf(mon.Id, mon.Species, mon.Form, mon.Shiny) ?? 1;
             p.Color = new SKColor(0, 0, 0, (byte)(60 * opacity));
             c.DrawOval(actor.X, actor.Y, 4 + size * 2, 1.5f + size * .5f, p);
         }
@@ -384,7 +384,9 @@ public sealed class PokeparkScene(ISpriteService sprites, PokeparkSpriteService 
         // Ditto in disguise wears the other species' sprite, tinted its own purple.
         var (species, form, shiny) = actor.Disguise is { } copy ? (copy, 0, false) : (mon.Species, mon.Form, mon.Shiny);
         if (actor.Disguise is not null) walking.Warm(species, 0, false, static () => { });
-        var frame = walking.GetFrame(species, form, shiny, actor.Pose, actor.Facing, elapsed);
+        // A ROM hack's fakemon wears its game's box icon (not while Ditto copies another species).
+        var own = actor.Disguise is null ? mon.Id : null;
+        var frame = walking.FrameOf(own, species, form, shiny, actor.Pose, actor.Facing, elapsed);
         var light = p.ColorFilter;
         using var dittoTint = actor.Disguise is null || !actor.DisguiseTinted ? null : SKColorFilter.CreateBlendMode(new SKColor(225, 170, 255), SKBlendMode.Modulate);
         using var disguised = dittoTint is null ? null : light is null ? null : SKColorFilter.CreateCompose(light, dittoTint);
@@ -403,7 +405,7 @@ public sealed class PokeparkScene(ISpriteService sprites, PokeparkSpriteService 
             // Drawn on whole art pixels, the PMD shadow's middle on the feet; the big species a
             // little smaller (issue #48), nearest-sampled.
             var source = frame.Source;
-            var scale = walking.GetScale(species, form, shiny);
+            var scale = walking.ScaleOf(own, species, form, shiny);
             float middleX = actor.X - frame.Feet.X * scale, middleY = actor.Y - lift - frame.Feet.Y * scale + (swimming ? 4 : 0);
             float w = MathF.Round(source.Width * scale), h = MathF.Round(source.Height * scale);
             Sprite(frame.Bitmap, source, SKRect.Create(MathF.Round(middleX - w / 2), MathF.Round(middleY - h / 2), w, h));

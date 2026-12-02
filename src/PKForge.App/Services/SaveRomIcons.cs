@@ -77,6 +77,34 @@ internal static class SaveRomIcons
         }
     }
 
+    /// <summary>
+    /// The game's own box icon (PNG) for a Pokémon of the open save, given its exported bytes, when
+    /// the save's linked ROM names its species differently from <paramref name="nationalSpecies"/>
+    /// (a ROM hack's fakemon); else null. <paramref name="known"/> is false while the ROM has not been
+    /// read yet (a read is started): the answer may change. Any thread.
+    /// </summary>
+    public static byte[]? IconPng(byte[] data, string? format, int nationalSpecies, out bool known)
+    {
+        known = true;
+        var services = IPlatformApplication.Current?.Services;
+        if (services?.GetService<RomNames>() is not { } roms
+            || services.GetService<ISaveSessionService>() is not { Current: { } current }
+            || roms.LinkOf(current.Document.DocumentId)?.RomDocumentId is not { } romDocument)
+            return null;
+        if (!roms.TryLoaded(romDocument, out var rom))
+        {
+            known = false;
+            MainThread.BeginInvokeOnMainThread(() => Read(roms, romDocument, static () => { }));
+            return null;
+        }
+        if (rom?.Names is not { } names || EntityBytes.RawGen3(data, format) is not { } record)
+            return null;
+        var national = services.GetService<IGameDataService>()?.SpeciesNames ?? [];
+        var nationalName = (uint)nationalSpecies < (uint)national.Count ? national[nationalSpecies] : "";
+        var inGame = names.NameOf(record.Species);
+        return inGame is null || Gen3RomMatch.SameName(inGame, nationalName) ? null : rom.Icons.GetValueOrDefault(record.Species);
+    }
+
     private static SKImage? IconFor(ISaveEngineSession session, SlotSummary slot, RomNames.RomInfo rom,
         Gen3SpeciesNameTable names, IReadOnlyList<string> national)
     {

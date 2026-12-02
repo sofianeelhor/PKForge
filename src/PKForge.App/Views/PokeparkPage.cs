@@ -510,7 +510,7 @@ public sealed class PokeparkPage : ContentPage, IPadHandler, IPadStickHandler
                 foreach (var story in stories)
                     await PokeparkCardOverlay.ShowDialogueAsync(_host, "While you were away", story.Text);
                 foreach (var (mon, line) in parties)
-                    await PokeparkCardOverlay.ShowDialogueAsync(_host, mon.Name, line, () => _walking.GetPortrait(mon.Species, mon.Form, mon.Shiny, "Joyous"));
+                    await PokeparkCardOverlay.ShowDialogueAsync(_host, mon.Name, line, () => _walking.PortraitOf(mon.Id, mon.Species, mon.Form, mon.Shiny, "Joyous"));
             }
             finally { _menuOpen = false; RefreshRecent(); }
         });
@@ -596,7 +596,7 @@ public sealed class PokeparkPage : ContentPage, IPadHandler, IPadStickHandler
             _sprites.Warm(mon.Species, mon.Form, mon.Shiny, AssetsLoaded);
             _walking.Warm(mon.Species, mon.Form, mon.Shiny, AssetsLoaded);
             // Portraits for the card and the lower screen, before anyone opens them.
-            foreach (var emotion in new[] { "Normal", "Happy", "Joyous" }) _walking.GetPortrait(mon.Species, mon.Form, mon.Shiny, emotion);
+            foreach (var emotion in new[] { "Normal", "Happy", "Joyous" }) _walking.PortraitOf(mon.Id, mon.Species, mon.Form, mon.Shiny, emotion);
         }
         MarkWidgetDirty();
         _canvas.InvalidateSurface();
@@ -1075,7 +1075,7 @@ public sealed class PokeparkPage : ContentPage, IPadHandler, IPadStickHandler
     }
 
     private SKBitmap? PortraitFor(ParkPokemon mon) =>
-        _walking.GetPortrait(mon.Species, mon.Form, mon.Shiny, ParkLife.PortraitFor(_scene.Life[mon.Id]?.Mood ?? "Content"));
+        _walking.PortraitOf(mon.Id, mon.Species, mon.Form, mon.Shiny, ParkLife.PortraitFor(_scene.Life[mon.Id]?.Mood ?? "Content"));
 
     private async Task DetailsAsync()
     {
@@ -1129,7 +1129,7 @@ public sealed class PokeparkPage : ContentPage, IPadHandler, IPadStickHandler
             // one (a refusal, a species habit), the usual dialogue otherwise.
             var emotion = reply.Line is null ? action switch { "relax" => "Normal", _ => "Happy" } : reply.Emotion;
             await PokeparkCardOverlay.ShowDialogueAsync(_host, mon.Name, reply.Line ?? dialogue.Text,
-                () => _walking.GetPortrait(mon.Species, mon.Form, mon.Shiny, emotion));
+                () => _walking.PortraitOf(mon.Id, mon.Species, mon.Form, mon.Shiny, emotion));
             SaveCare();
         }
         finally { _menuOpen = false; _scene.CoveredBottom = 0; }
@@ -1150,7 +1150,7 @@ public sealed class PokeparkPage : ContentPage, IPadHandler, IPadStickHandler
             _ => ($"{mon.Name} munches the {berry} Berry happily, down to the last crumb.", "Happy")
         };
         await PokeparkCardOverlay.ShowDialogueAsync(_host, mon.Name, line,
-            () => _walking.GetPortrait(mon.Species, mon.Form, mon.Shiny, emotion));
+            () => _walking.PortraitOf(mon.Id, mon.Species, mon.Form, mon.Shiny, emotion));
         SaveCare();
     }
 
@@ -1531,7 +1531,7 @@ public sealed class PokeparkPage : ContentPage, IPadHandler, IPadStickHandler
         _seekCursor = -1;
         _scene.SeekCursor = null;
         if (reply.Line is { } line)
-            await PokeparkCardOverlay.ShowDialogueAsync(_host, mon.Name, line, () => _walking.GetPortrait(mon.Species, mon.Form, mon.Shiny, reply.Emotion));
+            await PokeparkCardOverlay.ShowDialogueAsync(_host, mon.Name, line, () => _walking.PortraitOf(mon.Id, mon.Species, mon.Form, mon.Shiny, reply.Emotion));
     }
 
     private void Dig(ParkPoint? target)
@@ -1626,7 +1626,7 @@ public sealed class PokeparkPage : ContentPage, IPadHandler, IPadStickHandler
             try
             {
                 await PokeparkCardOverlay.ShowDialogueAsync(_host, host?.Name ?? "Poképark", result,
-                    host is null ? null : () => _walking.GetPortrait(host.Species, host.Form, host.Shiny, "Joyous"));
+                    host is null ? null : () => _walking.PortraitOf(host.Id, host.Species, host.Form, host.Shiny, "Joyous"));
             }
             finally
             {
@@ -1649,7 +1649,7 @@ public sealed class PokeparkPage : ContentPage, IPadHandler, IPadStickHandler
             {
                 _scene.CoveredBottom = PokeparkCardOverlay.CoveredHeight(_canvas.CanvasSize.Width);
                 await PokeparkCardOverlay.ShowDialogueAsync(_host, mon.Name, line,
-                    () => _walking.GetPortrait(mon.Species, mon.Form, mon.Shiny, reply.Emotion));
+                    () => _walking.PortraitOf(mon.Id, mon.Species, mon.Form, mon.Shiny, reply.Emotion));
             }
             finally { _menuOpen = false; _scene.CoveredBottom = 0; }
         });

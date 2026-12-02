@@ -88,7 +88,7 @@ public static class PokeparkWidgetPublisher
         // The living park's poses: asking for them starts the loads of the ones not on disk yet
         // (a sit, a sleep); they get the rest of the wait, and a pose still loading stands idle.
         var deadline = DateTime.UtcNow + spriteWait;
-        bool Pending() => roster.Any(mon => LivePark.Clips.Any(c => walking.GetClip(mon.Species, mon.Form, mon.Shiny, c.Pose, c.Direction)?.Pending == true));
+        bool Pending() => roster.Any(mon => LivePark.Clips.Any(c => walking.ClipOf(mon.Id, mon.Species, mon.Form, mon.Shiny, c.Pose, c.Direction)?.Pending == true));
         while (Pending() && DateTime.UtcNow < deadline)
             await Task.Delay(150).ConfigureAwait(false);
 
@@ -98,7 +98,8 @@ public static class PokeparkWidgetPublisher
         foreach (var mon in roster)
         {
             string? file = null;
-            var key = $"{mon.Species}-{mon.Form}-{(mon.Shiny ? "s" : "n")}";
+            // A ROM hack's fakemon has its game's icon, its own sheet.
+            var key = ParkOwnIcons.Key(mon.Id) ?? $"{mon.Species}-{mon.Form}-{(mon.Shiny ? "s" : "n")}";
             if (Frame(walking, mon) is { } frame && Standing(frame) is { } png)
             {
                 file = key + ".png";
@@ -108,7 +109,7 @@ public static class PokeparkWidgetPublisher
             var live = key + "-live.png";
             if (!lives.TryGetValue(live, out var clips)) lives[live] = clips = Live(walking, mon, live, sprites);
             residents.Add(new(mon.Id, mon.Name, mon.Species, mon.Form, mon.Shiny, file, clips is null ? null : live, clips,
-                clips is null ? 1 : walking.GetScale(mon.Species, mon.Form, mon.Shiny)));
+                clips is null ? 1 : walking.ScaleOf(mon.Id, mon.Species, mon.Form, mon.Shiny)));
         }
         return (new ParkWidgetSnapshot([.. residents], moments, DateTimeOffset.Now), sprites);
     }
@@ -120,7 +121,7 @@ public static class PokeparkWidgetPublisher
         {
             var sources = new List<LiveParkSource>();
             foreach (var (clip, pose, direction) in LivePark.Clips)
-                if (walking.GetClip(mon.Species, mon.Form, mon.Shiny, pose, direction) is { } found)
+                if (walking.ClipOf(mon.Id, mon.Species, mon.Form, mon.Shiny, pose, direction) is { } found)
                     sources.Add(new(clip, found.Bitmap, found.Sources, found.Feet, found.Durations));
             if (sources.Count == 0 || LiveParkSheet.Build(sources) is not { } built) return null;
             using (built.Sheet)
@@ -140,7 +141,7 @@ public static class PokeparkWidgetPublisher
     }
 
     private static ParkSpriteFrame? Frame(PokeparkSpriteService walking, ParkPokemon mon) =>
-        walking.GetFrame(mon.Species, mon.Form, mon.Shiny, ParkPose.Idle, 0, 0);
+        walking.FrameOf(mon.Id, mon.Species, mon.Form, mon.Shiny, ParkPose.Idle, 0, 0);
 
     /// <summary>The first idle frame facing the viewer, trimmed to its opaque pixels, as PNG.</summary>
     private static byte[]? Standing(ParkSpriteFrame frame)

@@ -42,7 +42,7 @@ public sealed class PokeparkJournalView : SKCanvasView
         var unit = e.Info.Width / 1240f;
         PksmPaint.LogoGrid(c, new SKRect(0, 0, e.Info.Width, e.Info.Height), 24 * unit, 3 * unit);
         if (_state?.Resident is not { } mon) return;
-        var bitmap = _sprites?.GetPortrait(mon.Species, mon.Form, mon.Shiny, ParkLife.PortraitFor(_state.Mood));
+        var bitmap = _sprites?.PortraitOf(mon.Id, mon.Species, mon.Form, mon.Shiny, ParkLife.PortraitFor(_state.Mood));
         if (!ReferenceEquals(bitmap, _portraitSource))
         {
             _portrait?.Dispose();

@@ -59,6 +59,28 @@ public sealed class PokeparkSpriteService
         lock (_gate) return key is not null && _sheets.TryGetValue(key, out var sheet) ? sheet?.Credits : null;
     }
 
+    // ── A resident's own look first: a ROM hack's fakemon wears its game's box icon (ParkOwnIcons) ──
+
+    /// <summary><see cref="GetFrame(int, int, bool, ParkPose, int, long)"/> for a resident: its own icon when it has one.</summary>
+    public ParkSpriteFrame? FrameOf(string? residentId, int species, int form, bool shiny, ParkPose pose, int direction, long elapsedMs) =>
+        ParkOwnIcons.Frame(residentId, pose, elapsedMs) ?? GetFrame(species, form, shiny, pose, direction, elapsedMs);
+
+    /// <summary><see cref="GetPortrait"/> for a resident: its own icon when it has one.</summary>
+    public SKBitmap? PortraitOf(string? residentId, int species, int form, bool shiny, string emotion = "Normal") =>
+        ParkOwnIcons.Portrait(residentId) ?? GetPortrait(species, form, shiny, emotion);
+
+    /// <summary><see cref="GetScale"/> for a resident: an icon is drawn 1:1.</summary>
+    public float ScaleOf(string? residentId, int species, int form, bool shiny) =>
+        ParkOwnIcons.Portrait(residentId) is not null ? 1 : GetScale(species, form, shiny);
+
+    /// <summary><see cref="GetShadowSize"/> for a resident: an icon has a medium shadow.</summary>
+    public int? ShadowSizeOf(string? residentId, int species, int form, bool shiny) =>
+        ParkOwnIcons.Portrait(residentId) is not null ? 1 : GetShadowSize(species, form, shiny);
+
+    /// <summary><see cref="GetClip"/> for a resident: its own icon when it has one.</summary>
+    public ParkSpriteClip? ClipOf(string? residentId, int species, int form, bool shiny, ParkPose pose, int direction) =>
+        ParkOwnIcons.Clip(residentId, pose) ?? GetClip(species, form, shiny, pose, direction);
+
     /// <summary>A standing or walking frame, for cards and bubbles.</summary>
     public ParkSpriteFrame? GetFrame(int species, int form, bool shiny, int direction, long elapsedMs, bool isWalking = true) =>
         GetFrame(species, form, shiny, isWalking ? ParkPose.Walk : ParkPose.Idle, direction, elapsedMs);

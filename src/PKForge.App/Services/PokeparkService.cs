@@ -7,8 +7,10 @@ namespace PKForge.App.Services;
 
 /// <param name="Soul">Who the Pokémon is whatever slot it came from (<see cref="ParkIdentity.Soul"/>);
 /// empty when its data could not be read.</param>
+/// <param name="Icon">Its own game's box icon (PNG) when that game's species is not the national one
+/// <paramref name="Species"/> names (a ROM hack's fakemon): the park draws it instead of PMD's sprite.</param>
 public sealed record ParkPokemon(string Id, int Species, int Form, bool Shiny, string Name, string Source,
-    string GameName = "", string TrainerName = "", string Origin = "", string Soul = "")
+    string GameName = "", string TrainerName = "", string Origin = "", string Soul = "", byte[]? Icon = null)
 {
     /// <summary>One per park: the Pokémon's identity, or its visit id when that is unknown.</summary>
     [System.Text.Json.Serialization.JsonIgnore]
@@ -39,7 +41,7 @@ public sealed class PokeparkService(IBankService bank, ISaveSessionService saves
             new ParkPokemon($"bank:{e.Id:N}", e.Info.Species, e.Info.Form, e.Info.Shiny,
                 Name(e.Info.Nickname, e.Info.Species), $"Bank · Box {e.Box + 1} · Slot {e.Slot + 1}",
                 GameName: $"Gen {e.Info.Generation}", TrainerName: "", Origin: e.Info.SourceName,
-                Soul: BankSoul(e))).ToList();
+                Soul: BankSoul(e), Icon: BankIcon(e.Info))).ToList();
         var session = saves.CurrentSession;
         var document = saves.Current?.Document;
         if (session is null || document is null) return result;
@@ -56,7 +58,7 @@ public sealed class PokeparkService(IBankService bank, ISaveSessionService saves
                 string.IsNullOrWhiteSpace(slot.Nickname) ? SpeciesName(species) : slot.Nickname,
                 $"{document.DisplayName} · {(slot.Box < 0 ? "Party" : $"Box {slot.Box + 1}")} · Slot {slot.Slot + 1}",
                 GameName: gameName, TrainerName: trainer, Origin: document.DisplayName,
-                Soul: SoulOf(() => session.ExportSlot(slot.Box, slot.Slot))));
+                Soul: SoulOf(() => session.ExportSlot(slot.Box, slot.Slot)), Icon: SaveIcon(session, slot.Box, slot.Slot, species, out _)));
         }
         return result;
     }
@@ -70,6 +72,50 @@ public sealed class PokeparkService(IBankService bank, ISaveSessionService saves
         var soul = SoulOf(() => new SlotExport(bank.GetData(entry.Id), "", entry.Info.Format));
         lock (_bankSouls) _bankSouls[entry.Id] = soul;
         return soul;
+    }
+
+    /// <summary>A Bank Pokémon's own game's icon, read from its ROM at deposit, when that game's
+    /// species is not the national one PKForge would draw (as the Bank draws it); else null.</summary>
+    private byte[]? BankIcon(BankEntryInfo info) =>
+        info.Rom is { Icon: { Length: > 0 } png, SpeciesName: { Length: > 0 } inGame }
+        && !PKForge.Engine.Roms.Gen3RomMatch.SameName(inGame, SpeciesName(info.Species)) ? png : null;
+
+    /// <summary>An open save's Pokémon's own game's icon, through the save's linked ROM (see
+    /// <see cref="SaveRomIcons"/>); <paramref name="known"/> is false while that ROM is being read.</summary>
+    private static byte[]? SaveIcon(ISaveEngineSession session, int box, int slot, int species, out bool known)
+    {
+        known = true;
+        try
+        {
+            var export = session.ExportSlot(box, slot);
+            return SaveRomIcons.IconPng(export.Data, export.Format, species, out known);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or IndexOutOfRangeException or NotSupportedException)
+        {
+            return null;
+        }
+    }
+
+    // Residents whose icon was looked for this run (found or not), so the roster asks once.
+    private readonly HashSet<string> _iconsLooked = new(StringComparer.Ordinal);
+
+    /// <summary>A resident invited before icons were kept, given its icon when its source can be read.</summary>
+    private ParkPokemon WithIcon(ParkPokemon mon)
+    {
+        if (mon.Icon is not null) return mon;
+        lock (_iconsLooked) if (_iconsLooked.Contains(mon.Id)) return mon;
+        byte[]? icon = null;
+        var known = false;
+        var parts = mon.Id.Split(':');
+        if (parts is ["bank", var guid, ..] && Guid.TryParse(guid, out var id))
+        {
+            known = true;
+            if (bank.GetAll().FirstOrDefault(e => e.Id == id) is { } entry) icon = BankIcon(entry.Info);
+        }
+        else if (SourceOf(mon) is { BankId: null } source)
+            icon = SaveRomIcons.IconPng(source.Data, source.Format, mon.Species, out known);
+        if (known) lock (_iconsLooked) _iconsLooked.Add(mon.Id);
+        return icon is null ? mon : mon with { Icon = icon };
     }
 
     /// <summary>The Pokémon's identity from its own data, empty when it cannot be read.</summary>
@@ -212,12 +258,13 @@ public sealed class PokeparkService(IBankService bank, ISaveSessionService saves
         roster = roster.Select(p =>
         {
             var named = IsLegacyFallbackName(p.Name, p.Species) ? p with { Name = SpeciesName(p.Species) } : p;
-            var known = named.Soul.Length > 0 ? named : WithSoul(named);
+            var known = WithIcon(named.Soul.Length > 0 ? named : WithSoul(named));
             if (!ReferenceEquals(known, p)) healed = true;
             return known;
         }).ToArray();
         var unique = roster.Where(p => p.Species > 0).DistinctBy(p => p.Id).DistinctBy(p => p.Identity).Take(MaximumResidents).ToArray();
         if (healed || unique.Length != roster.Length) SaveRoster(unique);
+        ParkOwnIcons.Register(unique);
         return unique;
     }
 
@@ -236,7 +283,8 @@ public sealed class PokeparkService(IBankService bank, ISaveSessionService saves
         return AddVisitor(new ParkPokemon($"bank:{entry.Id:N}", entry.Info.Species, entry.Info.Form,
             entry.Info.Shiny, Name(entry.Info.Nickname, entry.Info.Species),
             $"Bank · Box {entry.Box + 1} · Slot {entry.Slot + 1}",
-            GameName: $"Gen {entry.Info.Generation}", TrainerName: "", Origin: entry.Info.SourceName, Soul: BankSoul(entry)));
+            GameName: $"Gen {entry.Info.Generation}", TrainerName: "", Origin: entry.Info.SourceName, Soul: BankSoul(entry),
+            Icon: BankIcon(entry.Info)));
     }
 
     public string AddSaveVisitor(int box, int slot)
@@ -255,7 +303,7 @@ public sealed class PokeparkService(IBankService bank, ISaveSessionService saves
             detail.Form, detail.IsShiny, string.IsNullOrWhiteSpace(detail.Nickname) ? detail.SpeciesName : detail.Nickname,
             $"{document.DisplayName} · {(box < 0 ? "Party" : $"Box {box + 1}")} · Slot {slot + 1}",
             GameName: $"Gen {session.Generation}", TrainerName: session.GetTrainer().Name, Origin: document.DisplayName,
-            Soul: SoulOf(() => export)));
+            Soul: SoulOf(() => export), Icon: SaveRomIcons.IconPng(export.Data, export.Format, detail.Species, out _)));
     }
 
     private readonly Dictionary<string, int> _natures = new();

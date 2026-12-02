@@ -92,6 +92,8 @@ public sealed class PokeparkEventOverlay : IPadHandler
     // Showdown's animated sprite for each Pokémon in it; the park's own sprite where Showdown has none.
     private static (Func<long, SKBitmap?> Frame, bool Shiny) SpriteOf(ParkLifeResident mon, ISpriteService showdown, PokeparkSpriteService park)
     {
+        // A ROM hack's fakemon: its game's box icon, not the species its id maps to.
+        if (Services.ParkOwnIcons.Portrait(mon.Id) is { } own) return (_ => own, mon.Shiny);
         var look = new SpriteLook(mon.Species, mon.Form, mon.Shiny);
         showdown.WarmShowdown(look, static () => { });
         park.Warm(mon.Species, mon.Form, mon.Shiny, static () => { });
