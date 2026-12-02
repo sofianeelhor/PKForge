@@ -77,7 +77,10 @@ public sealed record MonSummary(
     // ── The game's own Pokédex category ("Vigilante", shown as "Vigilante Pokémon") and
     //    description, when the summary comes from a ROM's data; null otherwise.
     string? Category = null,
-    string? DexText = null)
+    string? DexText = null,
+    // ── The game's own box icon (PNG) when its species is not the national one Species names
+    //    (a ROM hack's fakemon): drawn instead of that species' sprite.
+    byte[]? GameIcon = null)
 {
     /// <summary>The sprite key of this Pokémon.</summary>
     public SpriteLook Look => new(Species, Form, IsShiny, Traits);

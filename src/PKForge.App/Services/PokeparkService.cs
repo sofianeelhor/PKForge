@@ -76,9 +76,7 @@ public sealed class PokeparkService(IBankService bank, ISaveSessionService saves
 
     /// <summary>A Bank Pokémon's own game's icon, read from its ROM at deposit, when that game's
     /// species is not the national one PKForge would draw (as the Bank draws it); else null.</summary>
-    private byte[]? BankIcon(BankEntryInfo info) =>
-        info.Rom is { Icon: { Length: > 0 } png, SpeciesName: { Length: > 0 } inGame }
-        && !PKForge.Engine.Roms.Gen3RomMatch.SameName(inGame, SpeciesName(info.Species)) ? png : null;
+    private static byte[]? BankIcon(BankEntryInfo info) => GameIcons.Of(info);
 
     /// <summary>An open save's Pokémon's own game's icon, through the save's linked ROM (see
     /// <see cref="SaveRomIcons"/>); <paramref name="known"/> is false while that ROM is being read.</summary>

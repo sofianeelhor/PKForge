@@ -479,6 +479,15 @@ public sealed class MonSummaryView : ContentView
             EggSprite.Draw(c, new SKRect(cx - 130, cy - 140, cx + 130, cy + 140));
             return;
         }
+        // A ROM hack's fakemon: its game's own box icon, by whole steps like the sprites.
+        if (s.GameIcon is { Length: > 0 } png && GameIconImage(png) is { } own)
+        {
+            var scale = Math.Clamp(MathF.Floor(Math.Min(520f / own.Width, 500f / own.Height)), 1, 7);
+            float iw = own.Width * scale, ih = own.Height * scale;
+            c.DrawImage(own, new SKRect(cx - iw / 2, cy - ih / 2, cx + iw / 2, cy + ih / 2),
+                new SKSamplingOptions(SKFilterMode.Nearest, SKMipmapMode.None));
+            return;
+        }
         if (!_sprites.TryGetShowdownFront(s.Look, Redraw, out var sprite)) return;
         if (sprite is null)
         {
@@ -491,6 +500,17 @@ public sealed class MonSummaryView : ContentView
         var image = Services.SpriteImages.Of(sprite);
         c.DrawImage(image, new SKRect(cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2),
             new SKSamplingOptions(SKFilterMode.Nearest, SKMipmapMode.None));
+    }
+
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<byte[], SKImage> GameIconImages = new();
+
+    /// <summary>A game icon's PNG decoded once.</summary>
+    private static SKImage? GameIconImage(byte[] png)
+    {
+        if (GameIconImages.TryGetValue(png, out var image)) return image;
+        image = SKImage.FromEncodedData(png);
+        if (image is not null) GameIconImages.AddOrUpdate(png, image);
+        return image;
     }
 
     /// <summary>

@@ -293,6 +293,9 @@ public static class SummaryLoaders
         if (entry.Info.Rom is { Sha1: { } sha1 } && RomPacks.Get(sha1) is { } pack
             && PKForge.Engine.Roms.Gen3RomRecord.Read(data, entry.Info.Format) is { } record)
             built = PKForge.Engine.Roms.Gen3RomSummary.Apply(record, pack, built, entry.Info.Species, entry.Info.Traits ?? default);
+        // A fakemon is drawn with its game's own box icon, as the Bank grid draws it.
+        if (built is not null && GameIcons.Of(entry.Info) is { } icon)
+            built = built with { GameIcon = icon };
         var cache = analyzeLegality ? BankFull : BankQuick;
         if (cache.Count > 256) cache.Clear();
         cache[key] = built;
@@ -319,9 +322,13 @@ public static class SummaryLoaders
         try
         {
             var export = session.ExportSlot(box, slot);
-            return PKForge.Engine.Roms.Gen3RomRecord.Read(export.Data, export.Format) is { } record
+            var summary = PKForge.Engine.Roms.Gen3RomRecord.Read(export.Data, export.Format) is { } record
                 ? PKForge.Engine.Roms.Gen3RomSummary.Apply(record, pack, built, built?.Species ?? 0, built?.Traits ?? default)
                 : built;
+            // A fakemon is drawn with its game's own box icon, as the box draws it.
+            return summary is not null && SaveRomIcons.IconPng(export.Data, export.Format, summary.Species, out _) is { } icon
+                ? summary with { GameIcon = icon }
+                : summary;
         }
         catch (Exception error) when (error is InvalidOperationException or NotSupportedException or ArgumentException)
         {
