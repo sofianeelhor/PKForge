@@ -1,3 +1,76 @@
+> [!IMPORTANT]
+> **This is a personal fork, not the original PKForge.** The original app is
+> [sofianeelhor/PKForge](https://github.com/sofianeelhor/PKForge). The releases, wiki and Discord
+> linked further down belong to the original and don't include this fork's changes, so please
+> don't report this fork's problems there.
+
+## About this fork
+
+This fork focuses on one thing: making the Bank a safe place to keep Pokémon from **ROM hacks**,
+and showing them the way their own game does.
+
+ROM hacks reuse Pokémon numbers for their own species, so the original app often shows a hack's
+Pokémon as whichever official Pokémon has the same number. This fork reads the hack's own ROM
+instead.
+
+**What it adds**
+
+- **Exact-byte storage for pokeemerald-expansion hacks.** Their Pokémon are kept in the Bank
+  exactly as the save stored them, and sealed: they can't be edited, converted or sent to an
+  official game, and they only go back into a save of the same kind.
+- **The game's own data, read from its ROM.** Link a save to its game ROM once (from the save's
+  long-press menu on Home, or when you first deposit). PKForge only reads the ROM and never changes
+  it. That save's Pokémon then show:
+  - the game's own species names and box icons
+  - their real types, base stats, abilities, level and stats
+  - the game's names for moves, abilities and items
+  - the Pokédex category and description
+
+  This applies in the Bank, in the open save's boxes and summaries, and in the Poképark.
+- **Origins by save name.** A Bank Pokémon shows which save it came from, under the name you gave
+  that save on Home.
+
+**Tested hacks**
+
+| Hack | How the Bank keeps it | Shown with the game's own data |
+|---|---|---|
+| Super Mariomon | sealed, exact bytes | yes, including its "Tattledex" |
+| Pokémon Emerald Seaglass | sealed, exact bytes | yes (checked against the ROM only) |
+| Pokémon Clover | as a regular FireRed Pokémon | yes |
+| Pokémon Unbound | the original app's support | the original app's support |
+| Pokémon Odyssey | not supported: misread as Radical Red, so don't move Pokémon from its boxes | no |
+
+**Limits**
+
+- Only pokeemerald-expansion hacks are sealed. Hacks that PKForge reads as a plain Gen 3 game,
+  like Clover, are stored as ordinary FireRed or Emerald Pokémon. They can still be sent to other
+  games, where they become the official Pokémon with the same number.
+- Unbound and Radical Red Pokémon can still be converted for other games, as in the original.
+- A sealed Pokémon goes back into any save of the same kind, not only the hack it came from.
+- Saves of Emerald Exceeded, Elite Redux, Fire Red Extended, Crystal Advance Redux and Quetzal
+  can't send Pokémon to the Bank yet.
+- The Poképark daycare and the Pokéwalker work out levels and stats with official data, which is
+  wrong for hacks like Clover. Keep their "write back" setting off when you use such hacks.
+- Moves a hack changed show their name only.
+
+**Building**
+
+This fork has no releases. Build the APK yourself with the .NET 10 SDK and its `maui-android`
+workload, after initializing the git submodules:
+
+```bash
+dotnet build src/PKForge.App/PKForge.App.csproj -f net10.0-android -c Debug \
+  -p:DiagnosticBuild=true -p:AndroidKeyStore=false \
+  -p:AndroidSdkDirectory=<your Android SDK> -p:JavaSdkDirectory=<your JDK 21>
+```
+
+`DiagnosticBuild=true` gives the package `org.pkforge.app.debug`, which installs beside the
+official app.
+
+*Everything below is the original project's README.*
+
+---
+
 <p align="center"><img src="docs/images/logo-transparent.png" alt="PKForge" width="140" /></p>
 
 <p align="center"><b>A Pokémon save editor and bank for Android, with support for dual-screen handhelds.</b></p>
