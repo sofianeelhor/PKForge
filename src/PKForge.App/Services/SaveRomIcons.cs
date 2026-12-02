@@ -18,6 +18,35 @@ namespace PKForge.App.Services;
 internal static class SaveRomIcons
 {
     private static readonly ConditionalWeakTable<SlotSummary, object> Looked = new();
+    private static readonly ConditionalWeakTable<object, StrongBox<string?>> Names = new();
+
+    /// <summary>
+    /// The game's own species name for the open save's Pokémon at <paramref name="box"/>,
+    /// <paramref name="slot"/>, when it differs from the national species PKForge would name (a ROM
+    /// hack's fakemon); else null. <paramref name="read"/> is what was read from that slot (a
+    /// changed slot reads as a new object): the answer is kept for it. Null too while the linked
+    /// ROM is still being read.
+    /// </summary>
+    public static string? InGameName(object read, int box, int slot, int nationalSpecies)
+    {
+        if (Names.TryGetValue(read, out var known))
+            return known.Value;
+        var services = IPlatformApplication.Current?.Services;
+        if (services?.GetService<RomNames>() is not { } roms
+            || services.GetService<ISaveSessionService>() is not { Current: { } current, CurrentSession: { } session })
+            return null;
+        if (roms.LinkOf(current.Document.DocumentId)?.RomDocumentId is not { } romDocument)
+        {
+            Names.AddOrUpdate(read, new StrongBox<string?>(null)); // no linked ROM: PKForge's names
+            return null;
+        }
+        if (!roms.TryLoaded(romDocument, out var rom))
+            return null; // not read yet: ask again later
+        var national = services.GetService<IGameDataService>()?.SpeciesNames ?? [];
+        var name = rom?.Names is { } names ? GameName(session, box, slot, nationalSpecies, names, national).Name : null;
+        Names.AddOrUpdate(read, new StrongBox<string?>(name));
+        return name;
+    }
     private static readonly object Seen = new();
     private static readonly Dictionary<(string Rom, int Species), SKImage> Images = [];
     private static string? _reading;
@@ -51,29 +80,38 @@ internal static class SaveRomIcons
     private static SKImage? IconFor(ISaveEngineSession session, SlotSummary slot, RomNames.RomInfo rom,
         Gen3SpeciesNameTable names, IReadOnlyList<string> national)
     {
+        var (name, species) = GameName(session, slot.Box, slot.Slot, slot.Species!.Value, names, national);
+        if (name is null || !rom.Icons.TryGetValue(species, out var png))
+            return null;
+        var key = (rom.Sha1, species);
+        if (!Images.TryGetValue(key, out var image))
+        {
+            image = SKImage.FromEncodedData(png);
+            if (image is null) return null;
+            Images[key] = image;
+        }
+        return image;
+    }
+
+    /// <summary>The game's own name for the Pokémon at a slot and its raw species id, or a null name
+    /// when the game calls it what PKForge already does (or the slot cannot be read raw).</summary>
+    private static (string? Name, int Species) GameName(ISaveEngineSession session, int box, int slot, int nationalSpecies,
+        Gen3SpeciesNameTable names, IReadOnlyList<string> national)
+    {
         try
         {
-            var export = session.ExportSlot(slot.Box, slot.Slot);
+            var export = session.ExportSlot(box, slot);
             if (EntityBytes.RawGen3(export.Data, export.Format) is not { } record)
-                return null;
+                return (null, 0);
             var inGame = names.NameOf(record.Species);
-            var nationalName = (uint)slot.Species!.Value < (uint)national.Count ? national[slot.Species.Value] : "";
-            if (inGame is null || Gen3RomMatch.SameName(inGame, nationalName))
-                return null; // the game calls it what PKForge already draws
-            if (!rom.Icons.TryGetValue(record.Species, out var png))
-                return null;
-            var key = (rom.Sha1, record.Species);
-            if (!Images.TryGetValue(key, out var image))
-            {
-                image = SKImage.FromEncodedData(png);
-                if (image is null) return null;
-                Images[key] = image;
-            }
-            return image;
+            var nationalName = (uint)nationalSpecies < (uint)national.Count ? national[nationalSpecies] : "";
+            return inGame is null || Gen3RomMatch.SameName(inGame, nationalName)
+                ? (null, record.Species) // the game calls it what PKForge already draws
+                : (inGame, record.Species);
         }
         catch (Exception error) when (error is InvalidOperationException or NotSupportedException or ArgumentException or IndexOutOfRangeException)
         {
-            return null; // a slot this engine cannot export keeps PKForge's own sprite
+            return (null, 0); // a slot this engine cannot export keeps PKForge's own sprite and name
         }
     }
 

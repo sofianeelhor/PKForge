@@ -70,7 +70,14 @@ public sealed record MonSummary(
     // ── Sprite key beyond species/form/shiny (gender art, Alcremie sweet, cosplay)
     SpriteTraits Traits = default,
     // ── The legality checks grouped by topic (null = not analyzed, or an older report)
-    IReadOnlyList<LegalityCheck>? LegalityChecks = null)
+    IReadOnlyList<LegalityCheck>? LegalityChecks = null,
+    // ── The game's own name for each of Types, when the summary comes from a ROM's data: a type
+    //    with no standard id (-1 in Types, such as a hack's own) is shown by this name.
+    IReadOnlyList<string>? TypeNames = null,
+    // ── The game's own Pokédex category ("Vigilante", shown as "Vigilante Pokémon") and
+    //    description, when the summary comes from a ROM's data; null otherwise.
+    string? Category = null,
+    string? DexText = null)
 {
     /// <summary>The sprite key of this Pokémon.</summary>
     public SpriteLook Look => new(Species, Form, IsShiny, Traits);

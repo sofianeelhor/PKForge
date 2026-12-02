@@ -91,12 +91,26 @@ public sealed partial class BoxBrowserPage
         var (species, _) = PendingSpeciesForm();
         if (species <= 0) species = selected.Species;
         var speciesName = (uint)species < (uint)data.SpeciesNames.Count ? data.SpeciesNames[species] : $"#{species}";
+        // A ROM hack's own species, as its linked ROM names it.
+        if (species == selected.Species && GameSpeciesName() is { } inGame)
+            speciesName = inGame;
         var name = string.IsNullOrWhiteSpace(_viewModel.EditNickname) ? speciesName : _viewModel.EditNickname;
         var header = new EditorPaint.Header(name, ParseInt(_viewModel.EditLevel) ?? selected.Level, _viewModel.EditShiny,
             ParseInt(_viewModel.EditGender) ?? selected.Gender, speciesName, _editorExpLine);
         var unit = Math.Min(args.Info.Width / EditorPaint.DesignWidth, args.Info.Height / EditorPaint.DesignHeaderHeight);
         EditorPaint.PaintHeader(canvas, new SKRect(0, 0, args.Info.Width, args.Info.Height), header, PixelTypeface(), unit);
     }
+
+    /// <summary>
+    /// The selected Pokémon's species as its own game names it, when the save's linked ROM calls it
+    /// something else than PKForge's national species (a ROM hack's fakemon), while the species
+    /// field still holds what was read; else null.
+    /// </summary>
+    private string? GameSpeciesName() =>
+        _viewModel.Selected is { IsEmpty: false } selected
+        && GetVmString(nameof(BoxBrowserViewModel.EditSpecies)) == selected.Species.ToString(System.Globalization.CultureInfo.InvariantCulture)
+            ? Services.SaveRomIcons.InGameName(selected, _viewModel.BoxIndex, _viewModel.SelectedSlot, selected.Species)
+            : null;
 
     /// <summary>The EXP line the header shows beside the species tab; null hides it.</summary>
     private void SetEditorExpLine(string? line)

@@ -592,12 +592,12 @@ public sealed class MonSummaryView : ContentView
         SummaryInk.Draw(c, SummaryInk.Fit(status, 36, 150), 572, SummaryInk.Center(top + 39, 36), 36, tone, align: SKTextAlign.Right);
 
         if (s.IsEgg) return;
-        var types = s.Types.Where(TypeFacts.IsValid).ToList();
+        var types = TypePlates.Of(s).ToList();
         const float plate = 184, gap = 20;
         var x = 307 - (types.Count * plate + Math.Max(0, types.Count - 1) * gap) / 2;
-        foreach (var type in types)
+        foreach (var (type, name) in types)
         {
-            TypePlates.Paint(c, new SKRect(x, top + 106, x + plate, top + 166), type);
+            TypePlates.Paint(c, new SKRect(x, top + 106, x + plate, top + 166), type, name);
             x += plate + gap;
         }
     }

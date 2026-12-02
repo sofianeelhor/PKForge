@@ -150,11 +150,11 @@ public sealed class Gen3SpeciesNameTable
         return end >= 2 && IsText(entry[..end]);
     }
 
-    private static bool Matches(ReadOnlySpan<byte> rom, int at, ReadOnlySpan<byte> expected) =>
+    internal static bool Matches(ReadOnlySpan<byte> rom, int at, ReadOnlySpan<byte> expected) =>
         at >= 0 && at + expected.Length <= rom.Length && rom.Slice(at, expected.Length).SequenceEqual(expected);
 
     /// <summary>A name as the game stores it: Gen 3 international text, then the terminator.</summary>
-    private static byte[] Encode(string name)
+    internal static byte[] Encode(string name)
     {
         var bytes = new byte[name.Length + 1];
         for (var i = 0; i < name.Length; i++)
@@ -163,13 +163,14 @@ public sealed class Gen3SpeciesNameTable
         return bytes;
     }
 
-    private static int Named(string[] names) => names.Count(name => name.Length > 0);
+    internal static int Named(string[] names) => names.Count(name => name.Length > 0);
 
     /// <summary>Every consecutive entry from entry 0 that reads as a name, a blank entry being an
-    /// empty one, up to the last named entry.</summary>
-    private static string[] ReadNames(ReadOnlySpan<byte> rom, int offset, int stride)
+    /// empty one, up to the last named entry. <paramref name="maxNameBytes"/> is the longest name
+    /// field, terminator included (13 for species).</summary>
+    internal static string[] ReadNames(ReadOnlySpan<byte> rom, int offset, int stride, int maxNameBytes = MaxNameBytes)
     {
-        var width = Math.Min(stride, MaxNameBytes);
+        var width = Math.Min(stride, maxNameBytes);
         var names = new List<string>();
         var blankRun = 0;
         for (var index = 0; index < MaxEntries && blankRun < MaxBlankRun; index++)
@@ -200,7 +201,7 @@ public sealed class Gen3SpeciesNameTable
     /// (0x00-0x2F), and digits, punctuation, ♂/♀, letters, colon and umlauts (0xA1-0xF6).
     /// Anything else means the entry is other data, so the table has ended.
     /// </summary>
-    private static bool IsText(ReadOnlySpan<byte> text)
+    internal static bool IsText(ReadOnlySpan<byte> text)
     {
         foreach (var b in text)
         {

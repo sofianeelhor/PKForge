@@ -4805,7 +4805,7 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
         View? otRow = null;
 
         var species = FocusBorder(NamedPicker("SPECIES", nameof(BoxBrowserViewModel.EditSpecies), data.SpeciesNames, null,
-            openPokedex: true, shaded: true), "Species", async () =>
+            openPokedex: true, shaded: true, shownName: GameSpeciesName), "Species", async () =>
         {
             var session = _sessionsFor();
             if (session is null) return;

@@ -74,6 +74,10 @@ internal static class ExpansionEntity
         return new BankEntryInfo(species, 0, mon.IsShiny, nickname, mon.Level, 3, sourceName, name, 0, default(SpriteTraits));
     }
 
+    /// <summary>The sealed record decoded (read-only use: nothing is ever written back), or null.</summary>
+    internal static ExpansionMon? Mon(byte[] bytes, string? format) =>
+        Recognize(format) is { } name ? Read(bytes, name) : null;
+
     /// <summary>The record's raw species id, as the hack numbers it, and its stored nickname
     /// field; null when unreadable.</summary>
     public static (int Species, string Nickname)? RawSpecies(byte[] bytes, string format) =>

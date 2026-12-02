@@ -119,7 +119,8 @@ public sealed class SecondScreenBoxPage : ContentPage
             if (!boxCache.TryGetValue(key, out var built))
             {
                 var watch = System.Diagnostics.Stopwatch.StartNew();
-                try { built = await Task.Run(() => summaries.Build(session, detail.Box, detail.Slot)); }
+                // Through the loader, so a ROM hack's species shows its own game's data here too.
+                try { built = await SummaryLoaders.FromSlot(session, summaries, detail.Box, detail.Slot, analyzeLegality: false); }
                 catch (Exception) { built = null; }
                 PerfTrace.Log("second.box-build", watch);
                 if (boxCache.Count > 64) boxCache.Clear();

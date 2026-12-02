@@ -15,7 +15,8 @@ public sealed class RomNames(ISaveFileAccess files, JsonRomLinkStore links)
 {
     /// <summary>What one read of a ROM keeps: its id, its species names, and its box icons as small
     /// PNGs by raw species id (decoded once, so the ROM itself is not kept in memory).</summary>
-    public sealed record RomInfo(string Sha1, string? Title, Gen3SpeciesNameTable? Names, IReadOnlyDictionary<int, byte[]> Icons);
+    public sealed record RomInfo(string Sha1, string? Title, Gen3SpeciesNameTable? Names, IReadOnlyDictionary<int, byte[]> Icons,
+        Gen3RomPack? Pack = null);
 
     private readonly Dictionary<string, RomInfo?> _loaded = new(StringComparer.Ordinal);
     private readonly Lock _gate = new();
@@ -89,7 +90,10 @@ public sealed class RomNames(ISaveFileAccess files, JsonRomLinkStore links)
             {
                 var rom = bytes.ToArray();
                 var names = Gen3SpeciesNameTable.Find(rom);
-                return new RomInfo(RomIdentity.Sha1(rom), RomIdentity.HeaderTitle(rom), names, IconsOf(rom, names));
+                // The game's species data and names, kept by SHA-1 for its Pokémon's summaries.
+                var pack = RomPacks.Get(RomIdentity.Sha1(rom)) ?? Gen3RomPack.Extract(rom);
+                RomPacks.Save(pack);
+                return new RomInfo(pack.Sha1, pack.Title, names, IconsOf(rom, names), pack);
             }).ConfigureAwait(false);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException

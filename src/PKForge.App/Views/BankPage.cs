@@ -2188,11 +2188,15 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
         }
         var from = string.IsNullOrWhiteSpace(info.SourceName) ? $"Gen {info.Generation}" : $"From {info.SourceName}";
         EditorPaint.PaintHeader(canvas, new SKRect(0, 0, width, EditorPaint.DesignHeaderHeight),
-            new EditorPaint.Header(name, info.Level, info.Shiny, summary?.Gender ?? -1, species, from, accent), face, 1);
+            // The summary's level when loaded: a ROM hack's species grows at its own game's rate.
+            new EditorPaint.Header(name, summary?.Level ?? info.Level, info.Shiny, summary?.Gender ?? -1, species, from, accent), face, 1);
 
         // The Pokédex entry card along the bottom, as tall as its text.
         const float dexText = 28;
-        var (dexLines, version) = ownSpecies ? (new List<string>(), "") : DexEntryLines(entry.Id, info.Species, dexText, width - 100);
+        // A species its own game names differently: that game's Pokédex text, when its ROM was read.
+        var (dexLines, version) = !ownSpecies ? DexEntryLines(entry.Id, info.Species, dexText, width - 100)
+            : summary?.DexText is { Length: > 0 } own ? (SummaryInk.Wrap(own, dexText, width - 100).Take(DexMaxLines).ToList(), "")
+            : (new List<string>(), "");
         var dexHeight = dexLines.Count == 0 ? 0 : 40 + dexLines.Count * SummaryInk.Leading(dexText);
         var dexTop = height - 24 - dexHeight;
 
@@ -2206,16 +2210,21 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
         const float labelX = 304, valueX = 440;
         void Text(string label, string? value) => rows.Add((label, cy =>
             SummaryInk.Draw(canvas, SummaryInk.Fit(value ?? "None", text, width - valueX - 24), valueX, SummaryInk.Center(cy, text), text, EditorPaint.Value)));
-        Text($"No.{info.Species:000}", DexFacts.Default.Genus(info.Species) ?? species);
+        // A species its own game names differently has no PKForge category ("Vigilante Pokémon"
+        // belongs to the national species its id maps to): its in-game id and name instead.
+        if (ownSpecies && info.Rom is { RawSpecies: var raw })
+            Text($"No.{raw:000}", summary?.Category is { Length: > 0 } category ? $"{category} Pokémon" : species);
+        else
+            Text($"No.{info.Species:000}", DexFacts.Default.Genus(info.Species) ?? species);
         if (summary is not null)
         {
             if (summary.Types.Count > 0)
                 rows.Add(("Type", cy =>
                 {
                     var x = valueX;
-                    foreach (var type in summary.Types)
+                    foreach (var (type, name) in TypePlates.Of(summary))
                     {
-                        TypePlates.Paint(canvas, new SKRect(x, cy - 19, x + 124, cy + 19), type);
+                        TypePlates.Paint(canvas, new SKRect(x, cy - 19, x + 124, cy + 19), type, name);
                         x += 134;
                     }
                 }));
@@ -2343,7 +2352,9 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
             SummaryInk.Draw(canvas, line, area.Left, y, size, Pksm.Ink);
             y += SummaryInk.Leading(size);
         }
-        SummaryInk.Draw(canvas, $"Pokémon {version}", area.Right, y - SummaryInk.Leading(size), size, EditorPaint.Cyan, align: SKTextAlign.Right);
+        // A ROM hack's own entry has no game name PKForge can trust (Clover's header says Emerald).
+        if (version.Length > 0)
+            SummaryInk.Draw(canvas, $"Pokémon {version}", area.Right, y - SummaryInk.Leading(size), size, EditorPaint.Cyan, align: SKTextAlign.Right);
     }
 
     /// <summary>A new Pokédex entry every little while, like flipping through the dex.</summary>

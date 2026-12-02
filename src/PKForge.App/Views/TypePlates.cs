@@ -22,6 +22,26 @@ internal static class TypePlates
         Paint(c, r, SummaryChrome.Lighter(color, 0.12f), SummaryChrome.Darker(color, 0.35f), TypeFacts.Name(type).ToUpperInvariant());
     }
 
+    /// <summary>
+    /// A summary's type plate: the standard plate for a known type, else (a ROM hack's own type,
+    /// such as Pokémon Odyssey's "Aether") a neutral plate with the game's own name.
+    /// </summary>
+    public static void Paint(SKCanvas c, SKRect r, int type, string? gameName)
+    {
+        if (TypeFacts.IsValid(type) || gameName is not { Length: > 0 })
+        {
+            Paint(c, r, type);
+            return;
+        }
+        var neutral = InfoKit.TypeColor(-1).ToSKColor();
+        Paint(c, r, SummaryChrome.Lighter(neutral, 0.12f), SummaryChrome.Darker(neutral, 0.35f), gameName.ToUpperInvariant());
+    }
+
+    /// <summary>The types a summary shows: each with the game's name when the summary came from a ROM.</summary>
+    public static IEnumerable<(int Type, string? Name)> Of(Domain.MonSummary s) =>
+        s.Types.Select((type, i) => (type, s.TypeNames is { } names && i < names.Count ? names[i] : null))
+            .Where(t => TypeFacts.IsValid(t.type) || t.Item2 is { Length: > 0 });
+
     /// <summary>A plate in any colours (the move categories share one blue).</summary>
     public static void Paint(SKCanvas c, SKRect r, SKColor light, SKColor dark, string label)
     {
