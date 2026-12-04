@@ -1,0 +1,69 @@
+name: My save isn't found or doesn't open
+description: PKForge doesn't see your game, can't open it, or takes it for another one. Also for an emulator that isn't in the list
+labels: [emulator]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **The more detailed your report is, the more seriously it will be taken.** With the exact folders and the logs I can usually see what went wrong, with only "my game isn't there" I can't.
+
+        Most of the time it's the folder that was picked: [Choosing the right folder](https://github.com/sofianeelhor/PKForge/wiki/Choosing-the-Right-Folder) shows which one to take for each emulator.
+        Save inside the game too. Save states can't be read.
+  - type: dropdown
+    id: problem
+    attributes:
+      label: What goes wrong
+      options:
+        - I linked the folder and the game isn't there
+        - The game is there but it doesn't open
+        - It opens as another game
+        - It opens but I can't edit it
+        - My emulator isn't in the list
+        - Something else
+    validations:
+      required: true
+  - type: input
+    id: emulator
+    attributes:
+      label: Emulator
+      description: With a link if it isn't in PKForge's list.
+      placeholder: Eden
+    validations:
+      required: true
+  - type: input
+    id: game
+    attributes:
+      label: Game
+      description: With its language, and the version if it's a ROM hack.
+      placeholder: Shining Pearl (English)
+    validations:
+      required: true
+  - type: textarea
+    id: folder
+    attributes:
+      label: Where the save is
+      description: The folder you linked, the folders inside it, and the name of the save file.
+      placeholder: |
+        I linked Emulation/eden
+        The save is in Emulation/eden/nand/user/save/.../SaveData.bin
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: PKForge version and device
+      placeholder: 3.2.2, AYN Thor
+    validations:
+      required: true
+  - type: textarea
+    id: files
+    attributes:
+      label: Logs and save
+      description: |
+        Settings > Help and about > Share logs gives you a zip that says what PKForge found in your folders. It helps a lot here.
+        If the save is found but doesn't open, attach it too, zipped (GitHub refuses .sav files).
+        Everything you post here is public.
+  - type: textarea
+    id: extra
+    attributes:
+      label: Anything else

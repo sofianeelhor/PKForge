@@ -1,0 +1,89 @@
+name: Something is broken
+description: A crash, a wrong value, a menu that doesn't work, a Pokémon that changed when it shouldn't
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **The more detailed your report is, the more seriously it will be taken.** I can't do much with "it doesn't work". The exact steps, a screenshot and your save are what let me find the problem.
+
+        If a change damaged your save, open **Save data > Restore points** in PKForge to go back to the save as it was before.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you saw and what you expected. Copy the message if there is one.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How to make it happen again
+      description: Every step from opening PKForge. If it only happened once, say so and tell me what you were doing.
+      placeholder: |
+        1. Open HeartGold, box 3
+        2. Edit Gengar and change its nature
+        3. Save, then open the game
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Where
+      options:
+        - The app crashes or freezes
+        - Boxes or the Pokémon editor
+        - Bank
+        - Sending Pokémon between games
+        - Bag or Item Bank
+        - Save data (trainer, Pokédex, events, Mystery Gift...)
+        - Dex Autopilot
+        - Battle tools
+        - Poképark or Pokéwalker
+        - Achievements
+        - Touch, buttons or the second screen
+        - Sprites, themes or sound
+        - Something else
+    validations:
+      required: true
+  - type: dropdown
+    id: save
+    attributes:
+      label: Is your save damaged?
+      options:
+        - "No"
+        - Yes, the game doesn't load it or something is gone
+        - I don't know
+    validations:
+      required: true
+  - type: input
+    id: game
+    attributes:
+      label: Game
+      description: With its language, and the version if it's a ROM hack.
+      placeholder: HeartGold (French), or Radical Red 4.1
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: PKForge version
+      description: In Settings > Help and about > About PKForge.
+      placeholder: 3.2.2
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: Device
+      placeholder: AYN Thor, or Galaxy S23 on Android 15
+    validations:
+      required: true
+  - type: textarea
+    id: files
+    attributes:
+      label: Screenshots, save and logs
+      description: |
+        Drop them here. GitHub refuses .sav files, so zip your save first.
+        For a crash, Settings > Help and about > Share logs gives you a zip to attach.
+        Everything you post here is public.

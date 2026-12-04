@@ -1,0 +1,79 @@
+name: ROM hack support
+description: A hack you'd like to use in PKForge, or one that is only partly supported
+labels: [rom hack]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **The more detailed your request is, the more seriously it will be taken.**
+
+        Every hack stores its Pokémon, moves and items its own way, so I need a real save to map one. Without a save there isn't much I can do.
+        One hack per issue. If yours already has one, add your save there.
+  - type: input
+    id: hack
+    attributes:
+      label: Hack and version
+      description: The version matters, the save can change from one to the next.
+      placeholder: Emerald Seaglass 3.0
+    validations:
+      required: true
+  - type: input
+    id: link
+    attributes:
+      label: Link to its page
+      description: Where the hack is presented, not a ROM.
+    validations:
+      required: true
+  - type: dropdown
+    id: base
+    attributes:
+      label: Made from
+      options:
+        - Red, Blue or Yellow
+        - Gold, Silver or Crystal
+        - Ruby, Sapphire or Emerald
+        - FireRed or LeafGreen
+        - Diamond, Pearl or Platinum
+        - HeartGold or SoulSilver
+        - Black or White
+        - Black 2 or White 2
+        - A 3DS game
+        - A Switch game
+        - I don't know
+    validations:
+      required: true
+  - type: dropdown
+    id: today
+    attributes:
+      label: What PKForge does with it today
+      options:
+        - It doesn't open
+        - It opens as another game
+        - It opens but I can't edit it
+        - It opens and some things are wrong or missing
+        - I haven't tried
+    validations:
+      required: true
+  - type: textarea
+    id: save
+    attributes:
+      label: Your save
+      description: |
+        Zip it and drop it here (GitHub refuses .sav files). One with a few Pokémon in the party and the boxes is best.
+        Everything you post here is public. No ROMs please.
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: What is wrong or missing
+      description: If it already opens. For example a Pokémon that shows as another one, with what the game says.
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before sending
+      options:
+        - label: This hack uses real Pokémon. Hacks made of fakemon aren't supported.
+          required: true
+        - label: I searched the open issues and this hack isn't there.
+          required: true

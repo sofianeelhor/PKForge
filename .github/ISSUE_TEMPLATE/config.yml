@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Question or help
+    url: https://discord.gg/bMtzZmTDfu
+    about: The Discord is faster for questions, and other players can answer too.
+  - name: Guide
+    url: https://github.com/sofianeelhor/PKForge/wiki
+    about: How to start, link an emulator and pick the right folder.
