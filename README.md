@@ -55,14 +55,14 @@ Not affiliated with Nintendo, Game Freak, or The Pokémon Company.
   presets and one-tap refills.
 - **Item Bank.** Keep items across saves and generations in the Bank's Items tab, send
   them to any game that has them, or make items for any game.
-- **Edit the trainer.** Change your name, IDs, money, and gender on the trainer card,
-  and manage trainer profiles and records.
+- **Edit the trainer.** Change your name, IDs, money, play time and badges on the trainer
+  card, and manage trainer profiles.
 - **RNG tools.** Inspect PID, IVs, and nature, and reroll a nature while keeping
   shininess.
 - **Batch edit.** The organizer handles multi-select operations: copy, move, duplicate,
   delete, release, and send to the Bank or Poképark in bulk.
 - **Breed and hatch.** The egg factory and Day Care / Nursery tools generate eggs and
-  hatch Pokémon, including one egg of every species.
+  hatch Pokémon, including one egg of every evolution line.
 - **Complete the Pokédex.** Mark everything seen, generate a living dex, and track
   what is missing. The National Pokédex gathers what all your games have seen and caught.
 - **Play with your Pokémon.** The Poképark is a living world where up to 30 of your
@@ -93,9 +93,10 @@ Not affiliated with Nintendo, Game Freak, or The Pokémon Company.
 - **ROM hacks.** Pokémon Unbound, Radical Red, GS Chronicles, Elite Redux, Origin
   HeartGold, Fire Red Extended, Crystal Advance Redux, Emerald Exceeded, Pokémon
   Recharged Yellow, Pokémon Quetzal, Pokémon Soul Gold, pokeemerald-expansion hacks
-  (Heart & Soul, Lazarus, Lucid, Emerald Enhanced, Perfect Emerald, Team Rocket Edition,
-  Black Pearl, Fire Emerald and standard expansion saves), Luminescent Platinum and
-  Pokémon Compass are supported with their own data. Recognized hacks that can't be
+  (Heart & Soul, Emerald Seaglass, Lazarus, Lucid, Emerald Enhanced, Perfect Emerald,
+  Emerald Ex, Team Rocket Edition, Black Pearl, Fire Emerald and standard expansion saves),
+  Luminescent Platinum and Pokémon Compass are supported with their own data. Their
+  Pokémon can go to the Bank and to official games. Recognized hacks that can't be
   edited yet open read-only under their own name; unknown hacks open read-only with a
   warning.
 - **HaX and Hardcore modes.** HaX lifts the legality limits. Hardcore turns data editing
@@ -106,7 +107,7 @@ Not affiliated with Nintendo, Game Freak, or The Pokémon Company.
   the Poképark journal.
 - **Keep your saves safe.** Every write is validated, then preceded by a restore point.
   Only the Pokémon you touched may change, and risky saves open read-only. The 20 most
-  recent restore points are kept.
+  recent restore points of each save are kept, and the ones you pin stay for good.
 
 ## Screenshots
 
@@ -126,6 +127,17 @@ Not affiliated with Nintendo, Game Freak, or The Pokémon Company.
 </p>
 
 <p align="center">
+  <img src="docs/screenshots/pokepark.png" alt="Poképark" width="49%" />
+  <img src="docs/screenshots/pokewalker.png" alt="Pokéwalker" width="49%" />
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/achievements.png" alt="Achievements" width="49%" />
+  <img src="docs/screenshots/color-scheme.png" alt="The Gengar color scheme" width="49%" />
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/museum.png" alt="Hall of Fame museum" width="49%" />
   <img src="docs/screenshots/rng.png" alt="RNG tools" width="49%" />
 </p>
 
@@ -177,7 +189,7 @@ Link a storage unit and PKForge finds your saves automatically:
 - **Nintendo Switch:** Eden
 - **All in one:** PokeDaisy (Game Boy, Game Boy Advance and Nintendo DS)
 
-You can also open a single save file directly.
+You can also open a single save file directly, like one exported from Afterplay.
 
 ## Installation
 
