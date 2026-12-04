@@ -158,4 +158,44 @@ public sealed class TrainerOwnershipTests
         Assert.False(outcome.Success);
         Assert.Contains("fixed", outcome.Message, StringComparison.OrdinalIgnoreCase);
     }
+
+    /// <summary>Issue 93: since Gen 7 the games show six digits, which PKForge wrote as a 16-bit half.</summary>
+    [Theory]
+    [InlineData(GameVersion.OR, false)]
+    [InlineData(GameVersion.SN, true)]
+    [InlineData(GameVersion.GP, true)]
+    [InlineData(GameVersion.SW, true)]
+    [InlineData(GameVersion.BD, true)]
+    [InlineData(GameVersion.PLA, true)]
+    [InlineData(GameVersion.SL, true)]
+    [InlineData(GameVersion.ZA, true)]
+    public void TheTrainersIdsAreThoseTheGameShows(GameVersion version, bool sixDigits)
+    {
+        var save = BlankSaveFile.Get(version, "Sof", LanguageID.English);
+        using var session = new SaveEngineSession(save, null);
+        var trainer = session.GetTrainer();
+        Assert.Equal(sixDigits, trainer.SixDigitIds);
+        var ids = trainer.Ids.WithShownSid(1234).WithShownTid(sixDigits ? 567890 : 56789);
+        session.SetTrainer(trainer.With(ids));
+        Assert.Equal((sixDigits ? 567890u : 56789u, 1234u), (save.DisplayTID, save.DisplaySID));
+        Assert.Equal(ids, session.GetTrainer().Ids);
+    }
+
+    /// <summary>A Pokémon's follow the game it comes from, not the one it is in.</summary>
+    [Theory]
+    [InlineData(GameVersion.SN, true)]
+    [InlineData(GameVersion.OR, false)]
+    public void APokemonsIdsFollowItsOriginGame(GameVersion origin, bool sixDigits)
+    {
+        var save = BlankSaveFile.Get(GameVersion.US, "Sof", LanguageID.English);
+        using var session = new SaveEngineSession(save, null);
+        save.SetBoxSlotAtIndex(new PK7 { Species = 25, Version = origin, CurrentLevel = 5, OriginalTrainerName = "Sof" }, 0, 0);
+        var met = session.GetMetInfo(0, 0);
+        Assert.Equal(sixDigits, met.SixDigitIds);
+        var ids = met.Ids.WithShownSid(1234).WithShownTid(sixDigits ? 567890 : 56789);
+        session.ApplyMetEdit(0, 0, new MetEdit(TID: ids.Tid, SID: ids.Sid));
+        var pk = save.GetBoxSlotAtIndex(0, 0);
+        Assert.Equal((sixDigits ? 567890u : 56789u, 1234u), (pk.DisplayTID, pk.DisplaySID));
+        Assert.Equal(ids.TidText, session.GetMetInfo(0, 0).Ids.TidText);
+    }
 }

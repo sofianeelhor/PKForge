@@ -306,6 +306,15 @@ internal sealed class ExpansionMon
         Data[0x3B],
     ];
 
+    /// <summary>Met level, original trainer's gender and Hyper Training (app stat order), where the
+    /// expansion keeps them since 1.8; a codec of its own has none proven.</summary>
+    public int? MetLevel => KnowsHeader ? (int)ReadBits(3, 16, 7) : null;
+    public int TrainerGender => KnowsHeader ? (int)ReadBits(3, 31, 1) : 0;
+
+    public IReadOnlyList<bool> HyperTrained => KnowsHeader
+        ? [(Data[0x33] & 0x40) != 0, (Data[0x33] & 0x80) != 0, (Data[0x34] & 0x80) != 0, (Data[0x36] & 0x80) != 0, (Data[0x37] & 0x80) != 0, (Data[0x35] & 0x80) != 0]
+        : [false, false, false, false, false, false];
+
     public int CurrentHp => IsParty ? BinaryPrimitives.ReadUInt16LittleEndian(Data[0x56..]) : 0;
 
     public uint StatusCondition => IsParty ? BinaryPrimitives.ReadUInt32LittleEndian(Data[0x50..]) : 0;

@@ -43,6 +43,17 @@ public sealed class ShowdownCatalogTests
     public void UnknownFormsHaveNoIconSoPkhexArtIsUsed() =>
         Assert.Null(ShowdownCatalog.IconCell(new SpriteLook(6, 99, false)));
 
+    /// <summary>A ROM hack's Pokémon PKForge cannot name looked like an empty slot.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AnUnnamedPokemonIsAQuestionMark(bool shiny)
+    {
+        var look = new SpriteLook(0, 0, shiny);
+        Assert.Equal(new SheetCell(0, 0, 40, 30), ShowdownCatalog.IconCell(look));
+        Assert.Equal(new SpriteCandidate(ShowdownCatalog.UnknownPath, SpriteFidelity.Unknown), Assert.Single(SpriteCatalog.BundledCandidates(look)));
+    }
+
     [Fact]
     public void CommentsAndMalformedRowsAreSkipped()
     {

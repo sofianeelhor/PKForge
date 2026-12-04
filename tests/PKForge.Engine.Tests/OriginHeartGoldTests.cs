@@ -339,7 +339,7 @@ public sealed class OriginHeartGoldTests
         if (Sample() is not { } bytes) return;
         using var session = Open(bytes);
         var export = session.ExportSlot(-1, 3);
-        Assert.Equal("pk4ohg", export.Format);
+        Assert.Equal("PK4OHG", export.Format);
         Assert.Equal(StoredSize, export.Data.Length);
         Assert.False(session.ImportSlot(3, 0, export.Data, "pk4"));
         Assert.True(session.ImportSlot(3, 0, export.Data, export.Format));

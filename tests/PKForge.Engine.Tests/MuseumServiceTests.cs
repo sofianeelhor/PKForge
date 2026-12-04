@@ -1,3 +1,4 @@
+using System.Reflection;
 using PKForge.Domain;
 using PKForge.Engine;
 using PKHeX.Core;
@@ -159,6 +160,66 @@ public sealed class MuseumServiceTests(ITestOutputHelper output)
         var reading = MuseumService.Read(session);
         Assert.Equal(2, reading.Clears);
         Assert.Equal(new DateOnly(2026, 3, 2), reading.FirstClearDate);
+    }
+
+    [Theory]
+    [InlineData(GameVersion.GD, LanguageID.English)]
+    [InlineData(GameVersion.SI, LanguageID.Japanese)]
+    [InlineData(GameVersion.GD, LanguageID.Korean)]
+    [InlineData(GameVersion.C, LanguageID.French)]
+    [InlineData(GameVersion.C, LanguageID.Japanese)]
+    public void Gen2IsChampionOnceTheTeamEnteredTheHallOfFame(GameVersion version, LanguageID language)
+    {
+        var sav = (SAV2)BlankSaveFile.Get(version, "GOLD", language);
+        using var session = new SaveEngineSession(sav, null);
+        Assert.False(Hall("g", session).IsChampion);
+        sav.SetEventFlag(68, true);
+        var hall = Hall("g", session);
+        Assert.True(hall.IsChampion);
+        Assert.Equal(1, hall.Champions);
+        Assert.Equal("Champion", hall.FirstClearLine);
+    }
+
+    [Fact]
+    public void SwordShieldFirstClearIsDated()
+    {
+        var sav = new SAV8SWSH();
+        using var session = new SaveEngineSession(sav, null);
+        Assert.False(Hall("sw", session).IsChampion);
+        sav.Blocks.FameTime.Date = new DateTime(2020, 1, 5, 18, 30, 0);
+        var hall = Hall("sw", session);
+        Assert.Equal(new DateOnly(2020, 1, 5), hall.Reading.FirstClearDate);
+        Assert.Equal(1, hall.Champions);
+    }
+
+    [Fact]
+    public void BrilliantDiamondIsChampionOnceTheGameIsClear()
+    {
+        var sav = new SAV8BS();
+        using var session = new SaveEngineSession(sav, null);
+        Assert.False(Hall("bd", session).IsChampion);
+        sav.FlagWork.SetSystemFlag(5, true);
+        Assert.True(Hall("bd", session).IsChampion);
+    }
+
+    [Fact]
+    public void ScarletIsChampionOnceTheGameIsClear()
+    {
+        using (var blank = new SaveEngineSession(new SAV9SV(), null))
+            Assert.False(Hall("sv", blank).IsChampion);
+        Assert.False(Champion(SCTypeCode.Bool1));
+        Assert.True(Champion(SCTypeCode.Bool2));
+
+        // PKHeX's blank save leaves this block out; a played one keeps it, off or on.
+        static bool Champion(SCTypeCode state)
+        {
+            const BindingFlags hidden = BindingFlags.Instance | BindingFlags.NonPublic;
+            var clear = (SCBlock)typeof(SCBlock).GetConstructor(hidden, [typeof(uint), typeof(SCTypeCode)])!.Invoke([0x92CE2CF6u, state]);
+            IReadOnlyList<SCBlock> blocks = [.. new SAV9SV().AllBlocks.Append(clear).OrderBy(b => b.Key)];
+            var sav = (SAV9SV)typeof(SAV9SV).GetConstructor(hidden, [typeof(IReadOnlyList<SCBlock>)])!.Invoke([blocks]);
+            using var session = new SaveEngineSession(sav, null);
+            return Hall("sv", session).IsChampion;
+        }
     }
 
     private static MuseumHall Made(string key, DateOnly? first, DateTimeOffset? played, int generation, int clears, int badges, int pokemon, int hours, int minutes)

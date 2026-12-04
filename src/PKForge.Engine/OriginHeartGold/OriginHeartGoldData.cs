@@ -49,6 +49,9 @@ internal static class OriginHeartGoldData
     public static int LevelFor(int species, uint experience) =>
         Personal(species, 0) is { } info ? PKHeX.Core.Experience.GetLevel(experience, info.EXPGrowth) : 0;
 
+    public static uint ExperienceAt(int species, int level) =>
+        Personal(species, 0) is { } info ? PKHeX.Core.Experience.GetEXP((byte)level, info.EXPGrowth) : 0;
+
     public static IReadOnlyList<int> Types(int species, int form) =>
         Personal(species, form) is { } info
             ? info.Type1 == info.Type2 ? [info.Type1] : [info.Type1, info.Type2]

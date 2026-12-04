@@ -18,7 +18,7 @@ public sealed class MonSummaryService(IGameDataService data, IMonInfoService inf
     {
         ArgumentNullException.ThrowIfNull(session);
         var d = session.ReadEntity(box, slot);
-        if (d.IsEmpty || d.Species <= 0) return null;
+        if (d.IsEmpty) return null;
         var generation = session.Generation;
 
         var entity = session is SaveEngineSession engine ? engine.GetEntity(box, slot) : null;

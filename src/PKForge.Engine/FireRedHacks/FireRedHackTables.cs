@@ -84,8 +84,9 @@ internal sealed class FireRedHackTables
         return 0;
     }
 
-    /// <summary>The form behind a stored species id (Hisuian Voltorb has an id of its own), else 0.</summary>
-    public int FormOf(int raw) => Expanded && raw == CrystalHisuianVoltorb ? 1 : 0;
+    /// <summary>The form behind a stored species id (Hisuian Voltorb has an id of its own; Unown's letter is in its PID), else 0.</summary>
+    public int FormOf(int raw, uint pid) =>
+        Expanded && raw == CrystalHisuianVoltorb ? 1 : NationalOf(raw) == (int)Species.Unown ? EntityPID.GetUnownForm3(pid) : 0;
 
     /// <summary>True when the species' data (growth, base stats) is FireRed's own.</summary>
     public static bool IsRetailSpecies(int raw) => raw is >= 1 and <= 251 or >= 277 and <= RetailInternalMax;
@@ -113,6 +114,9 @@ internal sealed class FireRedHackTables
         return (retail.HP, retail.ATK, retail.DEF, retail.SPA, retail.SPD, retail.SPE)
             == (modern.HP, modern.ATK, modern.DEF, modern.SPA, modern.SPD, modern.SPE) ? retail : null;
     }
+
+    /// <summary>True when the stats the game gives a boxed Pokémon joining the party can be computed.</summary>
+    public bool CanJoinParty(FireRedHackMon mon) => ProvenStats(mon.Species) is not null && Growth(mon.Species) is not null;
 
     /// <summary>A species' types under the same rule, or null (Togepi may be Fairy now).</summary>
     public int[]? ProvenTypes(int raw)
@@ -185,6 +189,13 @@ internal sealed class FireRedHackTables
     public IReadOnlyList<string> ItemNames => _items.Value;
 
     public bool IsKnownItem(int item) => item == 0 || ((uint)item < (uint)_items.Value.Length && _items.Value[item].Length > 0);
+
+    /// <summary>The PKHeX id of a stored item: 0 for none, -1 for one the hack may have made its own.</summary>
+    public int ItemToNational(int item) =>
+        item == 0 ? 0 : IsKnownItem(item) && ItemConverter.GetItemFuture3((ushort)item) is > 0 and var national && national != NoSuchItem ? national : -1;
+
+    /// <summary>What <see cref="ItemConverter"/> answers for an id Generation 3 leaves unused.</summary>
+    private const int NoSuchItem = 128;
 
     public string ItemName(int item) => IsKnownItem(item) ? _items.Value[item] : $"Item #{item}";
 

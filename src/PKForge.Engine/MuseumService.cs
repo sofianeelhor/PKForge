@@ -9,7 +9,9 @@ namespace PKForge.Engine;
 ///  - clears: <c>SAV1.HallOfFameCount</c>; Gen 3 <c>ENTERED_HOF</c> (<see cref="RecID3Emerald"/> and kin);
 ///    Gen 4 HeartGold/SoulSilver <c>LeagueWins</c> (<see cref="Record4.Record4HGSSIndex"/>);
 ///    Gen 5 record 71 "Champion Beaten" (<see cref="RecordLists.RecordList_5"/>); the Gen 6 Hall of Fame's clear number;
-///  - first clear: Gen 3 <c>FIRST_HOF_PLAY_TIME</c>, Gen 4-7 <c>SecondsToFame</c>;
+///  - first clear: Gen 3 <c>FIRST_HOF_PLAY_TIME</c>, Gen 4-7 <c>SecondsToFame</c>, Sword/Shield's Hall of Fame time;
+///  - League beaten, with no date or count: Gen 2's event flag, Brilliant Diamond/Shining Pearl's and
+///    Scarlet/Violet's game clear;
 ///  - records: Emerald's Battle Frontier (<see cref="BattleFrontier3"/>), Ruby/Sapphire's Battle Tower and
 ///    Hoenn contests (Gen 3 game stats), HeartGold/SoulSilver's Battle Tower wins and Pokéathlon best scores,
 ///    Black/White and Black 2/White 2's Battle Subway (<see cref="BattleSubway5"/>), X/Y and Omega Ruby/Alpha
@@ -43,12 +45,17 @@ public static class MuseumService
         var records = new List<MuseumRecord>();
         int? clears = null;
         string? firstPlayTime = null;
+        DateOnly? firstDate = null;
+        var cleared = false;
         try
         {
             switch (save)
             {
                 case SAV1 s:
                     clears = s.HallOfFameCount;
+                    break;
+                case SAV2 s:
+                    cleared = s.GetEventFlag(BeatEliteFour2);
                     break;
                 case SAV3 s:
                     clears = (int)Math.Min(int.MaxValue, s.GetRecord((int)RecID3Emerald.ENTERED_HOF));
@@ -95,8 +102,16 @@ public static class MuseumService
                     Add(records, "League", "Title defenses", s.GetRecord(TitleDefense));
                     break;
                 case SAV8SWSH s:
+                    if (s.Blocks.FameTime.TimeStamp is > 0 and < uint.MaxValue)
+                        firstDate = DateOnly.FromDateTime(s.Blocks.FameTime.Date);
                     Add(records, "Battle Tower", "Singles streak", U16(s, SaveBlockAccessor8SWSH.KBattleTowerSinglesStreak));
                     Add(records, "Battle Tower", "Doubles streak", U16(s, SaveBlockAccessor8SWSH.KBattleTowerDoublesStreak));
+                    break;
+                case SAV8BS s:
+                    cleared = s.FlagWork.GetSystemFlag(GameClear8b);
+                    break;
+                case SAV9SV s:
+                    cleared = s.Blocks.TryGetBlock(GameClearPaldea, out var clear) && clear.Type == SCTypeCode.Bool2;
                     break;
             }
         }
@@ -105,20 +120,23 @@ public static class MuseumService
             // A layout the record offsets do not fit: the hall shows what was read before.
         }
 
-        DateOnly? firstDate = null;
         if (save is SAV4 or SAV5 or SAV6 or SAV7 && save.SecondsToFame > 0)
             firstDate = DateOnly.FromDateTime(new DateTime(2000, 1, 1).AddSeconds(save.SecondsToFame));
         else if (fame?.Teams.FirstOrDefault(t => t.Index == 0)?.Date is { } dated)
             firstDate = dated;
 
         return new MuseumReading(save.Generation, fame, clears, firstDate, firstPlayTime, badges,
-            save.PlayedHours, save.PlayedMinutes, records);
+            save.PlayedHours, save.PlayedMinutes, records, cleared);
     }
 
     // Gen 5 "Champion Beaten"; Gen 6 Battle Maison streaks 147-151; Gen 6/7 "Champion Title Defense".
     private const int ChampionBeaten5 = 71;
     private const int MaisonStreak6 = 147;
     private const int TitleDefense = 100;
+    // Set when the team enters the Hall of Fame: the same event in Gold, Silver and Crystal, every language.
+    private const int BeatEliteFour2 = 68;
+    private const int GameClear8b = 5; // SYS_FLAG_GAME_CLEAR
+    private const uint GameClearPaldea = 0x92CE2CF6; // FSYS_SCENARIO_GAME_CLEAR
 
     private static void Add(List<MuseumRecord> records, string facility, string label, int value)
     {

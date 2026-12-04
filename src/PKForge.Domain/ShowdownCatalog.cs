@@ -36,9 +36,14 @@ public static class ShowdownCatalog
         return exact.Front ? $"showdown/front/{exact.Stem}.png" : null;
     }
 
-    /// <summary>Where a look's icon sits on the sheet, or null when Showdown has none.</summary>
+    /// <summary>The sheet's first icon, a "?", on its own.</summary>
+    public const string UnknownPath = "showdown/unknown.png";
+
+    /// <summary>Where a look's icon sits on the sheet, or null when Showdown has none. Species 0, a ROM
+    /// hack's Pokémon PKForge cannot name, is the sheet's "?".</summary>
     public static SheetCell? IconCell(SpriteLook look)
     {
+        if (look.Species == 0) return new SheetCell(0, 0, IconWidth, IconHeight);
         if (For(look) is not { } entry) return null;
         var x = entry.Icon % SheetColumns * IconWidth;
         var y = entry.Icon / SheetColumns * IconHeight;

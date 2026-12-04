@@ -32,9 +32,10 @@ public static class ParkDaycareService
     };
 
     // A CFRU hack's daycare is FireRed's: it gives EXP, and eggs where the pair has a Generation 3 reading.
+    // The other hacks' records only grow: an egg made from what official games read would not be their game's.
     public static ParkDaycareRules RulesFor(byte[] data, string? format) =>
-        CfruEntity.Recognize(format, data) is { } hack
-            ? new(CfruEntity.Describe(data, hack, "") is not null, EntityBytes.Parse(data, format) is not null)
+        HackEntity.Recognize(format, data) is { } hack
+            ? new(HackEntity.Describe(data, hack, "") is not null, CfruEntity.Recognize(format) is not null && EntityBytes.Parse(data, format) is not null)
             : EntityBytes.Parse(data, format) is { } pk ? RulesFor(pk) : new(false, false);
 
     /// <summary>The growth <paramref name="exp"/> EXP would bring, capped at level 100.</summary>
@@ -48,7 +49,7 @@ public static class ParkDaycareService
     }
 
     public static ParkDaycareGrowth Preview(byte[] data, string? format, uint exp) =>
-        CfruEntity.Recognize(format, data) is not null ? GrowBytes(data, format, exp)?.Growth ?? new(0, 0, 0)
+        HackEntity.Recognize(format, data) is not null ? GrowBytes(data, format, exp)?.Growth ?? new(0, 0, 0)
             : EntityBytes.Parse(data, format) is { } pk ? Preview(pk, exp) : new(0, 0, 0);
 
     /// <summary>Adds the EXP to a save slot, surgically (no dex or record side effects).</summary>
@@ -69,8 +70,8 @@ public static class ParkDaycareService
     /// record stays that record, which its own game takes back.</summary>
     public static (byte[] Data, ParkDaycareGrowth Growth)? GrowBytes(byte[] data, string? format, uint exp)
     {
-        if (CfruEntity.Recognize(format, data) is { } hack)
-            return CfruEntity.Grow(data, hack, exp, 0) is { } grown
+        if (HackEntity.Recognize(format, data) is { } hack)
+            return HackEntity.Grow(data, hack, exp, 0) is { } grown
                 ? (grown.Data, new ParkDaycareGrowth(grown.LevelBefore, grown.LevelAfter, grown.Exp)) : null;
         if (EntityBytes.Parse(data, format) is not { } pk) return null;
         var growth = Grow(pk, exp);
@@ -110,7 +111,8 @@ public static class ParkDaycareService
     }
 
     public static bool CanBreed(byte[] a, string? formatA, byte[] b, string? formatB) =>
-        EntityBytes.Parse(a, formatA) is { } x && EntityBytes.Parse(b, formatB) is { } y && CanBreed(x, y);
+        RulesFor(a, formatA).Breeds && RulesFor(b, formatB).Breeds
+        && EntityBytes.Parse(a, formatA) is { } x && EntityBytes.Parse(b, formatB) is { } y && CanBreed(x, y);
 
     /// <summary>The egg two parents leave: the base of the mother's line (the non-Ditto parent, or
     /// the female), in the mother's game, for the trainer who left her. Null when no legal egg
@@ -166,6 +168,8 @@ public static class ParkDaycareService
     public static ParkDaycareEgg? MakeEgg(byte[] a, string? formatA, byte[] b, string? formatB, out string why)
     {
         why = "These Pokémon could not be read.";
-        return EntityBytes.Parse(a, formatA) is { } x && EntityBytes.Parse(b, formatB) is { } y ? MakeEgg(x, y, out why) : null;
+        if (EntityBytes.Parse(a, formatA) is not { } x || EntityBytes.Parse(b, formatB) is not { } y) return null;
+        why = "These two can't have an egg together.";
+        return RulesFor(a, formatA).Breeds && RulesFor(b, formatB).Breeds ? MakeEgg(x, y, out why) : null;
     }
 }

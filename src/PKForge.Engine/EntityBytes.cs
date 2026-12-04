@@ -1,6 +1,7 @@
 using System.Text.RegularExpressions;
 using PKForge.Domain;
 using PKForge.Domain.Achievements;
+using PKForge.Engine.OriginHeartGold;
 using PKForge.Engine.RadicalRed;
 using PKHeX.Core;
 
@@ -48,8 +49,8 @@ public static partial class EntityBytes
         nameof(PK1), nameof(PK2), nameof(SK2),
     };
 
-    /// <summary>CFRU hack formats (<see cref="CfruEntity"/>): the game's own compact record, no PKHeX type.</summary>
-    private static readonly HashSet<string> Native = new(CfruEntity.Formats, StringComparer.OrdinalIgnoreCase);
+    /// <summary>ROM hack formats (<see cref="HackEntity"/>): the game's own record, no PKHeX type.</summary>
+    private static readonly HashSet<string> Native = new(HackEntity.Formats, StringComparer.OrdinalIgnoreCase);
 
     /// <summary>The format name recorded for <paramref name="pk"/> ("PB8", "PK6", ...).</summary>
     public static string FormatOf(PKM pk) => pk.GetType().Name;
@@ -76,17 +77,17 @@ public static partial class EntityBytes
     /// <summary>The ROM hack whose own record <paramref name="format"/> names ("Radical Red"),
     /// or null for a PKHeX format. Only that game can edit or take back such a record exactly.</summary>
     public static string? RomHackGame(string? format) =>
-        CfruEntity.Recognize(format) is { } cfru ? CfruEntity.GameName(cfru) : null;
+        HackEntity.Recognize(format) is { } hack ? HackEntity.GameName(hack) : null;
 
     /// <summary>
     /// Egg flag, gender, ball and held item of stored bytes, for sorting and filtering: a ROM
-    /// hack's record is read through its own tables (its PK3 view has none of these right),
+    /// hack's record is read through its own tables (its PKHeX view has none of these right),
     /// anything else through <see cref="Parse(BankEntry, byte[])"/>. Null when unreadable.
     /// </summary>
     public static (bool IsEgg, int Gender, int Ball, int HeldItem)? StoredFacts(BankEntry entry, byte[] bytes)
     {
-        if (CfruEntity.Recognize(entry.Info.Format, bytes) is { } cfru)
-            return CfruEntity.Facts(bytes, cfru);
+        if (HackEntity.Recognize(entry.Info.Format, bytes) is { } hack)
+            return HackEntity.Facts(bytes, hack);
         return Parse(entry, bytes) is { } pk ? (pk.IsEgg, pk.Gender, pk.Ball, pk.HeldItem) : null;
     }
 
@@ -99,8 +100,8 @@ public static partial class EntityBytes
     /// </summary>
     public static BankMonFacts? AchievementFacts(BankEntry entry, byte[] bytes)
     {
-        if (CfruEntity.Recognize(entry.Info.Format, bytes) is { } cfru)
-            return CfruEntity.Facts(bytes, cfru) is { } hack ? BankMonFacts.Unknown with { IsEgg = hack.IsEgg, Ball = hack.Ball } : null;
+        if (HackEntity.Recognize(entry.Info.Format, bytes) is { } hack)
+            return HackEntity.Facts(bytes, hack) is { } own ? BankMonFacts.Unknown with { IsEgg = own.IsEgg, Ball = own.Ball } : null;
         if (Parse(entry, bytes) is not { } pk) return null;
         int ribbons = 0;
         var champion = false;
@@ -133,10 +134,13 @@ public static partial class EntityBytes
     {
         ArgumentNullException.ThrowIfNull(bytes);
         var name = Normalize(format);
-        if (CfruEntity.Recognize(name, bytes) is { } hack)
-            return CfruEntity.ToPk3(bytes, hack); // another game's view; the hack itself imports the bytes as they are
+        if (HackEntity.Recognize(name, bytes) is { } hack)
+            return HackEntity.View(bytes, hack); // another game's view; the hack itself imports the bytes as they are
         if (name is not null && Native.Contains(name))
+        {
+            if (CfruEntity.Recognize(name) is null) return null; // not a record of that game
             name = nameof(PK3); // a hack's label left on its PK3 view (see CfruEntity.Recognize)
+        }
         var hint = name is not null && Direct.TryGetValue(name, out var direct) ? direct.Context : prefer;
         PKM? detected;
         try { detected = EntityFormat.GetFromBytes(bytes.ToArray(), hint); }
@@ -247,11 +251,11 @@ public static partial class EntityBytes
     }
 
     /// <summary>The index migration version <see cref="MigrateBank"/> brings a bank to.</summary>
-    public const int BankMigrationVersion = 2;
+    public const int BankMigrationVersion = 3;
 
     /// <summary>
     /// Runs every index migration (<see cref="MigrateFormats"/> then <see cref="MigrateSpriteTraits"/>,
-    /// then <see cref="Relabelled"/>)
+    /// then <see cref="Relabelled"/> and, in version 3, <see cref="OriginHeartGoldEntity.Relabelled"/>)
     /// once per bank: each legacy entry's bytes are read a single time, the fixes and the
     /// version marker land in one index write, and entries that could not be resolved stay
     /// null without being retried on the next launch. Safe off the UI thread: a fix only
@@ -263,11 +267,11 @@ public static partial class EntityBytes
         var updates = new List<(Guid, BankEntryInfo, BankEntryInfo)>();
         foreach (var entry in bank.GetAll())
         {
-            if (entry.Info.Format is not null && entry.Info.Traits is not null && CfruEntity.Recognize(entry.Info.Format) is null) continue;
+            if (entry.Info.Format is not null && entry.Info.Traits is not null && entry.Info.Format != nameof(PK4) && CfruEntity.Recognize(entry.Info.Format) is null) continue;
             byte[] bytes;
             try { bytes = bank.GetData(entry.Id); }
             catch (Exception) { continue; }
-            var info = Relabelled(entry.Info, bytes) ?? entry.Info;
+            var info = Relabelled(entry.Info, bytes) ?? OriginHeartGoldEntity.Relabelled(entry.Info, bytes) ?? entry.Info;
             if (info.Format is null && WithFormat(info, bytes) is { } withFormat) info = withFormat;
             if (info.Traits is null)
             {

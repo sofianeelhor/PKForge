@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using PKForge.Engine.Expansion;
 using PKHeX.Core;
 
 namespace PKForge.Engine.Quetzal;
@@ -9,9 +10,15 @@ namespace PKForge.Engine.Quetzal;
 /// a wrong stride cannot pass every non-empty record's field-range check. Later builds
 /// also re-encoded the nature (<see cref="PackedNature"/>, see <see cref="QuetzalFormat"/>).
 /// </summary>
+/// <param name="Proven">False for an empty PC, which fits every layout: nothing may be written into it.</param>
 internal readonly record struct QuetzalBoxFormat(int RecordSize, int BoxCount, int NicknameOffset, int PpOffset,
-    bool PackedNature = false)
+    bool PackedNature = false, bool Proven = true)
 {
+    /// <summary>The layout whose records have <paramref name="size"/> bytes.</summary>
+    public static QuetzalBoxFormat Of(int size, bool packedNature) => All.First(f => f.RecordSize == size) with { PackedNature = packedNature };
+
+    public static readonly IReadOnlyList<QuetzalBoxFormat> All = [new(21, 67, -1, -1), new(31, 45, 21, -1), new(38, 37, 28, 24)];
+
     public const int SlotsPerBox = 30;
 }
 
@@ -59,7 +66,22 @@ internal static class QuetzalFormat
     internal const int MaxExpField = 105_986; // exp / 10 must fit 17 bits and the level-100 cap
     internal const int MaxExperience = 1_059_860;
 
-    private const int NationalSpeciesMax = 1025;
+    /// <summary>Species ids up to this one are the national ones. Past it Quetzal has an order of its own.</summary>
+    internal const int LastNationalSpecies = 898;
+
+    /// <summary>The ids past <see cref="LastNationalSpecies"/> that real Pokémon's default nicknames prove.</summary>
+    private static readonly Dictionary<int, (int National, int Form)> ProvenSpecies = new()
+    {
+        [980] = (263, 1), // Galarian Zigzagoon
+        [1000] = (172, 1), // Spiky-eared Pichu
+        [1145] = (744, 1), // Own Tempo Rockruff
+        [1215] = (907, 0), // Floragato
+        [1269] = (940, 0), // Wattrel
+    };
+
+    /// <summary>The national species and PKHeX form of a stored species id, 0 for one nothing proves.</summary>
+    internal static (int National, int Form) LookOf(int species) =>
+        species is >= 1 and <= LastNationalSpecies ? (species, 0) : ProvenSpecies.GetValueOrDefault(species);
 
     /// <summary>A save is Quetzal when it has a complete 16-id slot with valid checksums
     /// and a plausible party in the newest slot. An mGBA RTC-footer dump (0x20010) is
@@ -196,7 +218,8 @@ internal static class QuetzalFormat
     /// if they disagree about where the occupied records sit; when they agree (an empty PC,
     /// or Pokémon only at the very start of box 1, where every stride reads the same bytes)
     /// the 21-byte layout is used: it decodes those records identically and writes only the
-    /// bits every layout shares, so no edit can reach bytes a longer layout would own.</summary>
+    /// bits every layout shares, so no edit can reach bytes a longer layout would own. A lone
+    /// Pokémon does prove that layout: the longer ones always store a nickname.</summary>
     internal static QuetzalBoxFormat? DetectBoxFormat(ReadOnlySpan<byte> data, int[] sections)
     {
         var markerByte = new byte[1];
@@ -205,7 +228,7 @@ internal static class QuetzalFormat
 
         var survivors = new List<(QuetzalBoxFormat Format, List<int> Occupied)>();
         Span<byte> record = stackalloc byte[38];
-        foreach (var candidate in Candidates())
+        foreach (var candidate in QuetzalBoxFormat.All)
         {
             if (RecordsOffset + candidate.BoxCount * QuetzalBoxFormat.SlotsPerBox * candidate.RecordSize > PcLength)
                 continue;
@@ -224,7 +247,7 @@ internal static class QuetzalFormat
                 occupied.Add(offset);
             }
             if (!valid) continue;
-            survivors.Add((candidate with { PackedNature = packed && (!plain || marker) }, occupied));
+            survivors.Add((candidate with { PackedNature = packed && (!plain || marker), Proven = occupied.Count > 0 }, occupied));
         }
 
         if (survivors.Count == 0) return null;
@@ -232,18 +255,11 @@ internal static class QuetzalFormat
         var first = survivors[0].Occupied;
         if (survivors.Any(s => !s.Occupied.SequenceEqual(first))) return null; // never guess
         return survivors.MinBy(s => s.Format.RecordSize).Format;
-
-        static IEnumerable<QuetzalBoxFormat> Candidates()
-        {
-            yield return new QuetzalBoxFormat(21, 67, -1, -1);
-            yield return new QuetzalBoxFormat(31, 45, 21, -1);
-            yield return new QuetzalBoxFormat(38, 37, 28, 24);
-        }
     }
 
     /// <summary>The fields every layout shares. The nature is checked separately, since
     /// its encoding depends on the build.</summary>
-    private static bool IsValidRecord(ReadOnlySpan<byte> record)
+    internal static bool IsValidRecord(ReadOnlySpan<byte> record)
     {
         var species = ReadField(record, 0, 11);
         if (species is < 1 or > MaxSpeciesId) return false;
@@ -304,106 +320,99 @@ internal static class QuetzalFormat
     internal static uint BoxExperienceForLevel(int level) =>
         (uint)Math.Min(MaxExperience, (ExperienceForLevel(level) + 9) / 10 * 10);
 
-    // ── Names (no vendored Quetzal tables: PKHeX's national names, raw id otherwise) ──
+    // ── Names ──
+    //
+    // Moves and items follow pokeemerald-expansion's numbering, up to the ids every release
+    // shares; the items past them are Quetzal's own.
 
-    private static GameStrings Strings => GameInfo.GetStrings("en");
+    private static ExpansionData Tables => ExpansionData.SharedSince18;
 
-    internal static string SpeciesName(int species)
-    {
-        if (species <= 0) return string.Empty;
-        var names = Strings.specieslist;
-        return (uint)species < (uint)names.Length && names[species].Length > 0
-            ? names[species]
-            : $"Species {species}";
-    }
+    internal static string SpeciesName(int species) => species <= 0 ? string.Empty
+        : LookOf(species) is { National: > 0 } look ? GameInfo.GetStrings("en").specieslist[look.National] : $"Species {species}";
 
-    internal static string MoveName(int move)
-    {
-        if (move <= 0) return string.Empty;
-        var names = Strings.movelist;
-        return (uint)move < (uint)names.Length && names[move].Length > 0
-            ? names[move]
-            : $"Move {move}";
-    }
+    /// <summary>The PKHeX id of a stored move, 0 when PKHeX has none.</summary>
+    internal static int MoveToNational(int move) => Tables.IsKnownMove(move) ? Tables.MoveToNational(move) : 0;
 
-    internal static string ItemName(int item)
-    {
-        if (item <= 0) return string.Empty;
-        var names = Strings.itemlist;
-        return (uint)item < (uint)names.Length && names[item].Length > 0
-            ? names[item]
-            : $"Item {item}";
-    }
+    /// <summary>The stored id of a PKHeX move, 0 when the game has none.</summary>
+    internal static int MoveFromNational(int national) =>
+        Tables.MoveFromNational(national) is > 0 and var move && Tables.IsKnownMove(move) ? move : 0;
 
-    internal static IReadOnlyList<string> ItemNames() => Strings.itemlist;
+    internal static string? MoveName(int move) => Tables.IsKnownMove(move) ? Tables.MoveName(move) : null;
 
-    // ── Personal data (Gen 3 table for its own species, modern table above it) ──
+    internal static int ItemToNational(int item) => Tables.ItemToNational(item);
+
+    internal static string? KnownItemName(int item) => Tables.IsKnownItem(item) ? Tables.ItemName(item) : null;
+
+    internal static string ItemName(int item) => Tables.ItemName(item);
+
+    internal static IReadOnlyList<string> ItemNames() => HackNames.WithNoItem(Tables.ItemNames());
+
+    // ── Personal data (Gen 3 table for its own species, the newest official one above it) ──
+    //
+    // Everything below takes a national species and its form (LookOf).
 
     /// <summary>
     /// The ability a stored ability slot (0-2) gives a species, as a PKHeX id: the species'
     /// first or second ability (the second falls back to the first when the species has one,
     /// as Gen 3 does), or 0 for a slot the personal data does not name (a Gen 3 species' third).
     /// </summary>
-    internal static int AbilityAt(int species, int slot)
+    internal static int AbilityAt(int species, int form, int slot)
     {
-        if (PersonalOf(species) is not { AbilityCount: > 0 } personal || slot is < 0 or > 2) return 0;
+        if (PersonalOf(species, form) is not { AbilityCount: > 0 } personal || slot is < 0 or > 2) return 0;
         var ability = slot < personal.AbilityCount ? personal.GetAbilityAtIndex(slot) : 0;
         return ability == 0 && slot == 1 ? personal.GetAbilityAtIndex(0) : ability;
     }
 
     /// <summary>The slot that gives <paramref name="ability"/>, or null when none of the three does.</summary>
-    internal static int? AbilitySlotOf(int species, int ability)
+    internal static int? AbilitySlotOf(int species, int form, int ability)
     {
         if (ability <= 0) return null;
         for (var slot = 0; slot < 3; slot++)
-            if (AbilityAt(species, slot) == ability) return slot;
+            if (AbilityAt(species, form, slot) == ability) return slot;
         return null;
     }
 
-    internal static PersonalInfo? PersonalOf(int species)
-    {
-        if (species is < 1 or > NationalSpeciesMax) return null;
-        if (species <= 386) return PersonalTable.E[species];
-        return PersonalTable.SV.GetFormEntry((ushort)species, 0);
-    }
+    internal static PersonalInfo? PersonalOf(int species, int form) =>
+        species is < 1 or >= (int)Species.MAX_COUNT ? null
+        : species <= (int)Species.Deoxys && form == 0 ? PersonalTable.E[species]
+        : HackMon.OfficialPersonal(species, form);
 
     /// <summary>Base stats in app order: HP, Atk, Def, SpA, SpD, Spe.</summary>
-    internal static int[] BaseStats(int species)
+    internal static int[] BaseStats(int species, int form)
     {
-        var info = PersonalOf(species);
+        var info = PersonalOf(species, form);
         return info is null
             ? [50, 50, 50, 50, 50, 50]
             : [info.HP, info.ATK, info.DEF, info.SPA, info.SPD, info.SPE];
     }
 
-    internal static int[] TypesOf(int species)
+    internal static int[] TypesOf(int species, int form)
     {
-        var info = PersonalOf(species);
+        var info = PersonalOf(species, form);
         if (info is null) return [0];
         return info.Type1 == info.Type2 ? [info.Type1] : [info.Type1, info.Type2];
     }
 
-    internal static int GenderOf(uint pid, int species)
+    /// <summary>The gender a species can only have, else null.</summary>
+    internal static int? FixedGender(int species, int form) => GenderThreshold(species, form) switch
     {
-        var info = PersonalOf(species);
-        if (info is null) return 2;
-        return info.Gender switch
-        {
-            PersonalInfo.RatioMagicGenderless => 2,
-            PersonalInfo.RatioMagicFemale => 1,
-            PersonalInfo.RatioMagicMale => 0,
-            var threshold => (pid & 0xFF) < threshold ? 1 : 0,
-        };
-    }
+        PersonalInfo.RatioMagicGenderless => 2,
+        PersonalInfo.RatioMagicFemale => 1,
+        PersonalInfo.RatioMagicMale => 0,
+        _ => null,
+    };
 
-    internal static int GenderThreshold(int species) => PersonalOf(species)?.Gender ?? PersonalInfo.RatioMagicGenderless;
+    internal static int GenderOf(uint pid, int species, int form) =>
+        FixedGender(species, form) ?? ((pid & 0xFF) < GenderThreshold(species, form) ? 1 : 0);
+
+    internal static int GenderThreshold(int species, int form) =>
+        PersonalOf(species, form)?.Gender ?? PersonalInfo.RatioMagicGenderless;
 
     /// <summary>Gen 3 stat formula with the Quetzal record's IV/EV/nature values; app order.</summary>
-    internal static int[]? ComputeStats(int species, int level, IReadOnlyList<int> ivs, IReadOnlyList<int> evs, int nature)
+    internal static int[]? ComputeStats(int species, int form, int level, IReadOnlyList<int> ivs, IReadOnlyList<int> evs, int nature)
     {
-        var info = PersonalOf(species);
-        if (info is null) return null;
-        int[] baseStats = [info.HP, info.ATK, info.DEF, info.SPA, info.SPD, info.SPE];
+        if (PersonalOf(species, form) is null) return null;
+        var baseStats = BaseStats(species, form);
         var result = new int[6];
         for (var stat = 0; stat < 6; stat++)
         {

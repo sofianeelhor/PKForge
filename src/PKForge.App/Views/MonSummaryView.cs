@@ -837,8 +837,8 @@ public sealed class MonSummaryView : ContentView
         var f = s.Fields;
         blocks.Add(Divider("Trainer"));
         blocks.Add(Row("OT", s.OriginalTrainer.Length > 0 ? s.OriginalTrainer : "—", f?.OtGender is { } otGender ? GenderWord(otGender) : null));
-        if (s.TrainerId is { } tid)
-            blocks.Add(Row("ID No.", $"{tid:00000}", s.SecretId is { } sid ? $"SID {sid:00000}" : null));
+        if (s is { TrainerId: not null, Met.Ids: var ids })
+            blocks.Add(Row("ID No.", ids.TidText, s.SecretId is null ? null : $"SID {ids.SidText}"));
         if (f?.HandlerName is { } handler)
         {
             var about = new[] { f.HandlerGender is { } hg ? GenderWord(hg) : null, f.HandlerLanguage, f.HandlerFriendship is { } hf ? $"friendship {hf}" : null };

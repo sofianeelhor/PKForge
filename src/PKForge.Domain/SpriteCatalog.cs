@@ -157,6 +157,7 @@ public static class SpriteCatalog
     public static IReadOnlyList<SpriteCandidate> BundledCandidates(SpriteLook look)
     {
         var (species, form, shiny, t) = (look.Species, look.Form, look.Shiny, look.Traits);
+        if (species == 0) return [new SpriteCandidate(ShowdownCatalog.UnknownPath, SpriteFidelity.Unknown)];
         form = TotemBaseForm(species, form) ?? form;
         var list = new List<SpriteCandidate>(16);
         void Add(string path, SpriteFidelity fidelity)
@@ -210,7 +211,7 @@ public static class SpriteCatalog
             Add($"sprites/b_{baseName}.png", SpriteFidelity.BaseForm);
             Add($"artwork/a_{baseName}.png", SpriteFidelity.BaseForm);
         }
-        Add("sprites/b_0.png", SpriteFidelity.Unknown);
+        Add(ShowdownCatalog.UnknownPath, SpriteFidelity.Unknown);
         return list;
     }
 

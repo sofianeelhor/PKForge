@@ -72,27 +72,38 @@ public sealed class TransferPreviewService
         {
             if (!scratch.ImportSlot(box, slot, entityBytes, format))
                 return null;
-            var target = CfruEntity.FormatOfSnapshot(scratch.Snapshot.Format);
-            var source = CfruEntity.Recognize(format, entityBytes);
+            var target = HackEntity.FormatOfSnapshot(scratch.Snapshot.Format);
+            var source = HackEntity.Recognize(format, entityBytes);
             var own = source is not null && source == target;
             // A Pokémon from another game may lose an ability the hack does not give its species.
             var adjustments = new List<string>();
-            if (!own && source is not null && target is not null)
-                CfruEntity.Arrive(entityBytes, source, target, out _, adjustments);
+            var crosses = !own && source is not null && target is not null && HackEntity.Crosses(source, target);
+            // Landed as another record than it left as: an older Soul Gold Pokémon in a save updated since.
+            var landed = box == -1 ? scratch.Snapshot.Slots.Count(s => s is { Box: -1, Species: not null }) - 1 : slot;
+            var updated = source == SoulGold.SoulGoldEntity.Format && own && scratch.ExportSlot(box, landed).Data.Length != entityBytes.Length;
+            if (own && source == Expansion.ExpansionEntity.StandardFormat && Expansion.ExpansionEntity.HomeWarning(entityBytes) is { } warning)
+                adjustments.Add(warning);
+            if (crosses)
+                CfruEntity.Arrive(entityBytes, source!, target!, out _, adjustments);
             else if (!own && EntityBytes.Parse(entityBytes, format) is { } incoming)
+            {
+                if (source is not null) adjustments.AddRange(HackEntity.ViewNotes(entityBytes, source));
                 adjustments.AddRange(CfruEntity.ImportAdjustments(incoming, scratch.Snapshot.Format));
+            }
             return new TransferPreview(
-                [own
+                [updated
+                    ? "It is updated the way the game updates its own boxes."
+                    : own
                     ? "It goes back into its own game exactly as it was stored."
-                    : source is not null && target is not null
+                    : crosses
                     ? "It crosses with everything it has. Only its met place becomes an in-game trade."
                     : "Conversion details are not available for this game's engine; the transfer itself is unchanged."],
                 TransferLegality.Unknown,
                 ["PKForge can't check legality in this game."], adjustments);
         }
 
-        var traveler = CfruEntity.Recognize(format, entityBytes) is { } hack
-            ? CfruTraveler.For(entityBytes, hack, session.SaveFile, out _)
+        var traveler = HackEntity.Recognize(format, entityBytes) is { } hack
+            ? HackEntity.For(entityBytes, hack, session.SaveFile, out _)
             : null;
         var before = traveler is not null ? traveler.Entity : EntityBytes.Parse(entityBytes, format, session.GetEntity(box, slot).Context);
         if (before is null || before.Species == 0)
@@ -198,7 +209,7 @@ public sealed class TransferPreviewService
         if (before.OriginalTrainerGender != after.OriginalTrainerGender)
             yield return $"Original trainer gender: {GenderName(before.OriginalTrainerGender)} → {GenderName(after.OriginalTrainerGender)}.";
         if (before.TID16 != after.TID16 || before.SID16 != after.SID16)
-            yield return $"Original trainer ID: {before.TID16}/{before.SID16} → {after.TID16}/{after.SID16}.";
+            yield return $"Original trainer ID: {Ids(before)} → {Ids(after)}.";
 
         foreach (var line in DiffRibbons(before, after))
             yield return line;
@@ -278,6 +289,8 @@ public sealed class TransferPreviewService
     private string AbilityName(int ability) => ability >= 0 && ability < _strings.abilitylist.Length ? _strings.abilitylist[ability] : "none";
     private string NatureName(Nature nature) => (int)nature < _strings.natures.Length ? _strings.natures[(int)nature] : nature.ToString();
     private string BallName(int ball, int format) => ball > 0 && ball < _strings.balllist.Length ? _strings.balllist[ball] : (format <= 2 ? "Poké Ball" : $"#{ball}");
+    private static TrainerIds Ids(PKM pk) => new(pk.TID16, pk.SID16, pk.TrainerIDDisplayFormat == TrainerIDFormat.SixDigit);
+
     private static string GenderName(int gender) => (uint)gender < GenderNames.Length ? GenderNames[gender] : $"#{gender}";
     private string ItemName(PKM entity)
     {

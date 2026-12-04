@@ -52,7 +52,7 @@ public sealed partial class BoxBrowserPage
             var boxes = new SlotSummary?[Model.BoxCount][];
             for (var box = 0; box < boxes.Length; box++) boxes[box] = new SlotSummary?[Model.BoxCapacity];
             foreach (var slot in Model.AllSlots)
-                if (slot.Species is > 0 && (uint)slot.Box < (uint)boxes.Length && (uint)slot.Slot < (uint)boxes[slot.Box].Length)
+                if (slot.Species is not null && (uint)slot.Box < (uint)boxes.Length && (uint)slot.Slot < (uint)boxes[slot.Box].Length)
                     boxes[slot.Box][slot.Slot] = slot;
             _boxes = boxes;
             _marked.RemoveWhere(box => box >= boxes.Length);

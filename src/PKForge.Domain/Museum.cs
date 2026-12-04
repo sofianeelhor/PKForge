@@ -12,8 +12,9 @@ public sealed record MuseumRecord(string Facility, string Label, int Value);
 /// <summary>What the museum reads from one save, beyond what its insight already says.</summary>
 /// <param name="Fame">The Hall of Fame teams, where PKHeX models them (Gen 1, 3, 6, 7).</param>
 /// <param name="Clears">How many times the game counts the player as champion; null when it keeps no count.</param>
-/// <param name="FirstClearDate">The date of the first Hall of Fame entry (Gen 4-7 trainer card, Gen 6 Hall of Fame).</param>
+/// <param name="FirstClearDate">The date of the first Hall of Fame entry (Gen 4-7 trainer card, Gen 6 Hall of Fame, Sword/Shield).</param>
 /// <param name="FirstClearPlayTime">The play time at the first Hall of Fame entry (Gen 3 keeps it): "12:34".</param>
+/// <param name="Cleared">The game only remembers that the League was beaten, not when or how often (Gen 2, BDSP, Scarlet/Violet).</param>
 public sealed record MuseumReading(
     int Generation,
     HallOfFameInfo? Fame,
@@ -22,7 +23,8 @@ public sealed record MuseumReading(
     string? FirstClearPlayTime,
     IReadOnlyList<TrainerBadge> Badges,
     int PlayHours, int PlayMinutes,
-    IReadOnlyList<MuseumRecord> Records);
+    IReadOnlyList<MuseumRecord> Records,
+    bool Cleared = false);
 
 /// <summary>One playthrough's hall in the museum.</summary>
 /// <param name="Key">The save's document id: what the hall stands for.</param>
@@ -39,7 +41,7 @@ public sealed record MuseumHall(
 
     /// <summary>Times crowned: the game's own count when it keeps one, else the teams it keeps
     /// (a Gen 7 save keeps the first and the latest: two teams mean at least two clears).</summary>
-    public int Champions => Reading.Clears ?? (Reading.Fame is null && Reading.FirstClearDate is not null ? 1 : Teams.Count);
+    public int Champions => Reading.Clears ?? (Reading.Cleared || (Reading.Fame is null && Reading.FirstClearDate is not null) ? Math.Max(1, Teams.Count) : Teams.Count);
 
     public bool IsChampion => Champions > 0 || Reading.FirstClearDate is not null || Reading.FirstClearPlayTime is not null;
 

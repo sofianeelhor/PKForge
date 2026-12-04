@@ -10,8 +10,8 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <ApplicationId>org.pkforge.app</ApplicationId>
     <ApplicationTitle>PKForge</ApplicationTitle>
-    <ApplicationVersion>321</ApplicationVersion>
-    <ApplicationDisplayVersion>3.2.1</ApplicationDisplayVersion>
+    <ApplicationVersion>322</ApplicationVersion>
+    <ApplicationDisplayVersion>3.2.2</ApplicationDisplayVersion>
     <RuntimeIdentifiers>android-arm64</RuntimeIdentifiers>
   </PropertyGroup>
   <PropertyGroup Condition="'$(DiagnosticBuild)' == 'true'">
@@ -61,6 +61,7 @@
     <MauiAsset Include="Resources/UI/lumi/*.png" LogicalName="sprites/lumi/%(Filename)%(Extension)" />
     <!-- Pokémon Showdown sprites (Smogon). -->
     <MauiAsset Include="Resources/Showdown/icons.png" LogicalName="showdown/icons.png" />
+    <MauiAsset Include="Resources/Showdown/unknown.png" LogicalName="showdown/unknown.png" />
     <MauiAsset Include="Resources/Showdown/front/*.png" LogicalName="showdown/front/%(Filename)%(Extension)" />
     <MauiAsset Include="Resources/Showdown/front-shiny/*.png" LogicalName="showdown/front-shiny/%(Filename)%(Extension)" />
     <!-- PKHeX ships no pixel sprites past species 905 (Legends: Arceus); for Gen 9 it

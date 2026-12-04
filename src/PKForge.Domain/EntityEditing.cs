@@ -1,3 +1,6 @@
+using System.Globalization;
+using System.Text.Json.Serialization;
+
 namespace PKForge.Domain;
 
 /// <summary>An engine-owned mutable save document. All access goes through this session; callers never see engine types.</summary>
@@ -357,9 +360,13 @@ public sealed record MetInfo(
     bool IsEgg, int EggLocation, string EggLocationName, string EggDate, bool SupportsEggDate,
     int Version, string VersionName, int Language, string LanguageName,
     bool Fateful, int TID, int SID,
-    bool WasEgg = false, bool SupportsWasEgg = false);
+    bool WasEgg = false, bool SupportsWasEgg = false, bool SixDigitIds = false)
+{
+    public TrainerIds Ids => new(TID, SID, SixDigitIds);
+}
 
-/// <summary>A partial met/origin mutation; only non-null fields apply. Dates: null = no change, "" = clear.</summary>
+/// <summary>A partial met/origin mutation; only non-null fields apply. Dates: null = no change, "" = clear.
+/// TID and SID are the 16-bit halves, as in <see cref="TrainerIds"/>.</summary>
 public sealed record MetEdit(
     int? MetLocation = null,
     int? MetLevel = null,
@@ -672,10 +679,55 @@ public sealed record BaseStats(int Hp, int Atk, int Def, int SpA, int SpD, int S
 /// so a deposit can record it: same-size formats cannot be told apart from the bytes alone.</param>
 public sealed record SlotExport(byte[] Data, string FileName, string? Format = null);
 
-public sealed record TrainerInfo(string Name, int TID, int SID, uint Money, int Gender);
+/// <summary>
+/// A trainer's ID number and secret ID. Every game stores them as one 32-bit number:
+/// <paramref name="Tid"/> and <paramref name="Sid"/> are its 16-bit halves, which is also what games up
+/// to Gen 6 show. Since Gen 7 (<paramref name="SixDigits"/>) they show its last six decimal digits as
+/// the ID number, and the rest is the secret ID.
+/// </summary>
+public readonly record struct TrainerIds(int Tid, int Sid, bool SixDigits = false)
+{
+    private const uint Digits = 1_000_000;
 
-/// <summary>A reusable ownership identity. DisplayName labels the preset and is never written into a save.</summary>
-public sealed record TrainerProfile(string Id, string DisplayName, string OriginalTrainer, int TID, int SID, int Gender);
+    private uint Whole => (uint)Sid << 16 | (ushort)Tid;
+
+    public int ShownTid => SixDigits ? (int)(Whole % Digits) : Tid;
+    public int ShownSid => SixDigits ? (int)(Whole / Digits) : Sid;
+
+    /// <summary>The largest ID number that can go with the current secret ID, and the reverse: the two
+    /// together must fit in 32 bits.</summary>
+    public int MaxShownTid => !SixDigits ? ushort.MaxValue : ShownSid == uint.MaxValue / Digits ? (int)(uint.MaxValue % Digits) : (int)Digits - 1;
+    public int MaxShownSid => !SixDigits ? ushort.MaxValue : (int)(uint.MaxValue / Digits) - (ShownTid > uint.MaxValue % Digits ? 1 : 0);
+
+    public string TidText => ShownTid.ToString(SixDigits ? "000000" : "00000", CultureInfo.InvariantCulture);
+    public string SidText => ShownSid.ToString(SixDigits ? "0000" : "00000", CultureInfo.InvariantCulture);
+
+    public TrainerIds WithShownTid(int tid) => From(Math.Clamp(tid, 0, MaxShownTid), ShownSid);
+    public TrainerIds WithShownSid(int sid) => From(ShownTid, Math.Clamp(sid, 0, MaxShownSid));
+
+    private TrainerIds From(int tid, int sid)
+    {
+        if (!SixDigits) return new(tid, sid);
+        var whole = (uint)sid * Digits + (uint)tid;
+        return new((int)(whole & ushort.MaxValue), (int)(whole >> 16), true);
+    }
+
+    public override string ToString() => $"{TidText}/{SidText}";
+}
+
+public sealed record TrainerInfo(string Name, int TID, int SID, uint Money, int Gender, bool SixDigitIds = false)
+{
+    public TrainerIds Ids => new(TID, SID, SixDigitIds);
+
+    public TrainerInfo With(TrainerIds ids) => this with { TID = ids.Tid, SID = ids.Sid };
+}
+
+/// <summary>A reusable ownership identity. DisplayName labels the preset and is never written into a save.
+/// SixDigitIds is how the game it was saved from shows its IDs.</summary>
+public sealed record TrainerProfile(string Id, string DisplayName, string OriginalTrainer, int TID, int SID, int Gender, bool SixDigitIds = false)
+{
+    [JsonIgnore] public TrainerIds Ids => new(TID, SID, SixDigitIds);
+}
 
 /// <summary>Trainer-card counters with per-field support flags and storage maxima.
 /// PlayTimeHoursMax is 255 on Gen 1's one-byte counter, 65535 on later formats.

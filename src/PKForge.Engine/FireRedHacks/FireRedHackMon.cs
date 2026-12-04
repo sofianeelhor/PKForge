@@ -117,6 +117,9 @@ internal sealed class FireRedHackMon
         set => BinaryPrimitives.WriteUInt16LittleEndian(_plain.AsSpan(38), value);
     }
 
+    public int MetLevel => Origins & 0x7F;
+    public int TrainerGender => Origins >> 15;
+
     public int Ball
     {
         get => (Origins >> 11) & 0xF;

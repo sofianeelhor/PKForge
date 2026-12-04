@@ -18,12 +18,9 @@ namespace PKForge.Engine.Exceeded;
 /// </summary>
 internal sealed class ExceededEngineSession : ISaveEngineSession
 {
-    /// <summary>Raw ids up to this one are the national dex in every Exceeded build; past it
-    /// the older build numbers its species differently (Data/README.md).</summary>
-    private const int SharedSpeciesRange = 905;
-
-    /// <summary>Move ids below the expansion's Z-moves (851 on), where the builds' PP agree.</summary>
-    internal const int MaxEditableMove = 850;
+    internal const string SnapshotTag = "EXCEEDED";
+    private const int SharedSpeciesRange = ExceededEntity.SharedSpeciesRange;
+    private const int MaxEditableMove = ExceededEntity.MaxSharedMove;
 
     private readonly byte[] _data;
     private readonly byte[] _originalBytes;
@@ -31,7 +28,9 @@ internal sealed class ExceededEngineSession : ISaveEngineSession
     private readonly byte[] _storage;
     private readonly Expansion.ExpansionData _tables;
     private readonly string? _displayName;
-    private readonly bool _modernSpecies;
+
+    /// <summary>Whether species ids past <see cref="SharedSpeciesRange"/> follow the pack; null when the save holds none to tell by.</summary>
+    private readonly bool? _packSpecies;
     private bool _disposed;
 
     public ExceededEngineSession(ReadOnlyMemory<byte> bytes, string? displayName)
@@ -44,7 +43,19 @@ internal sealed class ExceededEngineSession : ISaveEngineSession
         _sections = ExceededFormat.SectionOffsets(_data)!;
         _storage = ExceededFormat.ReadStorage(_data, _sections);
         _displayName = displayName;
-        _modernSpecies = SpeciesTableAgrees();
+        _packSpecies = SpeciesTableAgrees();
+    }
+
+    /// <summary>An empty save, for <see cref="ExceededEntity"/> to show a Pokémon in.</summary>
+    internal ExceededEngineSession(bool packSpecies, string? displayName)
+    {
+        _tables = Expansion.ExpansionData.Instance;
+        _originalBytes = new byte[ExceededFormat.FileSize];
+        _data = _originalBytes.ToArray();
+        _sections = [.. Enumerable.Range(0, ExceededFormat.SectionCount).Select(id => id * ExceededFormat.SectorSize)];
+        _storage = ExceededFormat.ReadStorage(_data, _sections);
+        _displayName = displayName;
+        _packSpecies = packSpecies;
     }
 
     public SaveSnapshot Snapshot => BuildSnapshot(_displayName);
@@ -91,8 +102,9 @@ internal sealed class ExceededEngineSession : ISaveEngineSession
     /// carry the name of a different species than the pack's is that build: those species
     /// then show as "Species N" and keep their EXP. No contradiction: the pack is trusted.
     /// </summary>
-    private bool SpeciesTableAgrees()
+    private bool? SpeciesTableAgrees()
     {
+        bool? agrees = null;
         var names = GameInfo.GetStrings("en").specieslist;
         foreach (var mon in AllMons())
         {
@@ -100,6 +112,7 @@ internal sealed class ExceededEngineSession : ISaveEngineSession
                 continue;
             var nickname = Normalize(mon.Nickname);
             var expected = _tables.NationalIdOf(mon.Species);
+            if (expected > 0 && Normalize(names[expected]) == nickname) agrees = true;
             for (var national = 1; national < names.Length; national++)
             {
                 if (national == expected || names[national].Length == 0)
@@ -109,7 +122,7 @@ internal sealed class ExceededEngineSession : ISaveEngineSession
                     return false;
             }
         }
-        return true;
+        return agrees;
 
         static string Normalize(string text) =>
             new(text.ToUpperInvariant().Where(char.IsLetterOrDigit).ToArray());
@@ -129,19 +142,13 @@ internal sealed class ExceededEngineSession : ISaveEngineSession
     }
 
     /// <summary>Whether this record's species id means the same Pokémon in the pack.</summary>
-    private bool SpeciesKnown(ExceededMon mon) =>
-        mon.Species is > 0 and var species && species <= _tables.MaxSpecies && (species <= SharedSpeciesRange || _modernSpecies);
-
-    private int NationalOf(ExceededMon mon) => SpeciesKnown(mon) ? _tables.NationalIdOf(mon.Species) : 0;
+    private bool SpeciesKnown(ExceededMon mon) => ExceededEntity.SpeciesKnown(mon, _packSpecies != false);
 
     private string SpeciesNameOf(ExceededMon mon) => SpeciesKnown(mon) ? _tables.SpeciesName(mon.Species) : $"Species {mon.Species}";
 
     private int LevelOf(ExceededMon mon) => mon.IsParty
         ? mon.PartyLevel
         : SpeciesKnown(mon) ? _tables.LevelForExperience(mon.Species, mon.Experience) : 0;
-
-    private int GenderOf(ExceededMon mon) =>
-        SpeciesKnown(mon) ? Expansion.ExpansionMon.GenderOf(mon.Pid, _tables.GenderRatio(mon.Species)) : 2;
 
     internal IEnumerable<SlotImage> SlotImages()
     {
@@ -167,20 +174,21 @@ internal sealed class ExceededEngineSession : ISaveEngineSession
             return new EntityDetail(box, slot, true, 0, string.Empty, 0, string.Empty, 0, 0, 0, 0, 0, 0, 0, 0,
                 Zeros, Zeros, false, 0, string.Empty);
         var moves = mon.Moves;
+        var (national, form, traits) = ExceededEntity.LookOf(mon, _packSpecies != false);
         return new EntityDetail(
-            box, slot, false, NationalOf(mon), SpeciesNameOf(mon), 0, mon.Nickname, LevelOf(mon),
+            box, slot, false, national, SpeciesNameOf(mon), form, mon.Nickname, LevelOf(mon),
             mon.Nature, 0, mon.HeldItem,
             MoveToNational(moves[0]), MoveToNational(moves[1]), MoveToNational(moves[2]), MoveToNational(moves[3]),
             Zeros, Zeros, mon.IsShiny, 0, mon.OriginalTrainerName,
-            SpeciesKnown(mon) ? _tables.Types(mon.Species) : [], GenderOf(mon), mon.Friendship,
-            mon.Stats, mon.CurrentHp, mon.StatusCondition,
+            SpeciesKnown(mon) ? _tables.Types(mon.Species) : [], ExceededEntity.GenderOf(mon, _packSpecies != false), mon.Friendship,
+            mon.Stats, mon.CurrentHp, mon.StatusCondition, traits,
             // The record's ability is decoded nowhere (Data/README.md): say so instead of "(None)".
             AbilityName: "Not read from this save",
             MoveNames: HackNames.UnmappedMoves(moves, MoveToNational, MoveName));
     }
 
     /// <summary>The PKHeX id of a raw expansion move, below the Z-moves where both builds agree; 0 past it.</summary>
-    private int MoveToNational(int move) => move is > 0 and <= MaxEditableMove ? _tables.MoveToNational(move) : 0;
+    private static int MoveToNational(int move) => ExceededEntity.MoveToNational(move);
 
     private string MoveName(int move) => move <= MaxEditableMove ? _tables.MoveName(move) : $"Move #{move}";
 
@@ -260,6 +268,30 @@ internal sealed class ExceededEngineSession : ISaveEngineSession
             var move = MoveFromNational(national);
             mon.SetMove(i, move, move == 0 ? 0 : _tables.MovePp(move));
         }
+    }
+
+    // ── The Bank ──
+
+    /// <summary>The 88 bytes the game boxes, then how this save numbers its species (<see cref="ExceededEntity"/>).</summary>
+    public SlotExport ExportSlot(int box, int slot)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (TryMon(box, slot) is not { IsEmpty: false } mon)
+            throw new InvalidOperationException("That slot is empty.");
+        return new SlotExport([.. mon.BoxPart, (byte)(_packSpecies == false ? 0 : 1)], $"{SpeciesNameOf(mon)}.pk3xc", ExceededEntity.Format);
+    }
+
+    public bool ImportSlot(int box, int slot, byte[] fileBytes, string? format = null)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (HackEntity.Recognize(format, fileBytes) != ExceededEntity.Format || ExceededEntity.Open(fileBytes) is not var (mon, pack)
+            || !BoxSlotExists(box, slot) || !new ExceededMon(_storage, BoxRecordOffset(box, slot), false).IsEmpty)
+            return false;
+        if (!ExceededEntity.SameInEveryBuild(mon) && _packSpecies is { } own && own != pack)
+            return false;
+        mon.BoxPart.CopyTo(_storage.AsSpan(BoxRecordOffset(box, slot)));
+        CommitBox(box, slot);
+        return true;
     }
 
     // ── Copy / move / release ──
@@ -449,13 +481,16 @@ internal sealed class ExceededEngineSession : ISaveEngineSession
             slots.Add(Summary(box, slot, TryMon(box, slot)));
         for (var slot = 0; slot < 6; slot++)
             slots.Add(Summary(-1, slot, TryMon(-1, slot)));
-        return new SaveSnapshot("EXCEEDED", 3, _originalBytes.ToArray(), slots, displayName);
+        return new SaveSnapshot(SnapshotTag, 3, _originalBytes.ToArray(), slots, displayName);
     }
 
-    private SlotSummary Summary(int box, int slot, ExceededMon? mon) =>
-        mon is null || mon.IsEmpty
-            ? new SlotSummary(box, slot, null, null, false, true)
-            : new SlotSummary(box, slot, NationalOf(mon), mon.Nickname, mon.IsShiny, true, 0, mon.IsEgg, mon.HeldItem);
+    private SlotSummary Summary(int box, int slot, ExceededMon? mon)
+    {
+        if (mon is null || mon.IsEmpty)
+            return new SlotSummary(box, slot, null, null, false, true);
+        var (national, form, traits) = ExceededEntity.LookOf(mon, _packSpecies != false);
+        return new SlotSummary(box, slot, national, mon.Nickname, mon.IsShiny, true, form, mon.IsEgg, _tables.ItemToNational(mon.HeldItem), traits);
+    }
 
     public ReadOnlyMemory<byte> Serialize()
     {
@@ -508,7 +543,7 @@ internal sealed class ExceededEngineSession : ISaveEngineSession
         var mon = TryMon(box, slot);
         return mon is null || mon.IsEmpty
             ? new RngInfo(0, null, 0, false, false, Zeros, 0, 2)
-            : new RngInfo(mon.Pid, null, mon.Nature, mon.IsShiny, false, Zeros, 0, GenderOf(mon));
+            : new RngInfo(mon.Pid, null, mon.Nature, mon.IsShiny, false, Zeros, 0, ExceededEntity.GenderOf(mon, _packSpecies != false));
     }
 
     public TrainingCaps GetTrainingCaps() => new(31, 255);
@@ -545,8 +580,6 @@ internal sealed class ExceededEngineSession : ISaveEngineSession
     public bool CanArrangeBoxes => false;
     public void SwapBoxes(int a, int b) => throw NotYet("Box swapping");
     public void DeleteBox(int box) => throw NotYet("Box management");
-    public SlotExport ExportSlot(int box, int slot) => throw NotYet("Entity export");
-    public bool ImportSlot(int box, int slot, byte[] fileBytes, string? format = null) => throw NotYet("Entity import");
 
     public IReadOnlyList<BagPouch> GetBag() => [];
     public IReadOnlyList<int> GetPouchLegalItems(string pouchName) => [];

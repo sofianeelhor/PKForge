@@ -108,7 +108,7 @@ public sealed record MonComparison(CompareHead Left, CompareHead Right, IReadOnl
     private static List<CompareRow> Origin(MonSummary l, MonSummary r) =>
     [
         Text("OT", Blank(l.OriginalTrainer), Blank(r.OriginalTrainer)),
-        Text("TID", l.TrainerId?.ToString(System.Globalization.CultureInfo.InvariantCulture), r.TrainerId?.ToString(System.Globalization.CultureInfo.InvariantCulture)),
+        Text("TID", l.TrainerId is null ? null : l.Met?.Ids.TidText, r.TrainerId is null ? null : r.Met?.Ids.TidText),
         Text("Origin game", Blank(l.Met?.VersionName), Blank(r.Met?.VersionName)),
         Text("Met at", Blank(l.Met?.MetLocationName), Blank(r.Met?.MetLocationName)),
         Text("Met on", MetDate(l), MetDate(r)),

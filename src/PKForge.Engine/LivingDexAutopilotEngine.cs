@@ -107,11 +107,8 @@ public static class LivingDexSources
         var free = new List<SlotRef>();
         foreach (var slot in snapshot.Slots)
         {
-            if (slot.Species is not > 0)
-            {
-                if (slot.Box >= 0) free.Add(new SlotRef(slot.Box, slot.Slot));
-                continue;
-            }
+            if (slot.Species is null && slot.Box >= 0) free.Add(new SlotRef(slot.Box, slot.Slot));
+            if (slot.Species is not > 0) continue; // 0: a ROM hack's Pokémon PKForge cannot name
             holdings.Add(new LivingDexHolding(slot.Species.Value, slot.Form, slot.IsShiny, slot.Box, slot.Slot,
                 session.Generation, slot.IsEgg, slot.IsLegal, Nickname: slot.Nickname));
         }
@@ -377,7 +374,7 @@ public sealed class LivingDexExecutor(
         {
             var landing = step.Destination!.Value;
             if (!slotsByKey[staging.Plan.Options.DestinationId].TryGetValue(landing, out var target)
-                || target.Species is > 0 || !dest.Scope.Add(landing))
+                || target.Species is not null || !dest.Scope.Add(landing))
                 return Fail(step, $"Box {landing.Box + 1} slot {landing.Slot + 1} of {dest.Save.GameLabel} is not free any more.");
             string? refusal = null;
             bool landed;

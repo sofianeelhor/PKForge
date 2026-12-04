@@ -99,15 +99,17 @@ public sealed partial class BoxBrowserPage
             _card = _page.SaveDataCardOf(_session);
             _partyLooks = [.. _session.Snapshot.Slots.Where(slot => slot.Box == -1 && slot.Species is not null).OrderBy(slot => slot.Slot).Select(slot => slot.Look)];
             _bigParty = null;
+            var ids = trainer.Ids;
+            Task WriteIdsAsync(TrainerIds to, Func<TrainerIds, string> done) => WriteTrainerAsync(trainer.With(to), done(to));
             var lines = new List<CardLine>
             {
                 new("Name", trainer.Name, "A types a new name.", () => EditNameAsync(trainer)),
                 new("Trainer", trainer.Gender == 1 ? "♀ Girl" : "♂ Boy", "",
                     () => WriteTrainerAsync(trainer with { Gender = trainer.Gender == 1 ? 0 : 1 }, "Trainer switched.")),
-                new("ID No.", trainer.TID.ToString("00000", Inv), "A types a new ID, 0 to 65535.",
-                    () => EditNumberAsync("ID No.", trainer.TID, 65535, v => WriteTrainerAsync(trainer with { TID = v }, $"ID No. set to {v:00000}."))),
-                new("Secret ID", trainer.SID.ToString("00000", Inv), "0 to 65535. It decides which Pokémon are shiny for this trainer.",
-                    () => EditNumberAsync("Secret ID", trainer.SID, 65535, v => WriteTrainerAsync(trainer with { SID = v }, $"Secret ID set to {v:00000}."))),
+                new("ID No.", ids.TidText, $"A types a new ID, 0 to {ids.MaxShownTid}.",
+                    () => EditNumberAsync("ID No.", ids.ShownTid, ids.MaxShownTid, v => WriteIdsAsync(ids.WithShownTid(v), to => $"ID No. set to {to.TidText}."))),
+                new("Secret ID", ids.SidText, $"0 to {ids.MaxShownSid}. It decides which Pokémon are shiny for this trainer.",
+                    () => EditNumberAsync("Secret ID", ids.ShownSid, ids.MaxShownSid, v => WriteIdsAsync(ids.WithShownSid(v), to => $"Secret ID set to {to.SidText}."))),
                 new("Money", trainer.Money.ToString("N0", Inv), "Up to 9,999,999.",
                     () => EditNumberAsync("Money", (int)Math.Min(trainer.Money, int.MaxValue), 9_999_999, v => WriteTrainerAsync(trainer with { Money = (uint)v }, $"Money set to {v.ToString("N0", Inv)}."))),
             };
@@ -264,7 +266,7 @@ public sealed partial class BoxBrowserPage
         {
             args.Surface.Canvas.Clear(SKColors.Transparent);
             if (_trainer is not { } trainer || _card is not { } card) return;
-            var scene = new TrainerCardScene(card.Game, trainer.Name, trainer.Gender, $"ID No. {trainer.TID:00000}",
+            var scene = new TrainerCardScene(card.Game, trainer.Name, trainer.Gender, $"ID No. {trainer.Ids.TidText}",
                 [.. _lines.Select(l => new TrainerCardLine(l.Label, l.Value, l.Edit is not null, l.Hint))],
                 _cursor, _scroll, BigParty() is { Count: > 0 } big ? big : card.Party, _readOnly,
                 _details is { SupportsBadges: true } d ? [.. d.Badges.Select(b => b.Obtained)] : null,

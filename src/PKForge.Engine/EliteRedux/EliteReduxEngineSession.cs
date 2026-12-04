@@ -23,7 +23,7 @@ namespace PKForge.Engine.EliteRedux;
 internal sealed class EliteReduxEngineSession : ISaveEngineSession
 {
     public const string GameName = "Elite Redux";
-    private const string SnapshotTag = "ELITEREDUX";
+    internal const string SnapshotTag = "ELITEREDUX";
     private const int MaxMoney = 9_999_999;
     private const int MaxCoins = 9999;
 
@@ -48,6 +48,20 @@ internal sealed class EliteReduxEngineSession : ISaveEngineSession
         _saveBlock2 = EliteReduxFormat.ReadBlock(_data, _sections, EliteReduxFormat.SaveBlock2First, EliteReduxFormat.SaveBlock2Sections);
         _saveBlock1 = EliteReduxFormat.ReadBlock(_data, _sections, EliteReduxFormat.SaveBlock1First, EliteReduxFormat.SaveBlock1Sections);
         _storage = EliteReduxFormat.ReadBlock(_data, _sections, EliteReduxFormat.StorageFirst, EliteReduxFormat.StorageSections);
+        _displayName = displayName;
+    }
+
+    /// <summary>An empty save of the pinned build, for <see cref="EliteReduxEntity"/> to show a Pokémon in.</summary>
+    internal EliteReduxEngineSession(string? displayName)
+    {
+        _originalBytes = new byte[EliteReduxFormat.FileSize];
+        _data = _originalBytes.ToArray();
+        _sections = [.. Enumerable.Range(0, EliteReduxFormat.StorageFirst + EliteReduxFormat.StorageSections).Select(id => id * 0x1000)];
+        _tables = EliteReduxData.Instance;
+        _saveBlock2 = EliteReduxFormat.ReadBlock(_data, _sections, EliteReduxFormat.SaveBlock2First, EliteReduxFormat.SaveBlock2Sections);
+        _saveBlock1 = EliteReduxFormat.ReadBlock(_data, _sections, EliteReduxFormat.SaveBlock1First, EliteReduxFormat.SaveBlock1Sections);
+        _storage = EliteReduxFormat.ReadBlock(_data, _sections, EliteReduxFormat.StorageFirst, EliteReduxFormat.StorageSections);
+        BinaryPrimitives.WriteUInt16LittleEndian(_saveBlock1.AsSpan(EliteReduxFormat.SaveVersionOffset), EliteReduxFormat.PinnedVersion);
         _displayName = displayName;
     }
 
@@ -133,18 +147,11 @@ internal sealed class EliteReduxEngineSession : ISaveEngineSession
 
     // ── Reading ──
 
-    /// <summary>National species, PKHeX form and sprite traits; a hack-only species reads as 0.</summary>
-    private (int National, int Form, SpriteTraits Traits) LookOf(EliteReduxMon mon)
-    {
-        var national = _tables.NationalIdOf(mon.Species);
-        var (form, traits) = RomhackForms.Resolve(national, _tables.SpeciesName(mon.Species));
-        return (national, form, traits with { Female = _tables.GenderOf(mon.Pid, mon.Species) == 1 });
-    }
+    private static (int National, int Form, SpriteTraits Traits) LookOf(EliteReduxMon mon) => EliteReduxEntity.LookOf(mon);
 
     private int LevelOf(EliteReduxMon mon) => mon.IsParty ? mon.StoredLevel : mon.Level;
 
-    private string NicknameOf(EliteReduxMon mon) =>
-        mon.Nickname is { Length: > 0 } nickname ? nickname : _tables.SpeciesName(mon.Species);
+    private static string NicknameOf(EliteReduxMon mon) => EliteReduxEntity.NicknameOf(mon);
 
     public EntityDetail ReadEntity(int box, int slot)
     {
@@ -461,6 +468,27 @@ internal sealed class EliteReduxEngineSession : ISaveEngineSession
         return true;
     }
 
+    /// <summary>The 52 bytes the game boxes: a party Pokémon's stats and status stay behind, as in a deposit.
+    /// Another build may number its species otherwise, so only the pinned one's leave.</summary>
+    public SlotExport ExportSlot(int box, int slot)
+    {
+        RequireWritable();
+        if (TryMon(box, slot) is not { IsEmpty: false } mon || !mon.LooksValid(_tables))
+            throw new InvalidOperationException("That slot is empty.");
+        return new SlotExport(mon.Raw()[..EliteReduxMon.BoxSize], $"{_tables.NameOf(mon.Species).Name}.pk3er", EliteReduxEntity.Format);
+    }
+
+    public bool ImportSlot(int box, int slot, byte[] fileBytes, string? format = null)
+    {
+        RequireWritable();
+        if (HackEntity.Recognize(format, fileBytes) != EliteReduxEntity.Format || EliteReduxEntity.Open(fileBytes) is null
+            || !InBox(box, slot) || !BoxMon(box, slot).IsEmpty)
+            return false;
+        BoxMon(box, slot).Load(fileBytes);
+        Commit(box, slot);
+        return true;
+    }
+
     public void ReleaseSlot(int box, int slot)
     {
         RequireWritable();
@@ -593,7 +621,7 @@ internal sealed class EliteReduxEngineSession : ISaveEngineSession
         if (mon is null || mon.IsEmpty || !mon.LooksValid(_tables))
             return new SlotSummary(box, slot, null, null, false, true);
         var (national, form, traits) = LookOf(mon);
-        return new SlotSummary(box, slot, national, NicknameOf(mon), mon.IsShiny, true, form, mon.IsEgg, mon.HeldItem, traits);
+        return new SlotSummary(box, slot, national, NicknameOf(mon), mon.IsShiny, true, form, mon.IsEgg, _tables.ItemToNational(mon.HeldItem), traits);
     }
 
     public ReadOnlyMemory<byte> Serialize()
@@ -808,8 +836,6 @@ internal sealed class EliteReduxEngineSession : ISaveEngineSession
     public bool CanArrangeBoxes => false;
     public void SwapBoxes(int a, int b) => throw NotYet("Box swapping");
     public void DeleteBox(int box) => throw NotYet("Box management");
-    public SlotExport ExportSlot(int box, int slot) => throw NotYet("Pokémon export");
-    public bool ImportSlot(int box, int slot, byte[] fileBytes, string? format = null) => throw NotYet("Pokémon import");
 
     public IReadOnlyList<CountedEntry> GetPokeBeans() => [];
     public int SetPokeBeanCount(int index, int count) => 0;

@@ -1655,8 +1655,8 @@ public sealed class SaveEngineSession : ISaveEngineSession
         // recorded format is authoritative; without one, prefer the target save's context.
         // A ROM hack's record is read for this very save.
         RadicalRed.CfruTraveler.Reading? traveler = null;
-        if (RadicalRed.CfruEntity.Recognize(format, fileBytes) is { } hackFormat)
-            traveler = RadicalRed.CfruTraveler.For(fileBytes, hackFormat, _save, out refusal);
+        if (HackEntity.Recognize(format, fileBytes) is { } hackFormat)
+            traveler = HackEntity.For(fileBytes, hackFormat, _save, out refusal);
         var imported = traveler is not null ? traveler.Entity : refusal is null ? EntityBytes.Parse(fileBytes, format, _save.Context) : null;
         if (imported is null || imported.Species == 0)
         {
@@ -1791,7 +1791,8 @@ public sealed class SaveEngineSession : ISaveEngineSession
     public TrainerInfo GetTrainer()
     {
         ThrowIfDisposed();
-        return new TrainerInfo(_save.OT, _save.TID16, _save.SID16, ReadMoneySafe(), _save.Gender);
+        return new TrainerInfo(_save.OT, _save.TID16, _save.SID16, ReadMoneySafe(), _save.Gender,
+            _save.TrainerIDDisplayFormat == TrainerIDFormat.SixDigit);
     }
 
     public void SetTrainer(TrainerInfo trainer)
@@ -2454,7 +2455,8 @@ public sealed class SaveEngineSession : ISaveEngineSession
             e.Language, LanguageName(e),
             e is IFatefulEncounter { FatefulEncounter: true },
             e.TID16, e.SID16,
-            WasEgg: HatchedFromEgg(e), SupportsWasEgg: e.Format >= 4);
+            WasEgg: HatchedFromEgg(e), SupportsWasEgg: e.Format >= 4,
+            SixDigitIds: e.TrainerIDDisplayFormat == TrainerIDFormat.SixDigit);
     }
 
     /// <summary>

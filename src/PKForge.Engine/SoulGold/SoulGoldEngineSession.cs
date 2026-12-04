@@ -26,6 +26,8 @@ namespace PKForge.Engine.SoulGold;
 /// </summary>
 internal sealed class SoulGoldEngineSession : ISaveEngineSession
 {
+    internal const string SnapshotTag = "SOULGOLD";
+
     private readonly byte[] _data;
     private readonly byte[] _originalBytes;
     private readonly SlotLayout _slot;
@@ -134,15 +136,16 @@ internal sealed class SoulGoldEngineSession : ISaveEngineSession
             slots.Add(SummaryOf(box, slot));
         for (var slot = 0; slot < 6; slot++)
             slots.Add(SummaryOf(-1, slot));
-        return new SaveSnapshot("SOULGOLD", 3, _originalBytes.ToArray(), slots, displayName);
+        return new SaveSnapshot(SnapshotTag, 3, _originalBytes.ToArray(), slots, displayName);
 
         SlotSummary SummaryOf(int box, int slot)
         {
             var mon = TryMon(box, slot);
-            return mon is { LooksValid: true } valid && !valid.IsEmpty
-                ? new SlotSummary(box, slot, _tables.NationalIdOf(valid.Species), valid.Nickname,
-                    valid.IsShiny, true, HeldItem: valid.HeldItem)
-                : new SlotSummary(box, slot, null, null, false, true);
+            if (mon is not { LooksValid: true } valid || valid.IsEmpty)
+                return new SlotSummary(box, slot, null, null, false, true);
+            var (national, form, traits) = SoulGoldEntity.LookOf(valid);
+            return new SlotSummary(box, slot, national, valid.Nickname, valid.IsShiny, true, form, valid.IsEggFlag,
+                SoulGoldEntity.HeldItemId(valid), traits);
         }
     }
 
@@ -886,18 +889,19 @@ internal sealed class SoulGoldEngineSession : ISaveEngineSession
         var bytes = mon.Party
             ? mon.RawRecord()[..BoxMonSize]
             : mon.RawRecord();
-        return new SlotExport(bytes, $"{_tables.SpeciesName(mon.Species)}.pk3sg", null);
+        return new SlotExport(SoulGoldEntity.ForOdds(bytes, _era, _shinyOdds, ReleaseShinyOdds), $"{_tables.SpeciesName(mon.Species)}.pk3sg", SoulGoldEntity.Format);
     }
 
     public bool ImportSlot(int box, int slot, byte[] fileBytes, string? format = null)
     {
-        if (format != "pk3sg" || fileBytes.Length != BoxMonSize)
+        if (HackEntity.Recognize(format, fileBytes) != SoulGoldEntity.Format)
             return false; // no cross-format conversion: the codec is the hack's own
         RequireWritable(box);
-        // A private copy: the caller's array is never aliased by a live record.
-        var probe = new SoulGoldMon(fileBytes.AsSpan(0, BoxMonSize).ToArray(), 0, false, _era, _tables, _shinyOdds);
-        if (!probe.LooksValid || probe.IsEmpty)
+        if (SoulGoldEntity.Arrive(fileBytes, _era, out _) is not { } arrived)
             return false;
+        // A private copy: the caller's array is never aliased by a live record.
+        var record = SoulGoldEntity.ForOdds(arrived, _era, ReleaseShinyOdds, _shinyOdds);
+        var probe = new SoulGoldMon(record, 0, false, _era, _tables, _shinyOdds);
         SoulGoldMon target;
         if (box == -1)
         {
@@ -912,7 +916,7 @@ internal sealed class SoulGoldEngineSession : ISaveEngineSession
             if (TryMon(box, slot) is not { } destination || !destination.IsEmpty)
                 return false;
             target = destination;
-            fileBytes.AsSpan(0, BoxMonSize).CopyTo(target.Buffer.AsSpan(target.Offset, BoxMonSize));
+            record.CopyTo(target.Buffer.AsSpan(target.Offset, BoxMonSize));
         }
         _dirty = true;
         return true;

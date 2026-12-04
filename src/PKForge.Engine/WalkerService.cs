@@ -125,9 +125,9 @@ public static class WalkerService
     public static (byte[] Data, WalkerGrowth Growth)? ComeHome(byte[] data, string? format, WalkerHomecoming home, out string why)
     {
         why = "It could not be read.";
-        if (RadicalRed.CfruEntity.Recognize(format, data) is { } hack)
+        if (HackEntity.Recognize(format, data) is { } hack)
         {
-            if (RadicalRed.CfruEntity.Grow(data, hack, home.Exp, home.Friendship, level => level + 1) is not { } grown) return null;
+            if (HackEntity.Grow(data, hack, home.Exp, home.Friendship, level => level + 1) is not { } grown) return null;
             why = "It is already as strong and as close to you as a walk can make it.";
             return grown is { Exp: 0, Friendship: 0 } ? null : (grown.Data, new WalkerGrowth(grown.LevelBefore, grown.LevelAfter, grown.Exp, grown.Friendship));
         }

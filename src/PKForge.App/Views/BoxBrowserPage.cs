@@ -2073,7 +2073,7 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
     {
         var trainer = session.GetTrainer();
         var stats = session.GetTrainerStats();
-        var facts = new List<(string, string)> { ("ID", trainer.TID.ToString("00000", System.Globalization.CultureInfo.InvariantCulture)) };
+        var facts = new List<(string, string)> { ("ID", trainer.Ids.TidText) };
         if (stats.SupportsPlayTime) facts.Add(("Play time", $"{stats.PlayTimeHours}:{stats.PlayTimeMinutes:00}"));
         facts.Add(("Money", trainer.Money.ToString("N0", System.Globalization.CultureInfo.InvariantCulture)));
         // A hack engine with no dex cells would read 0 of every species: no Pokédex line then.
@@ -2323,7 +2323,7 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
     }
 
     private static string ProfileSummary(TrainerProfile profile) =>
-        $"{profile.DisplayName} · {profile.OriginalTrainer} · {profile.TID}/{profile.SID} · {(profile.Gender == 1 ? "F" : "M")}";
+        $"{profile.DisplayName} · {profile.OriginalTrainer} · {profile.Ids} · {(profile.Gender == 1 ? "F" : "M")}";
 
     /// <summary>Bag: the navy inventory editor - pocket pills, item rows with count discs.</summary>
     private async Task ShowBagAsync()
@@ -4441,7 +4441,8 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
         View? otRow = null;
 
         var species = FocusBorder(NamedPicker("SPECIES", nameof(BoxBrowserViewModel.EditSpecies), data.SpeciesNames, null,
-            openPokedex: true, shaded: true), "Species", async () =>
+            openPokedex: true, shaded: true,
+            shownName: () => _viewModel is { EditSpecies: "0", Selected: { IsEmpty: false } mon } ? mon.SpeciesName : null), "Species", async () =>
         {
             var session = _sessionsFor();
             if (session is null) return;

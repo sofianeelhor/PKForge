@@ -2247,7 +2247,7 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
         const float labelX = 304, valueX = 440;
         void Text(string label, string? value) => rows.Add((label, cy =>
             SummaryInk.Draw(canvas, SummaryInk.Fit(value ?? "None", text, width - valueX - 24), valueX, SummaryInk.Center(cy, text), text, EditorPaint.Value)));
-        Text($"No.{info.Species:000}", DexFacts.Default.Genus(info.Species) ?? species);
+        if (info.Species > 0) Text($"No.{info.Species:000}", DexFacts.Default.Genus(info.Species) ?? species);
         if (summary is not null)
         {
             if (summary.Types.Count > 0)
@@ -2263,7 +2263,7 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
             Text("Nature", summary.NatureName);
             Text("Ability", summary.AbilityName);
             Text("Item", summary.HeldItem > 0 ? summary.HeldItemName : "None");
-            Text("OT", summary.TrainerId is { } tid ? $"{summary.OriginalTrainer} · {tid:00000}" : summary.OriginalTrainer);
+            Text("OT", summary is { TrainerId: not null, Met.Ids: var ids } ? $"{summary.OriginalTrainer} · {ids.TidText}" : summary.OriginalTrainer);
             rows.Add(("Ball", cy =>
             {
                 var x = valueX;

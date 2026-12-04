@@ -90,7 +90,7 @@ public sealed partial class BoxBrowserPage
         var data = IPlatformApplication.Current!.Services.GetRequiredService<IGameDataService>();
         var (species, _) = PendingSpeciesForm();
         if (species <= 0) species = selected.Species;
-        var speciesName = (uint)species < (uint)data.SpeciesNames.Count ? data.SpeciesNames[species] : $"#{species}";
+        var speciesName = species == 0 ? selected.SpeciesName : (uint)species < (uint)data.SpeciesNames.Count ? data.SpeciesNames[species] : $"#{species}";
         var name = string.IsNullOrWhiteSpace(_viewModel.EditNickname) ? speciesName : _viewModel.EditNickname;
         var header = new EditorPaint.Header(name, ParseInt(_viewModel.EditLevel) ?? selected.Level, _viewModel.EditShiny,
             ParseInt(_viewModel.EditGender) ?? selected.Gender, speciesName, _editorExpLine);

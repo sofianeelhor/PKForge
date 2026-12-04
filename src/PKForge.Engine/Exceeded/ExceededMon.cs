@@ -50,7 +50,11 @@ internal sealed class ExceededMon(byte[] buffer, int offset, bool isParty)
 
     public int PpBonuses => Data[0x28];
 
-    public int Friendship => Data[0x29];
+    public int Friendship
+    {
+        get => Data[0x29];
+        set => Data[0x29] = (byte)value;
+    }
 
     public bool IsEgg => (Data[0x13] & 0x04) != 0;
 

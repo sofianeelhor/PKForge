@@ -22,7 +22,7 @@ public sealed class SaveInsightsTests
     {
         var snapshot = Snapshot(Mon(-1, 0, 25), Mon(-1, 1, 6, shiny: true), Mon(0, 0, 16), Mon(0, 1, 143), Mon(1, 0, 16, egg: true));
 
-        var insight = SaveInsights.From(snapshot, "SOF", 1234, 3000, "0:48:47", dexSeen: 40, dexCaught: 12, dexTotal: 493);
+        var insight = SaveInsights.From(snapshot, "SOF", new(1234, 0), 3000, "0:48:47", dexSeen: 40, dexCaught: 12, dexTotal: 493);
 
         Assert.Equal(
         [
@@ -37,7 +37,7 @@ public sealed class SaveInsightsTests
     [Fact]
     public void AnEmptySaveStillReads()
     {
-        var insight = SaveInsights.From(Snapshot(), "RED", 1, 0, null, 0, 0, 0);
+        var insight = SaveInsights.From(Snapshot(), "RED", new(1, 0), 0, null, 0, 0, 0);
 
         Assert.Equal(["Trainer RED · ID 00001", "Party: empty", "0 Pokémon in the boxes"], SaveInsights.Lines(insight, Name));
     }
@@ -93,7 +93,7 @@ public sealed class SaveInsightsTests
     [Fact]
     public void BadgesJoinTheSummary()
     {
-        var insight = SaveInsights.From(Snapshot(), "SOF", 1, 0, null, 0, 0, 0) with { Badges = SaveBadges.FromMask(BadgeSet.Hoenn, 1) };
+        var insight = SaveInsights.From(Snapshot(), "SOF", new(1, 0), 0, null, 0, 0, 0) with { Badges = SaveBadges.FromMask(BadgeSet.Hoenn, 1) };
         Assert.Contains("Badges: 1 of 8 (Stone)", SaveInsights.Lines(insight, Name));
     }
 }

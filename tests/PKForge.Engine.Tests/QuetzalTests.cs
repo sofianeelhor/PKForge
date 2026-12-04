@@ -52,7 +52,7 @@ public sealed class QuetzalTests
             using var session = new QuetzalEngineSession(nine);
             Assert.Equal(3, session.Generation);
             Assert.Equal("Quetzal", Assert.Single(session.GameNames));
-            Assert.Equal(1528, session.MaxSpeciesId);
+            Assert.Equal(898, session.MaxSpeciesId); // its own order past the national ids
             Assert.Equal(6, session.Snapshot.Slots.Count(s => s.Box == -1));
 
             int[] species = [286, 281, 34, 256, 475, 522];
@@ -301,7 +301,7 @@ public sealed class QuetzalTests
         Assert.Equal(21, session.BoxRecordSize);
         Assert.Equal(67, session.BoxCount);
         Assert.True(session.BoxNatureIsPacked);
-        Assert.Equal(448, session.Snapshot.Slots.Count(s => s.Box >= 0 && s.Species is > 0));
+        Assert.Equal(448, session.Snapshot.Slots.Count(s => s.Box >= 0 && s.Species is not null));
 
         // The backup slot (the first half here) as its own save: the older, plain encoding.
         var older = bytes.ToArray();
@@ -449,7 +449,7 @@ public sealed class QuetzalTests
         Assert.Throws<InvalidOperationException>(() =>
             session.ApplyEdit(-1, 0, new EntityEdit(Level: 0)));
         Assert.Throws<InvalidOperationException>(() =>
-            session.ApplyEdit(-1, 0, new EntityEdit(Move1: 849)));
+            session.ApplyEdit(-1, 0, new EntityEdit(Move1: 622)));
         Assert.Throws<InvalidOperationException>(() =>
             session.ApplyEdit(-1, 0, new EntityEdit(IVs: [32, 0, 0, 0, 0, 0])));
         Assert.Throws<InvalidOperationException>(() =>

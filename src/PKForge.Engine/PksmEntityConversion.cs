@@ -32,11 +32,11 @@ public static class PksmEntityConversion
     /// </summary>
     public static Decoded Decode(int? generation, bool letsGo, byte[] data, string sourceName)
     {
-        // A ROM hack's own record (.pk3rr, .pk3ub, .pk3gsc) enters the bank as it is.
-        if (generation is null && CfruEntity.Recognize(Path.GetExtension(sourceName)) is { } cfru)
-            return CfruEntity.Describe(data, cfru, sourceName) is { } described
+        // A ROM hack's own record (.pk3rr, .pk3sg) enters the bank as it is.
+        if (generation is null && HackEntity.Recognize(Path.GetExtension(sourceName)) is { } hackFormat)
+            return HackEntity.Describe(data, hackFormat, sourceName) is { } described
                 ? new(data.ToArray(), described, null)
-                : new(null, null, $"not a {CfruEntity.GameName(cfru)} Pokémon");
+                : new(null, null, $"not a {HackEntity.GameName(hackFormat)} Pokémon");
 
         PKM? pk;
         try

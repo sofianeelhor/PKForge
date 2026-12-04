@@ -47,6 +47,9 @@ internal enum ExpansionTableSet
     /// <summary>Only the ids every expansion release since 1.8.0 shares.</summary>
     SharedSince18,
 
+    /// <summary>The pack, its species only as far as Emerald Enhanced follows it.</summary>
+    EmeraldEnhanced,
+
     /// <summary>The shared ids plus Black Pearl Emerald's own item table.</summary>
     BlackPearlLegacy,
 }
@@ -56,6 +59,9 @@ internal sealed record ExpansionProfile
 {
     public required ExpansionGame Game { get; init; }
     public required string GameName { get; init; }
+
+    /// <summary>One per game PKForge can tell apart, as their records are not interchangeable
+    /// (<see cref="ExpansionEntity"/>). The hacks on a standard save share "EXPANSION".</summary>
     public required string SnapshotTag { get; init; }
 
     /// <summary>Bytes of a sector the game checksums and loads as block data (3968 or 4084).</summary>
@@ -95,6 +101,7 @@ internal sealed record ExpansionProfile
     {
         ExpansionTableSet.SharedSince18 => ExpansionData.SharedSince18,
         ExpansionTableSet.BlackPearlLegacy => ExpansionData.BlackPearlLegacy,
+        ExpansionTableSet.EmeraldEnhanced => ExpansionData.EmeraldEnhanced,
         _ => ExpansionData.Instance,
     };
 
@@ -106,7 +113,7 @@ internal sealed record ExpansionProfile
     {
         Game = ExpansionGame.HeartAndSoul20,
         GameName = "Heart and Soul 2.0",
-        SnapshotTag = "EXPANSION",
+        SnapshotTag = "HEARTANDSOUL",
         SectorDataSize = 3968,
         SaveBlock2Size = 0xF34,
         SaveBlock1Size = 0x3D90,
@@ -159,7 +166,7 @@ internal sealed record ExpansionProfile
     {
         Game = ExpansionGame.PerfectEmerald,
         GameName = "Perfect Emerald",
-        SnapshotTag = "EXPANSION",
+        SnapshotTag = "PERFECTEMERALD",
         SectorDataSize = 0xFF4,
         SaveBlock2Size = 0xFF4,
         SaveBlock1Size = 4 * 0xFF4,
@@ -191,6 +198,7 @@ internal sealed record ExpansionProfile
     {
         Game = ExpansionGame.TeamRocketEdition,
         GameName = "Team Rocket Edition",
+        SnapshotTag = "TEAMROCKETEDITION",
         SectorDataSize = 0xFF4,
         SaveBlock2Size = 0xFF4,
         SaveBlock1Size = 4 * 0xFF4,
@@ -212,6 +220,7 @@ internal sealed record ExpansionProfile
     {
         Game = ExpansionGame.BlackPearlLegacy,
         GameName = "Black Pearl Emerald",
+        SnapshotTag = "BLACKPEARLEMERALD",
         SaveBlock2Size = 3968,
         SaveBlock1Size = 4 * 3968,
         Tables = ExpansionTableSet.BlackPearlLegacy,
@@ -231,6 +240,7 @@ internal sealed record ExpansionProfile
     {
         Game = ExpansionGame.FireEmerald,
         GameName = "Fire Emerald",
+        SnapshotTag = "FIREEMERALD",
         SectorDataSize = FireEmeraldSectorDataSize,
         SaveBlock2Size = FireEmeraldSectorDataSize,
         SaveBlock1Size = 4 * FireEmeraldSectorDataSize,
@@ -275,7 +285,9 @@ internal sealed record ExpansionProfile
     {
         Game = ExpansionGame.EmeraldEnhanced,
         GameName = "Emerald Enhanced",
+        SnapshotTag = "EMERALDENHANCED",
         EncryptionKeyOffset = 0x34,
+        Tables = ExpansionTableSet.EmeraldEnhanced,
     };
 }
 

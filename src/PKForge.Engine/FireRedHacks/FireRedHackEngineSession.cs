@@ -42,10 +42,25 @@ internal sealed class FireRedHackEngineSession : ISaveEngineSession
         Tables = FireRedHackTables.For(game);
         _windows = FireRedHackFormat.Windows(game);
         _live = FireRedHackFormat.LiveSectors(_data);
-        _sb1 = FireRedHackFormat.ReadBlock(_data, _live, 1, FireRedHackFormat.SaveBlock1Size);
-        _storage = FireRedHackFormat.ReadBlock(_data, _live, 5, FireRedHackFormat.StorageSize);
+        (_sb1, _storage) = Blocks();
         _displayName = displayName;
     }
+
+    /// <summary>An empty save, for <see cref="FireRedHackEntity"/> to show a Pokémon in.</summary>
+    internal FireRedHackEngineSession(FireRedHackGame game, string? displayName)
+    {
+        _originalBytes = new byte[FireRedHackFormat.FileSize];
+        _data = _originalBytes.ToArray();
+        Game = game;
+        Tables = FireRedHackTables.For(game);
+        _windows = FireRedHackFormat.Windows(game);
+        _live = [.. Enumerable.Range(0, _windows.Length).Select(id => id * 0x1000)];
+        (_sb1, _storage) = Blocks();
+        _displayName = displayName;
+    }
+
+    private (byte[] SaveBlock1, byte[] Storage) Blocks() =>
+        (FireRedHackFormat.ReadBlock(_data, _live, 1, FireRedHackFormat.SaveBlock1Size), FireRedHackFormat.ReadBlock(_data, _live, 5, FireRedHackFormat.StorageSize));
 
     internal FireRedHackGame Game { get; }
     internal FireRedHackTables Tables { get; }
@@ -53,7 +68,7 @@ internal sealed class FireRedHackEngineSession : ISaveEngineSession
     private string GameName => Tables.GameName;
 
     /// <summary>Snapshot tag: each hack's own, never "PK3" (its records are not interchangeable retail PK3).</summary>
-    internal string SnapshotTag => Game == FireRedHackGame.FireRedExtended ? "FIREREDEXTENDED" : "CRYSTALADVANCEREDUX";
+    internal string SnapshotTag => FireRedHackEntity.Of(Game).SnapshotTag;
 
     public SaveSnapshot Snapshot => BuildSnapshot();
     public int Generation => 3;
@@ -153,20 +168,7 @@ internal sealed class FireRedHackEngineSession : ISaveEngineSession
     }
 
     private int DisplayLevel(FireRedHackMon mon) =>
-        mon.Party ? mon.Level : FireRedHackTables.LevelOf(mon.Species, mon.Experience) ?? FireRedHackTables.InferredLevel(mon.Experience);
-
-    private int GenderOf(FireRedHackMon mon)
-    {
-        if (FireRedHackTables.RetailPersonal(mon.Species) is not { } personal)
-            return 2;
-        return personal.Gender switch
-        {
-            PersonalInfo.RatioMagicGenderless => 2,
-            PersonalInfo.RatioMagicFemale => 1,
-            PersonalInfo.RatioMagicMale => 0,
-            var ratio => (mon.Pid & 0xFF) < ratio ? 1 : 0,
-        };
-    }
+        mon.Party ? mon.Level : FireRedHackEntity.LevelOf(mon);
 
     public EntityDetail ReadEntity(int box, int slot)
     {
@@ -175,7 +177,7 @@ internal sealed class FireRedHackEngineSession : ISaveEngineSession
         if (mon is null || !mon.LooksValid)
             return Empty(box, slot);
         var ability = Tables.ProvenAbility(mon.Species, mon.AbilityBit);
-        var gender = GenderOf(mon);
+        var gender = FireRedHackEntity.GenderOf(mon);
         var level = DisplayLevel(mon);
         int[] ivs = [.. Enumerable.Range(0, 6).Select(mon.Iv)];
         int[] evs = [.. Enumerable.Range(0, 6).Select(mon.Ev)];
@@ -185,7 +187,7 @@ internal sealed class FireRedHackEngineSession : ISaveEngineSession
             box, slot, false,
             Tables.NationalOf(mon.Species),
             Tables.SpeciesName(mon.Species),
-            Tables.FormOf(mon.Species),
+            Tables.FormOf(mon.Species, mon.Pid),
             mon.Nickname,
             level,
             mon.Nature,
@@ -420,7 +422,7 @@ internal sealed class FireRedHackEngineSession : ISaveEngineSession
     private byte[] ToParty(FireRedHackMon boxed)
     {
         if (boxed.Party) return boxed.Record.ToArray();
-        if (Tables.ProvenStats(boxed.Species) is null || FireRedHackTables.LevelOf(boxed.Species, boxed.Experience) is not { } level)
+        if (!Tables.CanJoinParty(boxed) || FireRedHackTables.LevelOf(boxed.Species, boxed.Experience) is not { } level)
             throw new InvalidOperationException(
                 $"{GameName} computes a withdrawn Pokémon's stats from base stats only its ROM holds. Withdraw it in-game; PKForge can move it between boxes.");
         var record = new byte[FireRedHackFormat.PartyRecordSize];
@@ -433,6 +435,36 @@ internal sealed class FireRedHackEngineSession : ISaveEngineSession
         party.CurrentHp = stats[0];
         record[0x55] = 0xFF; // no mail
         return party.Record;
+    }
+
+    // ── The Bank ──
+
+    /// <summary>The 80 bytes the game boxes: a party Pokémon's stats and status stay behind, as in a deposit.</summary>
+    public SlotExport ExportSlot(int box, int slot)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (Read(box, slot) is not { LooksValid: true } mon)
+            throw new InvalidOperationException("That slot is empty.");
+        var format = FireRedHackEntity.Of(Game).Format;
+        return new SlotExport(mon.Record[..FireRedHackFormat.BoxRecordSize], $"{Tables.SpeciesName(mon.Species)}.{format.ToLowerInvariant()}", format);
+    }
+
+    public bool ImportSlot(int box, int slot, byte[] fileBytes, string? format = null)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        var entity = FireRedHackEntity.Of(Game);
+        if (HackEntity.Recognize(format, fileBytes) != entity.Format || entity.Open(fileBytes) is not { } mon || !FireRedHackEntity.Knows(Game, mon) || !SlotExists(box, slot))
+            return false;
+        if (box == -1)
+        {
+            if (PartyCount >= 6 || !Tables.CanJoinParty(mon)) return false;
+            Write(-1, PartyCount, ToParty(mon));
+            SetPartyCount(PartyCount + 1);
+            return true;
+        }
+        if (Read(box, slot) is not null) return false;
+        Write(box, slot, fileBytes);
+        return true;
     }
 
     private void CompactPartyFrom(int removed)
@@ -500,8 +532,8 @@ internal sealed class FireRedHackEngineSession : ISaveEngineSession
             return new SlotSummary(box, slot, null, null, false, true);
         if (!mon.LooksValid)
             return new SlotSummary(box, slot, 0, "?", false, false); // occupied, unreadable: never shown as free
-        return new SlotSummary(box, slot, Tables.NationalOf(mon.Species), mon.Nickname, mon.IsShiny, true, Tables.FormOf(mon.Species),
-            mon.IsEgg, mon.HeldItem, Traits: new SpriteTraits(Female: GenderOf(mon) == 1));
+        return new SlotSummary(box, slot, Tables.NationalOf(mon.Species), mon.Nickname, mon.IsShiny, true, Tables.FormOf(mon.Species, mon.Pid),
+            mon.IsEgg, Tables.ItemToNational(mon.HeldItem), Traits: new SpriteTraits(Female: FireRedHackEntity.GenderOf(mon) == 1));
     }
 
     public ReadOnlyMemory<byte> Serialize()
@@ -651,8 +683,6 @@ internal sealed class FireRedHackEngineSession : ISaveEngineSession
 
     // ── Not available ──
 
-    public bool ImportSlot(int box, int slot, byte[] fileBytes, string? format = null) => false;
-    public SlotExport ExportSlot(int box, int slot) => throw NotYet("Exporting a Pokémon");
     public int PlaceLivingDex(byte[] compressedBundle) => throw NotYet("The living dex");
     public int SortBoxes(SortCriteria criteria, IReadOnlyList<int>? boxes = null, bool reverse = false) => throw NotYet("Box sorting");
     public int BatchApply(IReadOnlyList<string> instructions, IReadOnlyList<int>? boxes = null) => throw NotYet("The batch editor");

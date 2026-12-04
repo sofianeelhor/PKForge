@@ -346,6 +346,20 @@ internal sealed class SoulGoldMon
         }
     }
 
+    /// <summary>Hyper Training in app order (HP, Atk, Def, SpA, SpD, Spe): BX21 keeps the six bits together
+    /// in word 7; V19 keeps two at the top of word 4 and one above each move's PP.</summary>
+    public bool[] HyperTrained
+    {
+        get
+        {
+            var bits = _era == StorageEra.Bx21
+                ? Read(7) >> 16 & 0x3F
+                : Read(4) >> 30 | Enumerable.Range(0, 4).Aggregate(0u, (all, i) => all | (uint)(_buffer[Secure + 0x14 + i] >> 7) << (2 + i));
+            bool Bit(int at) => (bits >> at & 1) != 0; // HP, Atk, Def, Spe, SpA, SpD
+            return [Bit(0), Bit(1), Bit(2), Bit(4), Bit(5), Bit(3)];
+        }
+    }
+
     public int PpBonuses
     {
         get => _era == StorageEra.Bx21 ? (int)(Read(1) >> 24) : _buffer[Secure + 0x0A];

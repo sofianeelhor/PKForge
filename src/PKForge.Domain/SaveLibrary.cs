@@ -153,7 +153,7 @@ public static class SaveLibrary
 
 /// <summary>What a save holds, read without opening it for editing.</summary>
 public sealed record SaveInsight(
-    string Trainer, int TrainerId, uint Money, string? PlayTime,
+    string Trainer, TrainerIds Ids, uint Money, string? PlayTime,
     IReadOnlyList<int> Party, int Boxed, int Shiny, int Eggs,
     int DexSeen, int DexCaught, int DexTotal,
     // The party as slots (species, form, shininess), for drawing it.
@@ -214,12 +214,12 @@ public sealed record SaveComparison(IReadOnlyList<SlotSummary> OnlyInFirst, IRea
 public static class SaveInsights
 {
     /// <summary>Counts what a save's slots hold. The party is box -1.</summary>
-    public static SaveInsight From(SaveSnapshot snapshot, string trainer, int trainerId, uint money, string? playTime,
+    public static SaveInsight From(SaveSnapshot snapshot, string trainer, TrainerIds ids, uint money, string? playTime,
         int dexSeen, int dexCaught, int dexTotal)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
         var held = snapshot.Slots.Where(slot => slot.Species is not null).ToList();
-        return new SaveInsight(trainer, trainerId, money, playTime,
+        return new SaveInsight(trainer, ids, money, playTime,
             [.. held.Where(slot => slot.Box == -1).OrderBy(slot => slot.Slot).Select(slot => slot.Species!.Value)],
             held.Count(slot => slot.Box >= 0),
             held.Count(slot => slot.IsShiny && !slot.IsEgg),
@@ -235,7 +235,7 @@ public static class SaveInsights
         ArgumentNullException.ThrowIfNull(speciesName);
         var lines = new List<string>
         {
-            $"Trainer {insight.Trainer} · ID {insight.TrainerId:00000}" + (insight.PlayTime is { Length: > 0 } time ? $" · {time} played" : ""),
+            $"Trainer {insight.Trainer} · ID {insight.Ids.TidText}" + (insight.PlayTime is { Length: > 0 } time ? $" · {time} played" : ""),
             insight.Party.Count == 0 ? "Party: empty" : $"Party: {string.Join(", ", insight.Party.Select(speciesName))}",
             $"{insight.Boxed} Pokémon in the boxes" + (insight.Shiny > 0 ? $" · {insight.Shiny} shiny" : "") + (insight.Eggs > 0 ? $" · {insight.Eggs} {(insight.Eggs == 1 ? "egg" : "eggs")}" : ""),
         };

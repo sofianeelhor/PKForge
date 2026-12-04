@@ -22,6 +22,11 @@ public static class MetOriginEditor
         while (true)
         {
             MetInfo m;
+            void Write(TrainerIds ids)
+            {
+                session.ApplyMetEdit(box, slot, new MetEdit(TID: ids.Tid, SID: ids.Sid));
+                dirty = true;
+            }
             try { m = session.GetMetInfo(box, slot); }
             catch (Exception error) { await EditorMenu.ShowAsync(host, "Met / origin", error.Message, "OK"); return dirty; }
 
@@ -51,8 +56,8 @@ public static class MetOriginEditor
             }
             options.Add(new($"Language · {m.LanguageName}"));
             options.Add(new($"Fateful encounter · {(m.Fateful ? "yes" : "no")}"));
-            options.Add(new($"Trainer ID · {m.TID:00000}"));
-            options.Add(new($"Secret ID · {m.SID:00000}"));
+            options.Add(new($"Trainer ID · {m.Ids.TidText}"));
+            options.Add(new($"Secret ID · {m.Ids.SidText}"));
 
             var choice = await EditorMenu.ShowAsync(host, "Met / origin", null, options.ToArray());
             if (choice is null) return dirty;
@@ -107,13 +112,13 @@ public static class MetOriginEditor
             }
             else if (choice.StartsWith("Trainer ID", StringComparison.Ordinal))
             {
-                var id = await StatsPopup.ShowSingleAsync(host, "Trainer ID (TID)", m.TID, 65535);
-                if (id is { } v) { session.ApplyMetEdit(box, slot, new MetEdit(TID: v)); dirty = true; }
+                var id = await StatsPopup.ShowSingleAsync(host, "Trainer ID (TID)", m.Ids.ShownTid, m.Ids.MaxShownTid, $"0 - {m.Ids.MaxShownTid}");
+                if (id is { } v) Write(m.Ids.WithShownTid(v));
             }
             else if (choice.StartsWith("Secret ID", StringComparison.Ordinal))
             {
-                var id = await StatsPopup.ShowSingleAsync(host, "Secret ID (SID)", m.SID, 65535);
-                if (id is { } v) { session.ApplyMetEdit(box, slot, new MetEdit(SID: v)); dirty = true; }
+                var id = await StatsPopup.ShowSingleAsync(host, "Secret ID (SID)", m.Ids.ShownSid, m.Ids.MaxShownSid, $"0 - {m.Ids.MaxShownSid}");
+                if (id is { } v) Write(m.Ids.WithShownSid(v));
             }
         }
     }

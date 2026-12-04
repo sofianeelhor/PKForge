@@ -100,7 +100,7 @@ internal sealed class OriginHeartGoldEngineSession : ISaveEngineSession
             slots.Add(SummaryOf(box, slot));
         for (var slot = 0; slot < 6; slot++)
             slots.Add(SummaryOf(-1, slot));
-        return new SaveSnapshot("ORIGINHG", 4, _originalBytes.ToArray(), slots, _displayName);
+        return new SaveSnapshot(SnapshotTag, 4, _originalBytes.ToArray(), slots, _displayName);
 
         SlotSummary SummaryOf(int box, int slot)
         {
@@ -452,7 +452,7 @@ internal sealed class OriginHeartGoldEngineSession : ISaveEngineSession
 
     // ── Import / export: the hack's own record, verbatim ──
 
-    internal const string EntityFormat = "pk4ohg";
+    internal const string SnapshotTag = "ORIGINHG";
 
     public SlotExport ExportSlot(int box, int slot)
     {
@@ -461,12 +461,12 @@ internal sealed class OriginHeartGoldEngineSession : ISaveEngineSession
             throw new InvalidOperationException("That slot is empty.");
         // The decrypted 136-byte record. Its own format name keeps it out of retail games:
         // its species, moves, items and ability field mean something else there.
-        return new SlotExport(mon.Plain()[..StoredSize], $"{OriginHeartGoldData.SpeciesName(mon.Species)}.{EntityFormat}", EntityFormat);
+        return new SlotExport(mon.Plain()[..StoredSize], $"{OriginHeartGoldData.SpeciesName(mon.Species)}.pk4ohg", OriginHeartGoldEntity.Format);
     }
 
     public bool ImportSlot(int box, int slot, byte[] fileBytes, string? format = null)
     {
-        if (format != EntityFormat || fileBytes.Length != StoredSize || box == -1)
+        if (HackEntity.Recognize(format, fileBytes) != OriginHeartGoldEntity.Format || box == -1)
             return false;
         RequireWritable(box);
         if (TryMon(box, slot) is not { IsEmpty: true })

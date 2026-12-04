@@ -9,7 +9,8 @@ public sealed class GameDataService : IGameDataService
     private readonly GameStrings _strings = GameInfo.GetStrings("en");
     private IReadOnlyList<Domain.SpeciesFormFlags>? _formFlags;
 
-    public IReadOnlyList<string> SpeciesNames => _strings.specieslist;
+    /// <summary>PKHeX calls species 0 "Egg"; here it is a ROM hack's Pokémon PKForge cannot name.</summary>
+    public IReadOnlyList<string> SpeciesNames { get; } = ["Unknown", .. GameInfo.GetStrings("en").specieslist.Skip(1)];
     public IReadOnlyList<string> MoveNames => _strings.movelist;
     public IReadOnlyList<string> ItemNames => _strings.itemlist;
     public IReadOnlyList<string> AbilityNames => _strings.abilitylist;

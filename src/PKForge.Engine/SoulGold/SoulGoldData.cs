@@ -1,6 +1,7 @@
 using System.Reflection;
 using System.Text.Json;
 using PKHeX.Core;
+using PKForge.Engine.RadicalRed;
 using PKForge.Engine.Unbound;
 
 namespace PKForge.Engine.SoulGold;
@@ -29,6 +30,8 @@ internal sealed class SoulGoldData
     private readonly Dictionary<int, MoveEntry> _moves;
     private readonly Dictionary<int, ItemEntry> _items;
     private readonly Dictionary<int, string> _abilities;
+    private readonly Dictionary<int, string> _forms;
+    private readonly Lazy<CfruIdBridge> _itemBridge;
 
     public int MaxSpecies { get; }
     public int MaxMove { get; }
@@ -41,6 +44,8 @@ internal sealed class SoulGoldData
         _items = Load<ItemEntry>("items.json");
         _abilities = Load<AbilityEntry>("abilities.json")
             .ToDictionary(pair => pair.Key, pair => pair.Value.Name);
+        _forms = Load<string>("forms.json");
+        _itemBridge = new(() => new CfruIdBridge(_items.ToDictionary(pair => pair.Key, pair => pair.Value.Name), GameInfo.GetStrings("en").itemlist, []));
         _romOfNational = [];
         foreach (var (id, entry) in _species)
             if (entry.NatDex > 0 && (!_romOfNational.TryGetValue(entry.NatDex, out var rom) || id < rom))
@@ -77,6 +82,26 @@ internal sealed class SoulGoldData
         var national = NationalIdOf(species);
         var names = GameInfo.GetStrings("en").specieslist;
         return national > 0 && national < names.Length && names[national].Length > 0 ? names[national] : $"Species {species}";
+    }
+
+    /// <summary>The form a species id stands for ("Alola"), as the game's own constant names it; empty for a base form.</summary>
+    public string FormLabel(int species) => _forms.TryGetValue(species, out var labels) ? labels.Split('|')[0].Replace('-', ' ') : string.Empty;
+
+    /// <summary>The PKHeX form of a species id, 0 for a base form or one PKHeX does not name.</summary>
+    public (int Form, Domain.SpriteTraits Traits) FormOf(int species)
+    {
+        if (!_forms.TryGetValue(species, out var labels)) return (0, default);
+        var national = NationalIdOf(species);
+        // "#8" is form 8 itself, for one PKHeX names otherwise; "#8.3" adds Alcremie's sweet and "#1g" is a Gigantamax.
+        if (labels.Split('#') is [_, var number])
+        {
+            var parts = number.TrimEnd('g').Split('.');
+            return (int.Parse(parts[0]), new Domain.SpriteTraits(FormArgument: parts.Length > 1 ? int.Parse(parts[1]) : 0, Gigantamax: number.EndsWith('g')));
+        }
+        foreach (var label in labels.Split('|'))
+            if (RomhackForms.Resolve(national, $"{GameInfo.GetStrings("en").specieslist[national]}-{label}") is var found && found != (0, default))
+                return found;
+        return (0, default);
     }
 
     public bool IsKnownSpecies(int species) => _species.ContainsKey(species);
@@ -168,6 +193,9 @@ internal sealed class SoulGoldData
 
     public string ItemName(int item) =>
         item <= 0 ? string.Empty : _items.TryGetValue(item, out var entry) ? entry.Name : $"Item {item}";
+
+    /// <summary>The PKHeX id of an item, by name, or 0 when PKHeX has none.</summary>
+    public int ItemToNational(int item) => _itemBridge.Value.ToNational(item);
 
     public string ItemPocket(int item) =>
         _items.TryGetValue(item, out var entry) ? entry.Pocket : string.Empty;

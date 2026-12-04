@@ -1626,7 +1626,7 @@ public sealed partial class HomePage : ContentPage, IPadHandler
         var choice = await PadMenu.ShowAsync(_hostGrid, "Event database", null,
             new PadOption($"Community boxes ({Services.CommunityBoxService.RepoTitle})", IconPath: "community",
                 Detail: "Event Pokémon to download into your Bank."),
-            new PadOption("Wonder cards", IconPath: "events", Detail: "Inside each game: press Y, then Wonder cards."));
+            new PadOption("Wonder cards", IconPath: "events", Detail: "Inside each game, in Save data."));
         switch (choice)
         {
             case var boxes when boxes?.StartsWith("Community boxes", StringComparison.Ordinal) == true:
@@ -1634,7 +1634,7 @@ public sealed partial class HomePage : ContentPage, IPadHandler
                 break;
             case "Wonder cards":
                 await PadMenu.ShowAsync(_hostGrid, "Wonder cards",
-                    "Open a game, press Y, then choose Wonder cards.", "OK");
+                    "Open a game, press Y for Save data, then choose Gift gallery.", "OK");
                 break;
         }
     }

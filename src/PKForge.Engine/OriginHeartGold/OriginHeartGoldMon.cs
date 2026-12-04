@@ -14,6 +14,14 @@ internal sealed class OriginHeartGoldMon
 {
     private readonly byte[] _plain;
 
+    /// <summary>A record exported by <see cref="Plain"/>, which is kept decrypted.</summary>
+    public static OriginHeartGoldMon FromPlain(ReadOnlySpan<byte> plain)
+    {
+        var encrypted = plain.ToArray();
+        PokeCrypto.Encrypt45(encrypted);
+        return new OriginHeartGoldMon(encrypted);
+    }
+
     public OriginHeartGoldMon(ReadOnlySpan<byte> encrypted)
     {
         if (encrypted.Length is not (OriginHeartGoldFormat.StoredSize or OriginHeartGoldFormat.PartySize))
@@ -39,7 +47,11 @@ internal sealed class OriginHeartGoldMon
     public int HeldItem => U16(0x0A);
     public int TrainerId => U16(0x0C);
     public int SecretId => U16(0x0E);
-    public uint Experience => U32(0x10);
+    public uint Experience
+    {
+        get => U32(0x10);
+        set => BinaryPrimitives.WriteUInt32LittleEndian(_plain.AsSpan(0x10), value);
+    }
 
     public int Friendship
     {

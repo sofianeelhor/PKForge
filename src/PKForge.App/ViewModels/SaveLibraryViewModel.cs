@@ -183,7 +183,7 @@ public partial class SaveLibraryViewModel(
                     if (entry.Seen) seen++;
                     if (entry.Caught) caught++;
                 }
-                return SaveInsights.From(session.Snapshot, trainer.Name, trainer.TID, trainer.Money, save.PlayTime, seen, caught, total)
+                return SaveInsights.From(session.Snapshot, trainer.Name, trainer.Ids, trainer.Money, save.PlayTime, seen, caught, total)
                     with { Badges = session.GetBadges() };
             });
         }

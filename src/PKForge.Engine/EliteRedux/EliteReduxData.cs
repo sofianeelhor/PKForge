@@ -27,6 +27,7 @@ internal sealed class EliteReduxData
     private readonly Dictionary<int, string> _abilities;
     private readonly CfruIdBridge _moveBridge;
     private readonly CfruIdBridge _abilityBridge;
+    private readonly Lazy<CfruIdBridge> _itemBridge;
     private readonly Dictionary<int, int> _ballByItem = [];
     private readonly Dictionary<int, int> _itemByBall = [];
     private Dictionary<(int National, int Form), int>? _speciesByForm;
@@ -55,6 +56,8 @@ internal sealed class EliteReduxData
         var strings = GameInfo.GetStrings("en");
         _moveBridge = new CfruIdBridge(pack.Moves.ToDictionary(move => move.Id, move => move.Name), strings.movelist, []);
         _abilityBridge = new CfruIdBridge(new Dictionary<int, string>(_abilities), strings.abilitylist, []);
+
+        _itemBridge = new(() => new CfruIdBridge(_items.ToDictionary(pair => pair.Key, pair => pair.Value.Name), strings.itemlist, []));
 
         // The ball field stores the ball's item id (5 bits). PKHeX numbers balls on their own.
         for (var ball = 1; ball < strings.balllist.Length; ball++)
@@ -123,6 +126,10 @@ internal sealed class EliteReduxData
         return entry.Form.Length > 0 ? $"{name}-{entry.Form}" : name;
     }
 
+    /// <summary>The species' name without its form, and the form's own name ("" for a base form).</summary>
+    public (string Name, string Form) NameOf(int species) =>
+        Find(species) is { Name.Length: > 0 } entry ? (entry.Name, entry.Form) : ($"Species {species}", string.Empty);
+
     public int[] BaseStats(int species) => Find(species)?.Stats ?? [0, 0, 0, 0, 0, 0];
 
     public IReadOnlyList<int> Types(int species) => Find(species)?.Types.Where(type => type >= 0).Distinct().ToArray() ?? [];
@@ -171,6 +178,9 @@ internal sealed class EliteReduxData
 
     public bool IsKnownItem(int item) => item == 0 || _items.ContainsKey(item);
     public string ItemName(int item) => item == 0 ? "None" : _items.TryGetValue(item, out var entry) ? entry.Name : $"Item {item}";
+
+    /// <summary>The PKHeX id of an item by name: 0 for none, -1 for one PKHeX does not have.</summary>
+    public int ItemToNational(int item) => item == 0 ? 0 : _itemBridge.Value.ToNational(item) is > 0 and var national ? national : -1;
 
     /// <summary>The bag pocket an item sits in, or null for an item the bag never lists.</summary>
     public string? Pocket(int item) => _items.TryGetValue(item, out var entry) && entry.Bag && entry.Pocket != "NONE" ? entry.Pocket : null;

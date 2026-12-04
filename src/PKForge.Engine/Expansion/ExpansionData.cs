@@ -30,6 +30,27 @@ internal sealed class ExpansionData
             itemNames: LoadItemNames("expansion.blackpearl-items.json")),
         LazyThreadSafetyMode.ExecutionAndPublication);
 
+    private static readonly Lazy<ExpansionData> EmeraldEnhancedLazy = new(
+        () => new(Instance, Instance.MaxSpecies, Instance.MaxMove, Instance.MaxItem, Instance.MaxAbility, null) { LastSharedSpecies = 807, MediumFastForFastAndSlow = true },
+        LazyThreadSafetyMode.ExecutionAndPublication);
+
+    /// <summary>
+    /// Emerald Enhanced numbers its species in an order of its own past the national dex it was
+    /// built on: its id 875 is nicknamed Vulpix and its stats are not Eiscue's. Ids up to 807 are
+    /// the national ones in every release that has generation 7. Its Clefairy and Growlithe, fast and
+    /// slow everywhere else, have the EXP of the medium fast rate at the level their party records store.
+    /// </summary>
+    public static ExpansionData EmeraldEnhanced => EmeraldEnhancedLazy.Value;
+
+    /// <summary>The last species id that stands for the same Pokémon in every release since 1.8.0. Past it
+    /// each release, and each hack that adds species, has its own (Lazarus's 1540 is a Pyroar, the pack's a Greninja).</summary>
+    public int LastSharedSpecies { get; private init; } = 1523;
+
+    private bool MediumFastForFastAndSlow { get; init; }
+
+    // PKHeX's growth rates.
+    private const int MediumFast = 0, Fast = 4, Slow = 5;
+
     /// <summary>
     /// The ids every pokeemerald-expansion release from 1.8.0 to 1.17.2 numbers the same way,
     /// for a hack whose exact release is unknown: species below NUM_SPECIES 1524, moves below
@@ -53,6 +74,7 @@ internal sealed class ExpansionData
     private readonly Dictionary<int, string> _itemNames;
     private readonly Dictionary<int, string> _abilityNames;
     private readonly string[] _nationalNames;
+    private readonly Lazy<CfruIdBridge> _itemBridge;
 
     public int MaxSpecies { get; }
     public int MaxMove { get; }
@@ -70,6 +92,7 @@ internal sealed class ExpansionData
         _itemNames = itemNames ?? source._itemNames;
         _abilityNames = source._abilityNames;
         _nationalNames = source._nationalNames;
+        _itemBridge = new(BuildItemBridge);
         MaxSpecies = Math.Min(maxSpecies, source.MaxSpecies);
         MaxMove = Math.Min(maxMove, source.MaxMove);
         MaxItem = itemNames is null ? Math.Min(maxItem, source.MaxItem) : maxItem;
@@ -114,7 +137,10 @@ internal sealed class ExpansionData
         _itemNames = pack.Items.ToDictionary(item => item.Id, item => item.Name);
         _abilityNames = pack.Abilities.ToDictionary(ability => ability.Id, ability => ability.Name);
         _nationalNames = GameInfo.GetStrings("en").specieslist;
+        _itemBridge = new(BuildItemBridge);
     }
+
+    private CfruIdBridge BuildItemBridge() => new(_itemNames.Where(pair => pair.Key <= MaxItem).ToDictionary(), GameInfo.GetStrings("en").itemlist, []);
 
     private static ExpansionData Load()
     {
@@ -129,12 +155,21 @@ internal sealed class ExpansionData
 
     // ── Species ──
 
-    public int NationalIdOf(int species) => Find(species)?.Nat is > 0 and var national ? national : species;
+    /// <summary>The national number of a species id, 0 when nothing proves which Pokémon it is.</summary>
+    public int NationalIdOf(int species) => Find(species)?.Nat ?? 0;
 
     public int SpeciesFromNational(int national) =>
-        _rawByNational.TryGetValue(national, out var raw) ? raw
-        : national > 0 && national <= MaxSpecies ? national
-        : 0;
+        _rawByNational.TryGetValue(national, out var raw) && IsNamedSpecies(raw) ? raw : 0;
+
+    public bool IsNamedSpecies(int species) => NationalIdOf(species) > 0;
+
+    /// <summary>The PKHeX form of a species id. The table it is read from has the same ids up to <see cref="LastSharedSpecies"/>.</summary>
+    public (int Form, SpriteTraits Traits) FormOf(int species) =>
+        IsNamedSpecies(species) ? SoulGold.SoulGoldData.Instance.FormOf(species) : (0, default);
+
+    /// <summary>What the game calls a form ("Alola"); empty for a base form.</summary>
+    public string FormLabel(int species) =>
+        IsNamedSpecies(species) ? SoulGold.SoulGoldData.Instance.FormLabel(species) : string.Empty;
 
     public string SpeciesName(int species)
     {
@@ -152,7 +187,7 @@ internal sealed class ExpansionData
 
     public BaseStats BaseStats(int species)
     {
-        var entry = Find(species) ?? Canonical(NationalIdOf(species));
+        var entry = Find(species);
         return entry is null
             ? new BaseStats(0, 0, 0, 0, 0, 0)
             : new BaseStats(entry.Hp, entry.Atk, entry.Def, entry.Spa, entry.Spd, entry.Spe);
@@ -160,13 +195,13 @@ internal sealed class ExpansionData
 
     public IReadOnlyList<int> Types(int species)
     {
-        var entry = Find(species) ?? Canonical(NationalIdOf(species));
+        var entry = Find(species);
         return entry?.Types ?? [];
     }
 
     public (int A1, int A2, int Hidden) Abilities(int species)
     {
-        var entry = Find(species) ?? Canonical(NationalIdOf(species));
+        var entry = Find(species);
         if (entry is null || entry.Abilities.Length < 3)
             return (0, 0, 0);
         return (entry.Abilities[0], entry.Abilities[1], entry.Abilities[2]);
@@ -174,14 +209,14 @@ internal sealed class ExpansionData
 
     public int GenderRatio(int species)
     {
-        var entry = Find(species) ?? Canonical(NationalIdOf(species));
+        var entry = Find(species);
         return entry?.Gender ?? 255;
     }
 
     public int Growth(int species)
     {
-        var entry = Find(species) ?? Canonical(NationalIdOf(species));
-        return entry?.Growth ?? 0;
+        var growth = Find(species)?.Growth ?? 0;
+        return MediumFastForFastAndSlow && growth is Fast or Slow ? MediumFast : growth;
     }
 
     public uint ExperienceAtLevel(int species, int level) =>
@@ -221,6 +256,9 @@ internal sealed class ExpansionData
     public string ItemName(int item) =>
         item <= 0 ? string.Empty : item <= MaxItem && _itemNames.TryGetValue(item, out var name) ? name : $"Item {item}";
 
+    /// <summary>The PKHeX id of an item by name: 0 for none, -1 for one PKHeX does not have.</summary>
+    public int ItemToNational(int item) => item <= 0 ? 0 : _itemBridge.Value.ToNational(item) is > 0 and var national ? national : -1;
+
     public bool IsKnownItem(int item) => item == 0 || (item > 0 && item <= MaxItem);
 
     public string AbilityName(int ability) =>
@@ -234,10 +272,7 @@ internal sealed class ExpansionData
         return names;
     }
 
-    private SpeciesEntry? Find(int species) => _species.TryGetValue(species, out var entry) ? entry : null;
-
-    private SpeciesEntry? Canonical(int national) =>
-        _rawByNational.TryGetValue(national, out var raw) ? Find(raw) : null;
+    private SpeciesEntry? Find(int species) => species <= LastSharedSpecies && _species.TryGetValue(species, out var entry) ? entry : null;
 
     // ── Pack model ──
 

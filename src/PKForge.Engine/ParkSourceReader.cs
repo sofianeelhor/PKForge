@@ -24,7 +24,7 @@ public static class ParkSourceReader
     public static string Soul(byte[] data, string? format)
     {
         ArgumentNullException.ThrowIfNull(data);
-        if (CfruEntity.Recognize(format, data) is not null) return CfruEntity.Soul(data) ?? "";
+        if (HackEntity.Recognize(format, data) is { } hack) return HackEntity.Soul(data, hack) ?? "";
         return EntityBytes.Parse(data, string.IsNullOrEmpty(format) ? null : format) is { Species: > 0 } pk ? PokemonHistoryService.Soul(pk) : "";
     }
 

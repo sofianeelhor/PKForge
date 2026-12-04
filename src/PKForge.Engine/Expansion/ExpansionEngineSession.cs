@@ -25,13 +25,28 @@ internal sealed class ExpansionEngineSession : ISaveEngineSession
     private readonly byte[] _storage;
     private bool _disposed;
 
-    public ExpansionEngineSession(ReadOnlyMemory<byte> bytes, string? displayName)
+    public ExpansionEngineSession(ReadOnlyMemory<byte> bytes, string? displayName) : this(bytes, displayName, null) { }
+
+    /// <summary>An empty save of one variant, for <see cref="ExpansionEntity"/> to show a Pokémon in.</summary>
+    internal static ExpansionEngineSession Blank(ExpansionProfile profile, string? displayName)
+    {
+        var image = new byte[ExpansionFormat.FileSize];
+        for (var id = 0; id < ExpansionFormat.SectionCount; id++)
+        {
+            var footer = image.AsSpan(id * ExpansionFormat.SectorSize + 0xFF4);
+            BinaryPrimitives.WriteUInt16LittleEndian(footer, (ushort)id);
+            BinaryPrimitives.WriteUInt32LittleEndian(footer[4..], ExpansionFormat.Signature);
+        }
+        return new ExpansionEngineSession(image, displayName, profile);
+    }
+
+    private ExpansionEngineSession(ReadOnlyMemory<byte> bytes, string? displayName, ExpansionProfile? profile)
     {
         _originalBytes = bytes.ToArray();
         _data = SramPadding.Trim(RetroArchSaveContainer.Decode(bytes.Span));
         if (_data.Length < ExpansionFormat.FileSize)
             throw new InvalidDataException("The save is smaller than a GBA flash dump.");
-        _profile = ExpansionFormat.LooksLike(_data)
+        _profile = profile ?? ExpansionFormat.LooksLike(_data)
             ?? throw new InvalidDataException("These bytes are not a pokeemerald-expansion save the engine can prove.");
         _tables = _profile.TableData;
         _sections = ExpansionFormat.SectionOffsets(_data);
@@ -54,6 +69,8 @@ internal sealed class ExpansionEngineSession : ISaveEngineSession
     /// </summary>
     private void RequireStatsProof(ExpansionMon mon)
     {
+        if (!_tables.IsNamedSpecies(mon.Species))
+            throw ExpansionMon.Unproven($"The level, EVs and IVs of {_tables.SpeciesName(mon.Species)} (only the game's own ROM has its base stats and growth)");
         if (TeamRocket && !mon.StoredStatsMatchTables)
             throw ExpansionMon.Unproven(
                 $"The level, EVs and IVs of {_tables.SpeciesName(mon.Species)} in the party (this game changed its base stats, so its stats cannot be recomputed; move it to a box to level it there)");
@@ -61,8 +78,11 @@ internal sealed class ExpansionEngineSession : ISaveEngineSession
 
     /// <summary>A boxed Team Rocket Edition record entering the party would need stats from base
     /// stats this game may have changed.</summary>
-    private void RequireWithdrawProof(int fromBox, int toBox)
+    private void RequireWithdrawProof(ExpansionMon? boxed, int fromBox, int toBox)
     {
+        if (boxed is { IsEmpty: false } && fromBox >= 0 && toBox == -1 && !_tables.IsNamedSpecies(boxed.Species))
+            throw ExpansionMon.Unproven(
+                $"Moving {_tables.SpeciesName(boxed.Species)} from a box into the party (only the game's own ROM has its base stats; withdraw it in the game)");
         if (TeamRocket && fromBox >= 0 && toBox == -1)
             throw ExpansionMon.Unproven(
                 "Moving a Pokémon from a box into the party (this game changed some species' base stats, so its party stats cannot be computed; withdraw it in the game)");
@@ -139,15 +159,16 @@ internal sealed class ExpansionEngineSession : ISaveEngineSession
         if (mon is null || mon.IsEmpty)
             return Empty(box, slot);
         var moves = mon.Moves;
-        var species = _tables.NationalIdOf(mon.Species);
+        var (species, form, traits) = ExpansionEntity.LookOf(mon, _tables);
         return new EntityDetail(
-            box, slot, false, species, _tables.SpeciesName(mon.Species), 0, mon.Nickname, mon.Level,
+            box, slot, false, species, _tables.SpeciesName(mon.Species), form, mon.Nickname, mon.Level,
             mon.Nature, mon.ActiveAbility, mon.HeldItem,
             _tables.MoveToNational(moves[0]), _tables.MoveToNational(moves[1]),
             _tables.MoveToNational(moves[2]), _tables.MoveToNational(moves[3]),
             mon.Ivs, mon.Evs, mon.IsShiny, ExpansionBalls.ToNational(mon.Ball), mon.OriginalTrainerName,
             _tables.Types(mon.Species), mon.Gender, mon.Friendship, mon.Stats, mon.CurrentHp,
             (int)mon.StatusCondition,
+            traits,
             AbilityName: mon.ActiveAbility > ExpansionData.LastNationalAbility ? _tables.AbilityName(mon.ActiveAbility) : null,
             MoveNames: HackNames.UnmappedMoves(moves, _tables.MoveToNational, _tables.MoveName));
     }
@@ -182,7 +203,7 @@ internal sealed class ExpansionEngineSession : ISaveEngineSession
         if (edit.Species is { } species)
         {
             var romSpecies = _tables.SpeciesFromNational(species);
-            if (romSpecies > 0 && romSpecies != mon.Species)
+            if (romSpecies > 0 && romSpecies != mon.Species && species != _tables.NationalIdOf(mon.Species)) // the species it shows: a form has an id of its own
             {
                 if (TeamRocket)
                     throw ExpansionMon.Unproven("The species (this game changed some species' stats and abilities, so another species' data is not proven)");
@@ -260,8 +281,8 @@ internal sealed class ExpansionEngineSession : ISaveEngineSession
     public bool DuplicateSlot(int fromBox, int fromSlot, int toBox, int toSlot)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        RequireWithdrawProof(fromBox, toBox);
         var source = TryMon(fromBox, fromSlot);
+        RequireWithdrawProof(source, fromBox, toBox);
         if (source is null || source.IsEmpty || !source.LooksValid)
             return false;
         ExpansionMon? target;
@@ -295,7 +316,7 @@ internal sealed class ExpansionEngineSession : ISaveEngineSession
     public void MoveSlot(int fromBox, int fromSlot, int toBox, int toSlot)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        RequireWithdrawProof(fromBox, toBox);
+        RequireWithdrawProof(TryMon(fromBox, fromSlot), fromBox, toBox);
         if (fromBox == toBox && fromSlot == toSlot)
             return;
         var source = TryMon(fromBox, fromSlot) ?? throw new InvalidOperationException("The source slot is empty.");
@@ -326,7 +347,7 @@ internal sealed class ExpansionEngineSession : ISaveEngineSession
         // A party Pokémon dropped on an occupied box slot swaps with it: the boxed
         // Pokémon enters the party, which needs the same stats proof as a withdrawal.
         if (fromBox == -1 && !target.IsEmpty)
-            RequireWithdrawProof(toBox, -1);
+            RequireWithdrawProof(target, toBox, -1);
         if (target.IsEmpty)
         {
             target.CopyFrom(source);
@@ -528,8 +549,8 @@ internal sealed class ExpansionEngineSession : ISaveEngineSession
     {
         if (mon is null || mon.IsEmpty)
             return new SlotSummary(box, slot, null, null, false, true);
-        return new SlotSummary(box, slot, _tables.NationalIdOf(mon.Species), mon.Nickname, mon.IsShiny,
-            true, 0, mon.IsEgg, mon.HeldItem);
+        var (national, form, traits) = ExpansionEntity.LookOf(mon, _tables);
+        return new SlotSummary(box, slot, national, mon.Nickname, mon.IsShiny, true, form, mon.IsEgg, _tables.ItemToNational(mon.HeldItem), traits);
     }
 
     public ReadOnlyMemory<byte> Serialize()
@@ -658,8 +679,38 @@ internal sealed class ExpansionEngineSession : ISaveEngineSession
     public void SwapBoxes(int a, int b) => throw NotYet("Box swapping");
     public void DeleteBox(int box) => throw NotYet("Box management");
 
-    public SlotExport ExportSlot(int box, int slot) => throw NotYet("Entity export");
-    public bool ImportSlot(int box, int slot, byte[] fileBytes, string? format = null) => throw NotYet("Entity import");
+    /// <summary>The 80 bytes the game boxes: a party Pokémon's stats and status stay behind, as in a deposit.</summary>
+    public SlotExport ExportSlot(int box, int slot)
+    {
+        if (TryMon(box, slot) is not { IsEmpty: false, LooksValid: true } mon)
+            throw new InvalidOperationException("That slot is empty.");
+        var format = ExpansionEntity.Of(_profile).Format;
+        return new SlotExport(mon.RawRecord()[.._profile.BoxMonSize], $"{_tables.SpeciesName(mon.Species)}.{format.ToLowerInvariant()}", format);
+    }
+
+    public bool ImportSlot(int box, int slot, byte[] fileBytes, string? format = null)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        var entity = ExpansionEntity.Of(_profile);
+        if (HackEntity.Recognize(format, fileBytes) != entity.Format || entity.Open(fileBytes) is not { } incoming)
+            return false;
+        if (box == -1)
+        {
+            if (PartyCount >= 6 || TeamRocket || !_tables.IsNamedSpecies(incoming.Species))
+                return false; // its party stats could not be computed
+            var member = new ExpansionMon(_saveBlock1, _profile.PartyOffset + PartyCount * _profile.PartyMonSize, true, _tables, _profile.Codec);
+            member.CopyFrom(incoming);
+            member.Commit();
+            _saveBlock1[_profile.PartyCountOffset] = (byte)(PartyCount + 1);
+            CommitPartySection();
+            return true;
+        }
+        if (ResolveBoxSlot(box, slot) is not { } offset || !new ExpansionMon(_storage, offset, false, _tables, _profile.Codec).IsEmpty)
+            return false;
+        fileBytes.CopyTo(_storage.AsSpan(offset));
+        CommitStorageRange(offset, _profile.BoxMonSize);
+        return true;
+    }
 
     // ── Bag ──
 

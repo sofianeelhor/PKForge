@@ -21,9 +21,18 @@ public static class TransferCompatibility
     {
         ArgumentNullException.ThrowIfNull(entityBytes);
         var context = Enum.TryParse<EntityContext>(targetFormat, out var parsed) ? parsed : EntityContext.None;
-        var hack = RadicalRed.CfruEntity.Recognize(format, entityBytes);
+        var hack = HackEntity.Recognize(format, entityBytes);
+        if (hack is not null && HackEntity.Describe(entityBytes, hack, nickname) is null)
+            return $"{nickname} is not a readable Pokémon file.";
+        if (HackEntity.TakesOnlyItsOwn(targetFormat) is { } game)
+        {
+            var why = hack == HackEntity.FormatOfSnapshot(targetFormat)
+                ? HackEntity.HomeRefusal(entityBytes, hack!)
+                : $"PKForge can only bring {game}'s own Pokémon into that game.";
+            return why is null ? null : $"{nickname} cannot go to {targetLabel}. {why}";
+        }
         // Between two CFRU games the record crosses as it is, so only the target's own tables can refuse it.
-        if (hack is not null && RadicalRed.CfruEntity.FormatOfSnapshot(targetFormat) is { } other)
+        if (hack is not null && RadicalRed.CfruEntity.FormatOfSnapshot(targetFormat) is { } other && HackEntity.Crosses(hack, other))
         {
             if (RadicalRed.CfruEntity.Arrive(entityBytes, hack, other, out var lacks) is not null) return null;
             return lacks is null ? $"{nickname} is not a readable Pokémon file." : $"{nickname} cannot go to {targetLabel}. {lacks}";
@@ -32,8 +41,8 @@ public static class TransferCompatibility
         PKM? entity;
         if (hack is not null && target is not null)
         {
-            entity = RadicalRed.CfruTraveler.For(entityBytes, hack, target, out var why)?.Entity;
-            if (why is not null) return $"{nickname} cannot go to {targetLabel}. {why}";
+            entity = HackEntity.For(entityBytes, hack, target, out var lost)?.Entity;
+            if (lost is not null) return $"{nickname} cannot go to {targetLabel}. {lost}";
         }
         else
         {

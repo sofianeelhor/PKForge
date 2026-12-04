@@ -64,6 +64,11 @@ base stats and types equal PKHeX's (SV, else USUM), except Aegislash (140/140).
 - `moves.json` — id → `{name, pp}`
 - `items.json` — id → `{name, pocket}`
 - `abilities.json` — id → `{name}`
+- `forms.json` — form species id → the form's name, its constant in
+  `include/constants/species.h` without its base species' (`SPECIES_VULPIX_ALOLA`
+  → `Alola`). Names after a `|` are tried too. `#8` is PKHeX's form 8 itself, for
+  a form PKHeX names otherwise; `#8.3` adds Alcremie's sweet, `#1g` is a
+  Gigantamax. A form PKHeX does not have (Shadow Lugia) has only its name.
 
 ## Source
 

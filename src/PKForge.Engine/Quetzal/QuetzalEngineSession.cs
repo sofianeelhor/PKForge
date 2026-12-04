@@ -11,9 +11,8 @@ namespace PKForge.Engine.Quetzal;
 /// from the data instead of assumed. Only species/exposed bit fields are interpreted:
 /// every other bit (and the gaps between records) is preserved.
 ///
-/// Names are best-effort: no Quetzal id tables are vendored, so ids that fall inside the
-/// national ranges are named through PKHeX and anything above them keeps its raw id and
-/// is labelled <c>Species N</c>/<c>Move N</c>/<c>Item N</c>.
+/// Species, moves and items are translated to PKHeX's ids at this edge (see <see cref="QuetzalFormat"/>).
+/// An id nothing proves reads as <c>Species N</c> or <c>Item N</c> and can be kept, never chosen.
 /// </summary>
 internal sealed class QuetzalEngineSession : ISaveEngineSession
 {
@@ -26,32 +25,43 @@ internal sealed class QuetzalEngineSession : ISaveEngineSession
     private bool _dirty;
     private bool _disposed;
 
-    private const string SaveFormat = "Pokémon Quetzal";
+    internal const string SnapshotTag = "Pokémon Quetzal";
+
+    /// <summary>True for the Bank's view of a party record: its one Pokémon is in the party and shown as box 1 slot 1.</summary>
+    private readonly bool _showsPartyRecord;
 
     // ── Party record offsets (plaintext, 104 bytes) ──
-    private const int PartyPid = 0x00;
-    private const int PartyOtId = 0x04;
-    private const int PartyNickname = 0x08;
-    private const int PartyNicknameLength = 10;
+    internal const int PartyPid = 0x00;
+    internal const int PartyOtId = 0x04;
+    internal const int PartyNickname = 0x08;
+    internal const int PartyNicknameLength = 10;
     private const int PartyLanguage = 0x12;
-    private const int PartyFlags = 0x13;
-    private const int PartyOtName = 0x14;
-    private const int PartyOtNameLength = 7;
-    private const int PartyCurrentHp = 0x23;
-    private const int PartySpecies = 0x28;
-    private const int PartyItem = 0x2A;
-    private const int PartyExperience = 0x2C;
-    private const int PartyFriendship = 0x31;
-    private const int PartyBall = 0x32;
-    private const int PartyMoves = 0x34;
+    internal const int PartyFlags = 0x13;
+    internal const int PartyOtName = 0x14;
+    internal const int PartyOtNameLength = 7;
+    internal const int PartyCurrentHp = 0x23;
+    internal const int PartySpecies = 0x28;
+    internal const int PartyItem = 0x2A;
+    internal const int PartyExperience = 0x2C;
+    internal const int PartyFriendship = 0x31;
+    internal const int PartyBall = 0x32;
+    internal const int PartyMoves = 0x34;
     private const int PartyPp = 0x3C;
-    private const int PartyEvs = 0x40;
-    private const int PartyIvs = 0x50;
+    internal const int PartyEvs = 0x40;
+    internal const int PartyIvs = 0x50;
     private const int PartyAbilityWord = 0x54;
-    private const int PartyLevel = 0x58;
-    private const int PartyStats = 0x5A;
+    internal const int PartyLevel = 0x58;
+    internal const int PartyStats = 0x5A;
 
-    private const int ShinyFlag = 0x08;
+    private const int PartyPpUps = 0x30;
+
+    internal const int ShinyFlag = 0x08;
+
+    // ── Trainer offsets in section 0 ──
+    private const int TrainerName = 0x00;
+    internal const int TrainerNameLength = 7;
+    private const int TrainerGender = 0x08;
+    private const int TrainerId = 0x0A;
 
     internal QuetzalEngineSession(ReadOnlyMemory<byte> bytes, string? displayName = null)
     {
@@ -65,11 +75,27 @@ internal sealed class QuetzalEngineSession : ISaveEngineSession
         _boxCount = _boxFormat?.BoxCount ?? 0;
     }
 
+    /// <summary>An otherwise empty save of one trainer, for <see cref="QuetzalEntity"/> to show a Pokémon in.
+    /// Without a box format it shows a party record.</summary>
+    internal QuetzalEngineSession(QuetzalBoxFormat? format, uint trainerId, ReadOnlySpan<byte> trainerName, byte trainerGender, string? displayName)
+    {
+        _displayName = displayName;
+        _originalBytes = new byte[QuetzalFormat.FileSize];
+        _data = _originalBytes.ToArray();
+        _sections = [.. Enumerable.Range(0, QuetzalFormat.SlotsPerSave).Select(id => id * QuetzalFormat.SectorSize)];
+        trainerName.CopyTo(_data.AsSpan(TrainerName));
+        _data[TrainerGender] = trainerGender;
+        BinaryPrimitives.WriteUInt32LittleEndian(_data.AsSpan(TrainerId), trainerId);
+        _showsPartyRecord = format is null;
+        _boxFormat = format;
+        _boxCount = format?.BoxCount ?? 1;
+    }
+
     public SaveSnapshot Snapshot => BuildSnapshot(_displayName);
 
     public int Generation => 3;
     public IReadOnlyList<string> GameNames => ["Quetzal"];
-    public int MaxSpeciesId => QuetzalFormat.MaxSpeciesId;
+    public int MaxSpeciesId => QuetzalFormat.LastNationalSpecies;
     public int BoxCount => _boxCount;
     public int BoxSlotCount => QuetzalBoxFormat.SlotsPerBox;
     public bool SupportsBoxTools => false;
@@ -77,7 +103,7 @@ internal sealed class QuetzalEngineSession : ISaveEngineSession
     /// <summary>Abilities are stored as a slot, never as a free id: HaX cannot pick an arbitrary one.</summary>
     public bool StoresAnyAbility => false;
 
-    public bool StoresMove(int move) => move is >= 0 and <= QuetzalFormat.MaxMoveId;
+    public bool StoresMove(int move) => move == 0 || QuetzalFormat.MoveFromNational(move) > 0;
     public bool SupportsRTCRepair => false;
     public bool SupportsLegalFashionUnlock => false;
     public bool SupportsStylePoints => false;
@@ -121,6 +147,10 @@ internal sealed class QuetzalEngineSession : ISaveEngineSession
         QuetzalFormat.WritePc(_data, _sections, QuetzalFormat.RecordOffset(format, box, slot), record.Bytes);
     }
 
+    private bool IsParty(int box) => box == -1 || _showsPartyRecord;
+
+    private Span<byte> PartyRecord(int slot) => _data.AsSpan(PartyRecordOffset(slot), QuetzalFormat.PartyRecordSize);
+
     private int PartyRecordOffset(int slot) => QuetzalFormat.PartyRecordOffset(_sections, slot);
 
     // ── Reading ──
@@ -151,89 +181,28 @@ internal sealed class QuetzalEngineSession : ISaveEngineSession
     public EntityDetail ReadEntity(int box, int slot)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        if (box == -1)
-        {
-            if ((uint)slot >= (uint)PartyCount) return EmptyDetail(box, slot);
-            return ReadParty(slot);
-        }
+        if (IsParty(box))
+            return (uint)slot < (uint)PartyCount ? Detail(box, slot, QuetzalMon.FromParty(PartyRecord(slot))) : EmptyDetail(box, slot);
         var record = ReadBoxRecord(box, slot);
-        return record is null || record.Species == 0 ? EmptyDetail(box, slot) : ReadBox(box, slot, record);
+        return record is null || record.Species == 0 ? EmptyDetail(box, slot) : Detail(box, slot, QuetzalMon.FromBox(record));
     }
 
-    private EntityDetail ReadParty(int slot)
-    {
-        var start = PartyRecordOffset(slot);
-        var record = _data.AsSpan(start, QuetzalFormat.PartyRecordSize);
-        var pid = BinaryPrimitives.ReadUInt32LittleEndian(record[PartyPid..]);
-        var species = BinaryPrimitives.ReadUInt16LittleEndian(record[PartySpecies..]);
-        var nickname = ReadText(record.Slice(PartyNickname, PartyNicknameLength));
-        var ivWord = BinaryPrimitives.ReadUInt32LittleEndian(record[PartyIvs..]);
-        int[] ivs = new int[6];
-        int[] evs = new int[6];
-        int[] stats = new int[6];
-        for (var i = 0; i < 6; i++)
-        {
-            var storage = QuetzalFormat.AppToStorage[i];
-            ivs[i] = (int)(ivWord >> (storage * 5)) & 0x1F;
-            evs[i] = record[PartyEvs + storage];
-            stats[i] = BinaryPrimitives.ReadUInt16LittleEndian(record[(PartyStats + storage * 2)..]);
-        }
-        return new EntityDetail(
-            -1, slot, false, species, QuetzalFormat.SpeciesName(species), 0,
-            nickname.Length > 0 ? nickname : QuetzalFormat.SpeciesName(species),
-            record[PartyLevel], (int)(pid & 0xFF) % 25, QuetzalFormat.AbilityAt(species, PartyAbilitySlot(record)),
-            BinaryPrimitives.ReadUInt16LittleEndian(record[PartyItem..]),
-            BinaryPrimitives.ReadUInt16LittleEndian(record[(PartyMoves + 0)..]),
-            BinaryPrimitives.ReadUInt16LittleEndian(record[(PartyMoves + 2)..]),
-            BinaryPrimitives.ReadUInt16LittleEndian(record[(PartyMoves + 4)..]),
-            BinaryPrimitives.ReadUInt16LittleEndian(record[(PartyMoves + 6)..]),
-            ivs, evs,
-            (record[PartyFlags] & ShinyFlag) != 0,
-            ExpansionBalls.ToNational(record[PartyBall]),
-            ReadText(record.Slice(PartyOtName, PartyOtNameLength)),
-            QuetzalFormat.TypesOf(species),
-            QuetzalFormat.GenderOf(pid, species),
-            record[PartyFriendship],
-            stats,
-            BinaryPrimitives.ReadUInt16LittleEndian(record[PartyCurrentHp..]),
-            0,
-            AbilityName: AbilityLabel(species, PartyAbilitySlot(record)));
-    }
+    private static EntityDetail Detail(int box, int slot, QuetzalMon mon) => new(
+        box, slot, false, mon.National, QuetzalFormat.SpeciesName(mon.Species), mon.Form, mon.Name,
+        mon.Level, mon.Nature, mon.Ability, mon.HeldItem,
+        QuetzalFormat.MoveToNational(mon.Moves[0]), QuetzalFormat.MoveToNational(mon.Moves[1]),
+        QuetzalFormat.MoveToNational(mon.Moves[2]), QuetzalFormat.MoveToNational(mon.Moves[3]),
+        mon.Ivs, mon.Evs, mon.IsShiny, ExpansionBalls.ToNational(mon.Ball), mon.TrainerName,
+        QuetzalFormat.TypesOf(mon.National, mon.Form), mon.Gender, mon.Friendship, mon.Stats, mon.CurrentHp, 0,
+        // A slot the personal data cannot name (a Gen 3 species' third, a species of the hack's own) never reads "(None)".
+        AbilityName: mon.Ability == 0 ? $"Ability slot {mon.AbilitySlot + 1}" : null);
 
-    private static int PartyAbilitySlot(ReadOnlySpan<byte> record) =>
+    internal static int PartyAbilitySlot(ReadOnlySpan<byte> record) =>
         (int)((BinaryPrimitives.ReadUInt32LittleEndian(record[PartyAbilityWord..]) >> 28) & 3);
 
-    /// <summary>Names a slot the personal data cannot (a Gen 3 species' third, one of the
-    /// hack's own species), so it never reads "(None)".</summary>
-    private static string? AbilityLabel(int species, int slot) =>
-        QuetzalFormat.AbilityAt(species, slot) == 0 ? $"Ability slot {slot + 1}" : null;
-
     /// <summary>The stored ability slot (0-2) of a filled slot.</summary>
-    private int AbilitySlotAt(int box, int slot)
-    {
-        if (box != -1)
-            return ReadBoxRecord(box, slot)?.AbilitySlot ?? 0;
-        return PartyAbilitySlot(_data.AsSpan(PartyRecordOffset(slot), QuetzalFormat.PartyRecordSize));
-    }
-
-    private EntityDetail ReadBox(int box, int slot, QuetzalBoxRecord record)
-    {
-        var species = record.Species;
-        var nickname = record.Nickname;
-        return new EntityDetail(
-            box, slot, false, species, QuetzalFormat.SpeciesName(species), 0,
-            nickname.Length > 0 ? nickname : QuetzalFormat.SpeciesName(species),
-            record.Level, record.Nature, QuetzalFormat.AbilityAt(species, record.AbilitySlot), record.HeldItem,
-            record.Move(0), record.Move(1), record.Move(2), record.Move(3),
-            record.Ivs(), record.Evs(), record.IsShiny, ExpansionBalls.ToNational(record.Ball), string.Empty,
-            QuetzalFormat.TypesOf(species),
-            record.Female ? 1 : 0,
-            0, // the packed PC record has no friendship byte
-            [0, 0, 0, 0, 0, 0],
-            record.CurrentHp,
-            0,
-            AbilityName: AbilityLabel(species, record.AbilitySlot));
-    }
+    private int AbilitySlotAt(int box, int slot) =>
+        IsParty(box) ? PartyAbilitySlot(PartyRecord(slot)) : ReadBoxRecord(box, slot)?.AbilitySlot ?? 0;
 
     private static EntityDetail EmptyDetail(int box, int slot) =>
         new(box, slot, true, 0, string.Empty, 0, string.Empty, 0, 0, 0, 0, 0, 0, 0, 0,
@@ -245,15 +214,34 @@ internal sealed class QuetzalEngineSession : ISaveEngineSession
     {
         edit = NameCharset.FitGen3Edit(edit); // charset first: a name the game cannot hold is refused, not emptied
         ObjectDisposedException.ThrowIf(_disposed, this);
-        if (box == -1)
+        if (IsParty(box))
         {
             if ((uint)slot >= (uint)PartyCount) throw new InvalidOperationException("Cannot edit an empty slot.");
-            ApplyPartyEdit(slot, edit with { Ability = AbilitySlotFor(box, slot, edit) });
+            ApplyPartyEdit(slot, Stored(edit with { Ability = AbilitySlotFor(box, slot, edit) }, QuetzalMon.FromParty(PartyRecord(slot))));
             return;
         }
         var record = BoxRecordForEdit(box, slot);
-        ApplyBoxEdit(box, slot, record, edit with { Ability = AbilitySlotFor(box, slot, edit) });
+        ApplyBoxEdit(box, slot, record, Stored(edit with { Ability = AbilitySlotFor(box, slot, edit) }, QuetzalMon.FromBox(record)));
     }
+
+    /// <summary>The edit in the game's own ids. The species, name and moves shown are left as stored: several
+    /// ids may show the same Pokémon, some stand for nothing PKHeX has, and the smallest PC record has no nickname.</summary>
+    private static EntityEdit Stored(EntityEdit edit, QuetzalMon mon) => edit with
+    {
+        Species = edit.Species is not { } species || species == mon.National ? null
+            : RequireRange(species, 1, QuetzalFormat.LastNationalSpecies, "Species"),
+        Nickname = edit.Nickname == mon.Name ? null : edit.Nickname,
+        Move1 = StoredMove(edit.Move1, mon.Moves[0]),
+        Move2 = StoredMove(edit.Move2, mon.Moves[1]),
+        Move3 = StoredMove(edit.Move3, mon.Moves[2]),
+        Move4 = StoredMove(edit.Move4, mon.Moves[3]),
+    };
+
+    private static int? StoredMove(int? wanted, int current) =>
+        wanted is not { } move || move == QuetzalFormat.MoveToNational(current) ? null
+        : move == 0 ? 0
+        : QuetzalFormat.MoveFromNational(move) is > 0 and var stored ? stored
+        : throw new InvalidOperationException($"Pokémon Quetzal does not have move {move}.");
 
     /// <summary>
     /// The editor speaks ability ids; the record keeps a slot. The id shown is a no-op, any
@@ -265,7 +253,7 @@ internal sealed class QuetzalEngineSession : ISaveEngineSession
         var shown = ReadEntity(box, slot);
         var species = edit.Species ?? shown.Species;
         if (ability == shown.Ability && species == shown.Species) return null;
-        return QuetzalFormat.AbilitySlotOf(species, ability)
+        return QuetzalFormat.AbilitySlotOf(species, species == shown.Species ? shown.Form : 0, ability)
             ?? throw new ArgumentOutOfRangeException(nameof(edit), $"Ability {ability} is not one of this Pokémon's abilities.");
     }
 
@@ -276,7 +264,6 @@ internal sealed class QuetzalEngineSession : ISaveEngineSession
         var record = _data.AsSpan(start, QuetzalFormat.PartyRecordSize);
 
         // Validate every supplied field before touching a byte, so a refused edit is atomic.
-        if (edit.Species is { } species) RequireRange(species, 1, QuetzalFormat.MaxSpeciesId, "Species");
         if (edit.Nickname is { } nickname) RequireText(nickname, PartyNicknameLength, "Nickname");
         if (edit.Level is { } level) RequireRange(level, 1, 100, "Level");
         if (edit.Nature is { } nature) RequireRange(nature, 0, 24, "Nature");
@@ -286,7 +273,6 @@ internal sealed class QuetzalEngineSession : ISaveEngineSession
         if (edit.OriginalTrainer is { } ot) RequireText(ot, PartyOtNameLength, "Original trainer");
         if (edit.Friendship is { } friendship) RequireRange(friendship, 0, byte.MaxValue, "Friendship");
         if (edit.Gender is { } gender) RequireRange(gender, 0, 2, "Gender");
-        RequireMoves(edit);
         RequireIvsEvs(edit);
 
         var statsAffected = false;
@@ -363,13 +349,9 @@ internal sealed class QuetzalEngineSession : ISaveEngineSession
         {
             WriteText(record.Slice(PartyOtName, PartyOtNameLength), wantedOt);
         }
-        if (edit.Gender is 0 or 1 && edit.Gender != QuetzalFormat.GenderOf(
-                BinaryPrimitives.ReadUInt32LittleEndian(record[PartyPid..]),
-                BinaryPrimitives.ReadUInt16LittleEndian(record[PartySpecies..])))
+        if (edit.Gender is 0 or 1 && QuetzalMon.FromParty(record) is var now && edit.Gender != now.Gender)
         {
-            var pid = BinaryPrimitives.ReadUInt32LittleEndian(record[PartyPid..]);
-            var genderSpecies = BinaryPrimitives.ReadUInt16LittleEndian(record[PartySpecies..]);
-            if (TryRerollGender(pid, genderSpecies, edit.Gender.Value, out var rerolled))
+            if (TryRerollGender(now.Pid, now.National, now.Form, edit.Gender.Value, out var rerolled))
                 BinaryPrimitives.WriteUInt32LittleEndian(record[PartyPid..], rerolled);
         }
         // The editor echoes the stored byte it was shown, so an untouched value writes nothing.
@@ -377,7 +359,7 @@ internal sealed class QuetzalEngineSession : ISaveEngineSession
             record[PartyFriendship] != wantedFriendship)
             record[PartyFriendship] = (byte)wantedFriendship;
 
-        if (statsAffected) RecomputePartyStats(start);
+        if (statsAffected) RecomputePartyStats(record);
 
         if (!before.AsSpan().SequenceEqual(_data.AsSpan(start, QuetzalFormat.PartyRecordSize)))
             _dirty = true;
@@ -385,7 +367,6 @@ internal sealed class QuetzalEngineSession : ISaveEngineSession
 
     private void ApplyBoxEdit(int box, int slot, QuetzalBoxRecord record, EntityEdit edit)
     {
-        if (edit.Species is { } species) RequireRange(species, 1, QuetzalFormat.MaxSpeciesId, "Species");
         if (edit.Nickname is { } nickname) RequireText(nickname, 10, "Nickname");
         if (edit.Level is { } level) RequireRange(level, 1, 100, "Level");
         if (edit.Nature is { } nature) RequireRange(nature, 0, 24, "Nature");
@@ -393,7 +374,6 @@ internal sealed class QuetzalEngineSession : ISaveEngineSession
         if (edit.HeldItem is { } item) RequireRange(item, 0, 1023, "Held item");
         int? newBall = edit.Ball is { } ball && ball != ExpansionBalls.ToNational(record.Ball) ? ExpansionBalls.FromNational(ball, "Quetzal") : null;
         if (edit.Gender is { } gender) RequireRange(gender, 0, 2, "Gender");
-        RequireMoves(edit);
         RequireIvsEvs(edit);
 
         var before = record.Bytes.ToArray();
@@ -450,13 +430,6 @@ internal sealed class QuetzalEngineSession : ISaveEngineSession
         }
     }
 
-    private static void RequireMoves(EntityEdit edit)
-    {
-        int?[] moves = [edit.Move1, edit.Move2, edit.Move3, edit.Move4];
-        foreach (var move in moves)
-            if (move is { } value) RequireRange(value, 0, QuetzalFormat.MaxMoveId, "Move");
-    }
-
     private static void RequireIvsEvs(EntityEdit edit)
     {
         if (edit.IVs is { } ivs)
@@ -494,10 +467,10 @@ internal sealed class QuetzalEngineSession : ISaveEngineSession
     }
 
     /// <summary>Finds a low byte with the requested gender that keeps the PID's nature.</summary>
-    private static bool TryRerollGender(uint pid, int species, int gender, out uint rerolled)
+    private static bool TryRerollGender(uint pid, int species, int form, int gender, out uint rerolled)
     {
         rerolled = pid;
-        var threshold = QuetzalFormat.GenderThreshold(species);
+        var threshold = QuetzalFormat.GenderThreshold(species, form);
         if (threshold is PersonalInfo.RatioMagicGenderless or PersonalInfo.RatioMagicFemale or PersonalInfo.RatioMagicMale)
             return false;
         var nature = (int)(pid & 0xFF) % 25;
@@ -517,22 +490,10 @@ internal sealed class QuetzalEngineSession : ISaveEngineSession
 
     /// <summary>Gen 3 stats from the record's own level/IV/EV/nature after an edit, plus HP
     /// clamped to the new maximum.</summary>
-    private void RecomputePartyStats(int start)
+    internal static void RecomputePartyStats(Span<byte> record)
     {
-        var record = _data.AsSpan(start, QuetzalFormat.PartyRecordSize);
-        var species = BinaryPrimitives.ReadUInt16LittleEndian(record[PartySpecies..]);
-        var level = record[PartyLevel];
-        var pid = BinaryPrimitives.ReadUInt32LittleEndian(record[PartyPid..]);
-        var ivWord = BinaryPrimitives.ReadUInt32LittleEndian(record[PartyIvs..]);
-        int[] ivs = new int[6];
-        int[] evs = new int[6];
-        for (var i = 0; i < 6; i++)
-        {
-            var storage = QuetzalFormat.AppToStorage[i];
-            ivs[i] = (int)(ivWord >> (storage * 5)) & 0x1F;
-            evs[i] = record[PartyEvs + storage];
-        }
-        var stats = QuetzalFormat.ComputeStats(species, level, ivs, evs, (int)(pid & 0xFF) % 25);
+        var mon = QuetzalMon.FromParty(record);
+        var stats = QuetzalFormat.ComputeStats(mon.National, mon.Form, mon.Level, mon.Ivs, mon.Evs, mon.Nature);
         if (stats is null) return;
         var current = BinaryPrimitives.ReadUInt16LittleEndian(record[PartyCurrentHp..]);
         for (var i = 0; i < 6; i++)
@@ -560,7 +521,7 @@ internal sealed class QuetzalEngineSession : ISaveEngineSession
 
     // ── Text ──
 
-    private static string ReadText(ReadOnlySpan<byte> span)
+    internal static string ReadText(ReadOnlySpan<byte> span)
     {
         var terminator = span.IndexOf((byte)0xFF);
         return StringConverter3.GetString(terminator < 0 ? span : span[..terminator], jp: false);
@@ -579,36 +540,19 @@ internal sealed class QuetzalEngineSession : ISaveEngineSession
         var slots = new List<SlotSummary>(_boxCount * BoxSlotCount + QuetzalFormat.PartySize);
         for (var box = 0; box < _boxCount; box++)
         for (var slot = 0; slot < BoxSlotCount; slot++)
-        {
-            var record = ReadBoxRecord(box, slot);
-            if (record is null || record.Species == 0)
-            {
-                slots.Add(new SlotSummary(box, slot, null, null, false, true));
-                continue;
-            }
-            var nickname = record.Nickname;
-            slots.Add(new SlotSummary(box, slot, record.Species,
-                nickname.Length > 0 ? nickname : QuetzalFormat.SpeciesName(record.Species),
-                record.IsShiny, true, HeldItem: record.HeldItem));
-        }
-        var count = PartyCount;
+            slots.Add(Summary(box, slot));
         for (var slot = 0; slot < QuetzalFormat.PartySize; slot++)
-        {
-            if (slot >= count)
-            {
-                slots.Add(new SlotSummary(-1, slot, null, null, false, true));
-                continue;
-            }
-            var start = PartyRecordOffset(slot);
-            var record = _data.AsSpan(start, QuetzalFormat.PartyRecordSize);
-            var species = BinaryPrimitives.ReadUInt16LittleEndian(record[PartySpecies..]);
-            var nickname = ReadText(record.Slice(PartyNickname, PartyNicknameLength));
-            slots.Add(new SlotSummary(-1, slot, species,
-                nickname.Length > 0 ? nickname : QuetzalFormat.SpeciesName(species),
-                (record[PartyFlags] & ShinyFlag) != 0, true,
-                HeldItem: BinaryPrimitives.ReadUInt16LittleEndian(record[PartyItem..])));
-        }
-        return new SaveSnapshot(SaveFormat, 3, _originalBytes.ToArray(), slots, displayName);
+            slots.Add(_showsPartyRecord ? new SlotSummary(-1, slot, null, null, false, true) : Summary(-1, slot));
+        return new SaveSnapshot(SnapshotTag, 3, _originalBytes.ToArray(), slots, displayName);
+    }
+
+    private SlotSummary Summary(int box, int slot)
+    {
+        QuetzalMon? mon = IsParty(box) ? slot < PartyCount ? QuetzalMon.FromParty(PartyRecord(slot)) : null
+            : ReadBoxRecord(box, slot) is { Species: > 0 } record ? QuetzalMon.FromBox(record) : null;
+        return mon is null ? new SlotSummary(box, slot, null, null, false, true)
+            : new SlotSummary(box, slot, mon.National, mon.Name, mon.IsShiny, true, mon.Form,
+                HeldItem: QuetzalFormat.ItemToNational(mon.HeldItem), Traits: mon.Traits);
     }
 
     public ReadOnlyMemory<byte> Serialize()
@@ -698,7 +642,7 @@ internal sealed class QuetzalEngineSession : ISaveEngineSession
 
     public GenerationOutcome MakeMine(int box, int slot, TrainerProfile? profile = null)
     {
-        if (box != -1)
+        if (!IsParty(box))
             return new GenerationOutcome(false, "Boxed Pokémon in Pokémon Quetzal do not store an original trainer.");
         if ((uint)slot >= (uint)PartyCount) return new GenerationOutcome(false, "That slot is empty.");
         var trainer = GetTrainer();
@@ -729,14 +673,14 @@ internal sealed class QuetzalEngineSession : ISaveEngineSession
     // ── Species facts ──
 
     public IReadOnlyList<int> GetAbilityChoices(int species, int form) =>
-        [.. Enumerable.Range(0, 3).Select(slot => QuetzalFormat.AbilityAt(species, slot)).Where(id => id > 0).Distinct()];
+        [.. Enumerable.Range(0, 3).Select(slot => QuetzalFormat.AbilityAt(species, form, slot)).Where(id => id > 0).Distinct()];
     public IReadOnlyList<string> GetItemNames() => QuetzalFormat.ItemNames();
     public IReadOnlyList<string> GetFormChoices(int species) => [""];
-    public IReadOnlyList<int> GetSpeciesTypes(int species) => QuetzalFormat.TypesOf(species);
+    public IReadOnlyList<int> GetSpeciesTypes(int species) => QuetzalFormat.TypesOf(species, 0);
 
     public BaseStats GetBaseStats(int species)
     {
-        var stats = QuetzalFormat.BaseStats(species);
+        var stats = QuetzalFormat.BaseStats(species, 0);
         return new BaseStats(stats[0], stats[1], stats[2], stats[3], stats[4], stats[5]);
     }
 
@@ -744,29 +688,18 @@ internal sealed class QuetzalEngineSession : ISaveEngineSession
 
     public RngInfo GetRngInfo(int box, int slot)
     {
-        if (box != -1)
-        {
-            var record = ReadBoxRecord(box, slot);
-            if (record is null || record.Species == 0)
-                return new RngInfo(0, null, 0, false, false, [0, 0, 0, 0, 0, 0], 0, 2);
-            return new RngInfo(0, null, record.Nature, record.IsShiny, false,
-                record.Ivs(), record.AbilitySlot, record.Female ? 1 : 0);
-        }
-        var detail = ReadEntity(-1, slot);
+        var detail = ReadEntity(box, slot);
         if (detail.IsEmpty)
             return new RngInfo(0, null, 0, false, false, [0, 0, 0, 0, 0, 0], 0, 2);
-        var start = PartyRecordOffset(slot);
-        return new RngInfo(
-            BinaryPrimitives.ReadUInt32LittleEndian(_data.AsSpan(start + PartyPid)),
-            null, detail.Nature, detail.IsShiny, true,
-            detail.IVs, AbilitySlotAt(-1, slot), detail.Gender);
+        // A boxed Pokémon has no PID.
+        return new RngInfo(IsParty(box) ? BinaryPrimitives.ReadUInt32LittleEndian(PartyRecord(slot)) : 0,
+            null, detail.Nature, detail.IsShiny, IsParty(box), detail.IVs, AbilitySlotAt(box, slot), detail.Gender);
     }
 
     public bool RerollNatureKeepShiny(int box, int slot, int nature)
     {
         if (nature is < 0 or > 24) return false;
-        if (box == -1 ? (uint)slot >= (uint)PartyCount : ReadBoxRecord(box, slot) is not { Species: > 0 })
-            return false;
+        if (ReadEntity(box, slot).IsEmpty) return false;
         ApplyEdit(box, slot, new EntityEdit(Nature: nature));
         return true;
     }
@@ -789,9 +722,10 @@ internal sealed class QuetzalEngineSession : ISaveEngineSession
         if (mon.IsEmpty) return string.Empty;
         var text = $"{mon.SpeciesName}\nLevel: {mon.Level}\n{NatureName(mon.Nature)} Nature";
         if (mon.HeldItem > 0) text += $"\nItem: {QuetzalFormat.ItemName(mon.HeldItem)}";
+        var names = GameInfo.GetStrings("en").movelist;
         int[] moves = [mon.Move1, mon.Move2, mon.Move3, mon.Move4];
         foreach (var move in moves)
-            if (move > 0) text += $"\n- {QuetzalFormat.MoveName(move)}";
+            if (move > 0) text += $"\n- {names[move]}";
         return text;
     }
 
@@ -823,7 +757,7 @@ internal sealed class QuetzalEngineSession : ISaveEngineSession
         var slots = new List<NamedChoice>();
         if (!mon.IsEmpty)
         {
-            var personal = QuetzalFormat.PersonalOf(mon.Species);
+            var personal = QuetzalFormat.PersonalOf(mon.Species, mon.Form);
             if (personal is not null)
             {
                 var names = GameInfo.GetStrings("en").abilitylist;
@@ -851,7 +785,7 @@ internal sealed class QuetzalEngineSession : ISaveEngineSession
         if (edit.AbilitySlot is not { } ability) return;
         // A slot, not an id: written as is (a Gen 3 species' third slot has no PKHeX id to pass).
         ObjectDisposedException.ThrowIf(_disposed, this);
-        if (box == -1)
+        if (IsParty(box))
         {
             if ((uint)slot >= (uint)PartyCount) throw new InvalidOperationException("Cannot edit an empty slot.");
             ApplyPartyEdit(slot, new EntityEdit(Ability: ability));
@@ -869,7 +803,7 @@ internal sealed class QuetzalEngineSession : ISaveEngineSession
         if (mon.IsEmpty) return new MoveDetails([], false, []);
         int[] moves = [mon.Move1, mon.Move2, mon.Move3, mon.Move4];
         var pp = new int[4];
-        if (box == -1)
+        if (IsParty(box))
         {
             var start = PartyRecordOffset(slot);
             for (var i = 0; i < 4; i++) pp[i] = _data[start + PartyPp + i];
@@ -887,7 +821,7 @@ internal sealed class QuetzalEngineSession : ISaveEngineSession
     public void ApplyMoveDetails(int box, int slot, MoveDetailsEdit edit)
     {
         if (edit.PP is not { Count: 4 } pp) return;
-        if (box == -1)
+        if (IsParty(box))
         {
             if ((uint)slot >= (uint)PartyCount) throw new InvalidOperationException("Cannot edit an empty slot.");
             var start = PartyRecordOffset(slot);
@@ -903,13 +837,134 @@ internal sealed class QuetzalEngineSession : ISaveEngineSession
         _dirty = true;
     }
 
+    // ── Bank, move, copy, release ──
+
+    /// <summary>The slot's own record. A boxed one takes its trainer along, whom only the save knows.</summary>
+    public SlotExport ExportSlot(int box, int slot)
+    {
+        if (ReadEntity(box, slot) is not { IsEmpty: false } mon)
+            throw new InvalidOperationException("That slot is empty.");
+        var data = IsParty(box) ? PartyRecord(slot).ToArray()
+            : QuetzalEntity.Pack(ReadBoxRecord(box, slot)!, _data.AsSpan(_sections[0] + TrainerId, 4),
+                _data.AsSpan(_sections[0] + TrainerName, TrainerNameLength), _data[_sections[0] + TrainerGender]);
+        return new SlotExport(data, $"{mon.SpeciesName}.pk3qz", QuetzalEntity.Format);
+    }
+
+    /// <summary>Takes a record back where its kind goes: the party's at the end of the party, a box's into an
+    /// empty box slot of the same layout.</summary>
+    public bool ImportSlot(int box, int slot, byte[] fileBytes, string? format = null)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (HackEntity.Recognize(format, fileBytes) != QuetzalEntity.Format || QuetzalEntity.Open(fileBytes) is not { } incoming)
+            return false;
+        if (IsParty(box))
+        {
+            if (incoming.Record is not null || PartyCount >= QuetzalFormat.PartySize) return false;
+            AddToParty(fileBytes);
+            return true;
+        }
+        if (incoming.Record is not { } record || _boxFormat is not { Proven: true } layout
+            || (record.Format.RecordSize, record.Format.PackedNature) != (layout.RecordSize, layout.PackedNature)
+            || ReadBoxRecord(box, slot) is not { IsEmpty: true })
+            return false;
+        WriteBoxRecord(box, slot, record);
+        _dirty = true;
+        return true;
+    }
+
+    public void MoveSlot(int fromBox, int fromSlot, int toBox, int toSlot)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        RequireSameStorage(fromBox, toBox);
+        if (ReadEntity(fromBox, fromSlot).IsEmpty) throw new InvalidOperationException("The source slot is empty.");
+        if ((fromBox, fromSlot) == (toBox, toSlot)) return;
+        if (fromBox != -1)
+        {
+            var source = ReadBoxRecord(fromBox, fromSlot)!;
+            var target = ReadBoxRecord(toBox, toSlot) ?? throw new InvalidOperationException("The destination slot does not exist.");
+            WriteBoxRecord(toBox, toSlot, source);
+            WriteBoxRecord(fromBox, fromSlot, target);
+        }
+        else if ((uint)toSlot < (uint)PartyCount)
+        {
+            var source = PartyRecord(fromSlot).ToArray();
+            PartyRecord(toSlot).CopyTo(PartyRecord(fromSlot));
+            source.CopyTo(PartyRecord(toSlot));
+        }
+        else
+        {
+            var last = PartyRecord(fromSlot).ToArray();
+            CloseParty(fromSlot);
+            AddToParty(last);
+        }
+        _dirty = true;
+    }
+
+    public bool DuplicateSlot(int fromBox, int fromSlot, int toBox, int toSlot)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        RequireSameStorage(fromBox, toBox);
+        if (ReadEntity(fromBox, fromSlot).IsEmpty) return false;
+        if (fromBox == -1)
+        {
+            if (PartyCount >= QuetzalFormat.PartySize) return false;
+            AddToParty(PartyRecord(fromSlot).ToArray());
+            return true;
+        }
+        if (ReadBoxRecord(toBox, toSlot) is not { IsEmpty: true }) return false;
+        WriteBoxRecord(toBox, toSlot, ReadBoxRecord(fromBox, fromSlot)!);
+        _dirty = true;
+        return true;
+    }
+
+    public void ReleaseSlot(int box, int slot)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (ReadEntity(box, slot).IsEmpty) return;
+        if (box == -1)
+        {
+            if (PartyCount == 1) throw new InvalidOperationException("The party needs at least one Pokémon.");
+            CloseParty(slot);
+        }
+        else if (_boxFormat is { } layout)
+            WriteBoxRecord(box, slot, new QuetzalBoxRecord(new byte[layout.RecordSize], layout));
+        _dirty = true;
+    }
+
+    /// <summary>The party and the PC store different things (the PC has no PID, friendship or trainer), and how
+    /// the game fills them in is not known.</summary>
+    private static void RequireSameStorage(int fromBox, int toBox)
+    {
+        if (fromBox == -1 != (toBox == -1))
+            throw NotYet("Moving Pokémon between the party and the boxes");
+    }
+
+    private void AddToParty(ReadOnlySpan<byte> record)
+    {
+        var count = PartyCount;
+        record.CopyTo(PartyRecord(count));
+        SetPartyCount(count + 1);
+    }
+
+    /// <summary>Removes a member and leaves the last slot as the game keeps an empty one.</summary>
+    private void CloseParty(int slot)
+    {
+        var count = PartyCount;
+        for (; slot < count - 1; slot++) PartyRecord(slot + 1).CopyTo(PartyRecord(slot));
+        var empty = PartyRecord(count - 1);
+        empty.Clear();
+        (empty[PartyPpUps], empty[PartyLevel + 1]) = (0xFF, 0xFF);
+        SetPartyCount(count - 1);
+    }
+
+    private void SetPartyCount(int count)
+    {
+        BinaryPrimitives.WriteUInt32LittleEndian(_data.AsSpan(_sections[1] + QuetzalFormat.PartyCountOffset), (uint)count);
+        _dirty = true;
+    }
+
     // ── Refused surfaces ──
 
-    public bool ImportSlot(int box, int slot, byte[] fileBytes, string? format = null) => false;
-    public SlotExport ExportSlot(int box, int slot) => throw NotYet("Entity export");
-    public void MoveSlot(int fromBox, int fromSlot, int toBox, int toSlot) => throw NotYet("Moving Pokémon");
-    public bool DuplicateSlot(int fromBox, int fromSlot, int toBox, int toSlot) => throw NotYet("Duplicating Pokémon");
-    public void ReleaseSlot(int box, int slot) => throw NotYet("Releasing Pokémon");
     public int PlaceLivingDex(byte[] compressedBundle) => throw NotYet("The living dex");
     public int SortBoxes(SortCriteria criteria, IReadOnlyList<int>? boxes = null, bool reverse = false) => throw NotYet("Box sorting");
     public int BatchApply(IReadOnlyList<string> instructions, IReadOnlyList<int>? boxes = null) => throw NotYet("The batch editor");

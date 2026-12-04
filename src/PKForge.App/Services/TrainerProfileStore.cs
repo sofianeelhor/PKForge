@@ -59,7 +59,7 @@ public sealed class TrainerProfileStore : IGenerationOwnershipSettings
         var existing = profiles.FirstOrDefault(p => string.Equals(p.DisplayName, name, StringComparison.OrdinalIgnoreCase));
         var profile = new TrainerProfile(existing?.Id ?? Guid.NewGuid().ToString("N"), name, trainer.Name,
             Math.Clamp(trainer.TID, 0, ushort.MaxValue), Math.Clamp(trainer.SID, 0, ushort.MaxValue),
-            Math.Clamp(trainer.Gender, 0, 1));
+            Math.Clamp(trainer.Gender, 0, 1), trainer.SixDigitIds);
         if (existing is null)
             profiles.Add(profile);
         else

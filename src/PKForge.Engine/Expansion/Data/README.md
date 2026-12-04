@@ -26,6 +26,13 @@ abilities were filled by hand from tag `expansion/1.17.2`
 every other name in the pack matches that tag exactly. Conditional PP takes the latest
 generation's value, as the rest of the pack does.
 
+## Ids the hacks share
+
+A hack numbers the species past its own release's list as it likes: Lazarus's 1540 is a Pyroar, a
+Greninja here. Only ids up to 1523 are read as this pack names them, and up to 807 for Emerald
+Enhanced, whose 875 is a Vulpix of its own. The others are `Species N`, national 0: they can be kept
+in the Bank and go back to their game, nowhere else.
+
 ## What is parsed
 
 - `include/constants/species.h` — the packed `enum Species` (raw save id → constant).
