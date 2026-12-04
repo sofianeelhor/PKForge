@@ -86,7 +86,7 @@ public static class EReaderService
         if (IsEmpty(block))
             return new GenerationOutcome(false, "That file holds no e-Reader berry.");
         if (!IsBerryValid(block))
-            return new GenerationOutcome(false, "That berry fails the game's own check (checksum, growth time or yield), so the game would ignore it. Nothing was written.");
+            return new GenerationOutcome(false, "The game would ignore that berry: its checksum, growth time or yield is wrong.");
         block.CopyTo(target);
         return new GenerationOutcome(true, $"e-Reader berry {BerryName(save, block)} stored. Enigma Berries in this save are now {BerryName(save, block)}.");
     }
@@ -208,7 +208,7 @@ public static class EReaderService
         if (file.Length != TrainerSize)
             return new GenerationOutcome(false, $"This is not an e-Reader trainer: one is {TrainerSize} bytes, this file is {file.Length}.");
         if (IsEmpty(file) || !IsTrainerValid(file))
-            return new GenerationOutcome(false, "That trainer fails the game's own checksum, so the game would erase it. Nothing was written.");
+            return new GenerationOutcome(false, "The game would erase that trainer: its checksum is wrong.");
         file.CopyTo(save.SmallBlock.EReaderTrainer);
         return new GenerationOutcome(true, $"e-Reader trainer {TrainerName(save, file)} stored.");
     }

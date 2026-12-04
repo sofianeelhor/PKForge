@@ -51,7 +51,7 @@ public sealed partial class ParkLife
                 _moments.Add(new ParkMoment(journal.Kind, actor.Resident.Id, journal.OtherId, journal.Text));
                 return true;
         }
-        if (RunHighlightStep(actor, step) || RunPowerStep(actor, step, now) || RunChronicleStep(actor, step) || RunSceneStep(actor, step, now) || RunSnorlaxStep(actor, step) || RunIconStep(actor, step, now) || RunTrollStep(actor, step) || RunEveningStep(actor, step, now) || RunDaycareStep(actor, step)) return true;
+        if (RunLegendStep(actor, step) || RunHighlightStep(actor, step) || RunPowerStep(actor, step, now) || RunChronicleStep(actor, step) || RunSceneStep(actor, step, now) || RunSnorlaxStep(actor, step) || RunIconStep(actor, step, now) || RunTrollStep(actor, step) || RunEveningStep(actor, step, now) || RunDaycareStep(actor, step)) return true;
         return step is Leave ? RunVisitorStep(actor, step) : RunGameStep(actor, step, now);
     }
 
@@ -291,6 +291,12 @@ public sealed partial class ParkLife
             CroagunkWatches(actor, partner);
             return;
         }
+        // Mew and Mewtwo: equals, and neither can win.
+        if (ParkLegends.FightOf(actor.Resident.Species, partner.Resident.Species) == ParkLegend.MewAndMewtwo)
+        {
+            PlanStalemate(actor, partner, meet);
+            return;
+        }
         // Sworn rivals: a real fight, with blows exchanged and a winner who gloats.
         var iWin = actor.Random.Next(2) == 0;
         Add(actor, new Label($"Squaring up to {them}", "Furious"), new GoTo(meet, 1.4f), new Face(theirId),
@@ -309,5 +315,31 @@ public sealed partial class ParkLife
             new Act(ParkPose.Idle, 2000, Emote: ParkEmote.Anger), new Release());
         // The loser's own may come to take its side.
         if (!iWin) Add(actor, new Defend(myId, theirId));
+    }
+
+    // Blow for blow, power against equal power, until both are down; then a long look.
+    private void PlanStalemate(ParkActor actor, ParkActor partner, ParkPoint meet)
+    {
+        string them = partner.Resident.Name, me = actor.Resident.Name, myId = actor.Resident.Id, theirId = partner.Resident.Id;
+        var mewtwo = actor.Resident.Species == ParkLegends.Mewtwo ? me : them;
+        var mew = mewtwo == me ? them : me;
+        var legend = ParkLegend.MewAndMewtwo;
+        // The other waits long enough for the walk and the standoff.
+        ClearPlan(partner);
+        Add(partner, new Face(myId), new Act(ParkPose.Idle, 40_000, Emote: ParkEmote.Anger), new Release());
+        Add(actor, new Label($"Squaring up to {them}", "Furious"), new GoTo(meet, 1.4f), new Face(theirId),
+            Fanfare(legend, $"{me} and {them} are fighting, power against equal power!"), new Act(ParkPose.Idle, Math.Max(1, Standoff(legend)), Emote: ParkEmote.Anger),
+            new Legendary(legend),
+            new Label($"Fighting {them}", "Furious"),
+            new Engage(theirId, [new Face(myId), new Label($"Fighting {me}", "Furious"), new Act(ParkPose.Charge, 1200, Emote: ParkEmote.Anger),
+                new Act(ParkPose.Hurt, 900), new Act(ParkPose.Attack, 900), new Act(ParkPose.Hurt, 900), new Act(ParkPose.Attack, 900),
+                new Act(ParkPose.Tumble, 1800, Emote: ParkEmote.Sweat), new Act(ParkPose.Idle, 2400, Emote: ParkEmote.Ellipsis), new Gain(ParkNeed.Energy, -10)]),
+            new Spark(ParkEffectKind.Psychic), new Act(ParkPose.Charge, 1200, Emote: ParkEmote.Anger),
+            new Act(ParkPose.Attack, 900), new Spark(ParkEffectKind.Psychic), new Act(ParkPose.Hurt, 900),
+            new Act(ParkPose.Attack, 900), new Spark(ParkEffectKind.Mind), new Act(ParkPose.Hurt, 900),
+            new Act(ParkPose.Tumble, 1800, Emote: ParkEmote.Sweat), new Act(ParkPose.Idle, 2400, Emote: ParkEmote.Ellipsis), new Gain(ParkNeed.Energy, -10),
+            new Journal($"{me} and {them} fought blow for blow, power against equal power, until neither could stand. Neither won. " +
+                $"Afterwards {mewtwo} looked at {mew} for a long time, as if it had understood something.", theirId, ParkSocialEventKind.Conflict),
+            new Release());
     }
 }

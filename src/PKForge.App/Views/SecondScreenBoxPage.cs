@@ -79,6 +79,13 @@ public sealed class SecondScreenBoxPage : ContentPage
         // The Living Dex Autopilot's route map: cartridges and the Pokémon travelling between them.
         var routeMap = new LivingDexRouteMap(sprites, compact: false) { Margin = new Thickness(14, 12) };
         routeMap.IsVisible = false;
+        // The achievements screen's badge under the cursor, as its panel alone.
+        var achievement = new SKCanvasView { IsVisible = false, InputTransparent = true };
+        achievement.PaintSurface += PaintGuard.Wrap("SecondScreen.Achievement", (_, args) =>
+        {
+            args.Surface.Canvas.Clear(SKColors.Transparent);
+            AchievementsPaint.PaintDetailScreen(args.Surface.Canvas, args.Info, state?.Achievement, BoxBrowserPage.PixelTypeface());
+        });
 
         // The box cursor's mon, decoded from the live session OFF the UI thread (latest
         // request wins) and cached per (session, edit generation, slot), so a cursor sweep
@@ -155,6 +162,7 @@ public sealed class SecondScreenBoxPage : ContentPage
             var showSummary = bankDriven || compareDriven || (owner == SecondScreenOwner.Box && detail is { IsEmpty: false });
             var showHero = owner == SecondScreenOwner.Home && preview is not null;
             var showRoute = owner == SecondScreenOwner.Autopilot && state?.AutopilotRoute is not null;
+            var showAchievement = owner == SecondScreenOwner.Achievements && state?.Achievement is not null;
 
             boxSequence++; // any in-flight box decode is now stale
             if (showDex) UpdateDex(species!.Value);
@@ -177,7 +185,9 @@ public sealed class SecondScreenBoxPage : ContentPage
             hero.IsVisible = showHero;
             if (showRoute) routeMap.Show(state!.AutopilotRoute);
             routeMap.IsVisible = showRoute;
-            idle.IsVisible = !showJournal && !showDex && !showOverview && !showSummary && !showHero && !showRoute;
+            achievement.IsVisible = showAchievement;
+            if (showAchievement) achievement.InvalidateSurface();
+            idle.IsVisible = !showJournal && !showDex && !showOverview && !showSummary && !showHero && !showRoute && !showAchievement;
             PerfTrace.Log("second.swap", swapWatch);
         }
 
@@ -186,7 +196,7 @@ public sealed class SecondScreenBoxPage : ContentPage
             SwapAsync();
             return Task.CompletedTask;
         };
-        Content = new Grid { Children = { DsChrome.GridBackground(), hero, summary, overview, journal, dex, routeMap, idle } };
+        Content = new Grid { Children = { DsChrome.GridBackground(), hero, summary, overview, journal, dex, routeMap, achievement, idle } };
         SwapAsync();
 
         // Selected, LegalityBadge and friends change together on a cursor move: coalesce
@@ -316,7 +326,7 @@ public sealed class SecondScreenBoxPage : ContentPage
             if (icon is not null) DrawOverviewSprite(canvas, rect, icon);
             if (icon is { Shiny: true })
                 BoxGridRenderer.DrawSparkle(canvas, rect.Right - rect.Width * 0.14f, rect.Top + rect.Height * 0.16f,
-                    Math.Min(rect.Width, rect.Height) * 0.09f, BoxGridRenderer.SparklePaint);
+                    Math.Min(rect.Width, rect.Height) * 0.09f, BoxGridRenderer.SparklePaint(wallpaper));
             if (icon is { HasItem: true }) BoxGridRenderer.DrawHeldItemBadge(canvas, rect);
             if (i == o.Slot) PksmPaint.Selection(canvas, rect);
         }
@@ -325,7 +335,7 @@ public sealed class SecondScreenBoxPage : ContentPage
         // The Thor's top panel; on panels Android cannot tell apart (Gamma OS), the main one.
         var arrangement = IPlatformApplication.Current?.Services.GetService<ISecondaryDisplayHost>()?.Arrangement ?? ScreenArrangement.MainOnTop;
         PksmPaint.CenterText(canvas, $"SUMMARY ON {DualScreenLayout.MainScreenCaps(arrangement)}  ·  L / R  NEXT POKéMON  ·  B  CLOSE",
-            info.Width / 2f, info.Height - hintHeight / 2, small, SKColors.White, shadow, SKTextAlign.Center);
+            info.Width / 2f, info.Height - hintHeight / 2, small, Pksm.PanelWhite, shadow, SKTextAlign.Center);
     }
 
     private void DrawOverviewSprite(SKCanvas canvas, SKRect rect, SlotIcon icon)

@@ -38,7 +38,7 @@ public static class PartyView
     private static readonly SKColor FaintBand = new(0x6A, 0x36, 0x38);
     private static SKColor EmptyBody => RimDark.WithAlpha(0xB0);
     private static SKColor EmptyRim => StoragePaint.FrameEdge;
-    private static readonly SKColor HpLabel = new(0x6C, 0xE8, 0x5C);
+    private static SKColor HpLabel => Pksm.Signal(new(0x6C, 0xE8, 0x5C), Pksm.Legal);
     private static readonly SKColor Track = new(0x30, 0x34, 0x40);
     private static SKColor TextShadow => ColorTheme.Current.PartyShadow;
     private static SKColor Ghost => Rim.WithAlpha(0x70);
@@ -283,17 +283,19 @@ public static class PartyView
             Shadowed(canvas, $"{detail.CurrentHp} / {maxHp}", r.Right - 52 * unit, bottomBaseline, SKTextAlign.Right, smallFont, Pksm.Ink, unit);
     }
 
-    /// <summary>The games' status tags, by PKHeX's status bits; null when the Pokémon is fine.</summary>
+    /// <summary>The games' status tags, decoded per format (bitfield to Gen 4, an id from Gen 5); null when the Pokémon is fine.</summary>
     private static (string Label, SKColor Color)? StatusTag(EntityDetail detail)
     {
         if (detail.CurrentHp == 0) return ("FNT", new SKColor(0xC8, 0x30, 0x40));
-        var status = detail.StatusCondition;
-        if ((status & 0x07) != 0) return ("SLP", new SKColor(0x88, 0x88, 0x98));
-        if ((status & 0x88) != 0) return ("PSN", new SKColor(0xA0, 0x48, 0xB8));
-        if ((status & 0x10) != 0) return ("BRN", new SKColor(0xE0, 0x6A, 0x30));
-        if ((status & 0x20) != 0) return ("FRZ", new SKColor(0x58, 0xB8, 0xE0));
-        if ((status & 0x40) != 0) return ("PAR", new SKColor(0xD8, 0xB0, 0x20));
-        return null;
+        return detail.Status switch
+        {
+            PartyStatus.Sleep => ("SLP", new SKColor(0x88, 0x88, 0x98)),
+            PartyStatus.Poison or PartyStatus.Toxic => ("PSN", new SKColor(0xA0, 0x48, 0xB8)),
+            PartyStatus.Burn => ("BRN", new SKColor(0xE0, 0x6A, 0x30)),
+            PartyStatus.Freeze => ("FRZ", new SKColor(0x58, 0xB8, 0xE0)),
+            PartyStatus.Paralysis => ("PAR", new SKColor(0xD8, 0xB0, 0x20)),
+            _ => ((string, SKColor)?)null,
+        };
     }
 
     private static void Tag(SKCanvas canvas, SKRect r, string text, SKColor color)

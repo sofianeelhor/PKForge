@@ -18,15 +18,37 @@ public sealed class WalkerLcd
     public const int Width = 96;
     public const int Height = 64;
 
-    private readonly byte[] _px = new byte[Width * Height];
+    private readonly byte[] _px;
+
+    /// <summary>The device's screen, 96×64.</summary>
+    public WalkerLcd() : this(Width, Height) { }
+
+    /// <summary>A strip of LCD of another size, in the same pixels and tones (the walk's notification).</summary>
+    public WalkerLcd(int columns, int rows)
+    {
+        Columns = Math.Max(1, columns);
+        Rows = Math.Max(1, rows);
+        _px = new byte[Columns * Rows];
+    }
+
+    public int Columns { get; }
+    public int Rows { get; }
 
     public void Clear(byte tone = 0) => Array.Fill(_px, tone);
 
-    public byte this[int x, int y] => _px[y * Width + x];
+    public byte this[int x, int y] => _px[y * Columns + x];
 
     public void Dot(int x, int y, int tone)
     {
-        if ((uint)x < Width && (uint)y < Height && tone is >= 0 and <= 3) _px[y * Width + x] = (byte)tone;
+        if ((uint)x < Columns && (uint)y < Rows && tone is >= 0 and <= 3) _px[y * Columns + x] = (byte)tone;
+    }
+
+    /// <summary>Copies a <paramref name="w"/>×<paramref name="h"/> piece of <paramref name="source"/> from (sx, sy) to (x, y).</summary>
+    public void Blit(WalkerLcd source, int sx, int sy, int w, int h, int x, int y)
+    {
+        for (var j = 0; j < h; j++)
+            for (var i = 0; i < w; i++)
+                if ((uint)(sx + i) < source.Columns && (uint)(sy + j) < source.Rows) Dot(x + i, y + j, source[sx + i, sy + j]);
     }
 
     public void Fill(int x, int y, int w, int h, int tone)
@@ -99,13 +121,13 @@ public sealed class WalkerLcd
         }
     }
 
-    /// <summary>The screen as a 96×64 image in the given four tones (light to dark).</summary>
+    /// <summary>The screen as an image of its own size (96×64 for the device) in the given four tones (light to dark).</summary>
     public SKImage ToImage(IReadOnlyList<SKColor> tones)
     {
-        using var bitmap = new SKBitmap(new SKImageInfo(Width, Height, SKColorType.Rgba8888, SKAlphaType.Premul));
-        for (var y = 0; y < Height; y++)
-            for (var x = 0; x < Width; x++)
-                bitmap.SetPixel(x, y, tones[_px[y * Width + x]]);
+        using var bitmap = new SKBitmap(new SKImageInfo(Columns, Rows, SKColorType.Rgba8888, SKAlphaType.Premul));
+        for (var y = 0; y < Rows; y++)
+            for (var x = 0; x < Columns; x++)
+                bitmap.SetPixel(x, y, tones[_px[y * Columns + x]]);
         return SKImage.FromBitmap(bitmap);
     }
 

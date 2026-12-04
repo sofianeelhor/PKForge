@@ -12,7 +12,12 @@ public sealed class Spring(float value)
     public float Target { get; set; } = value;
     public float Velocity { get; private set; }
 
-    public bool Settled => MathF.Abs(Target - Value) < 0.001f && MathF.Abs(Velocity) < 0.001f;
+    public bool Settled => MathF.Abs(Target - Value) < Tolerance && MathF.Abs(Velocity) < Tolerance;
+
+    // Far from zero, a float's steps are too coarse for the last thousandths: a value around a
+    // thousand pixels stopped just short of its target and never settled, so its canvas
+    // repainted for ever. A ten-thousandth of the target is under a pixel on any screen.
+    private float Tolerance => MathF.Max(0.001f, MathF.Abs(Target) * 1e-4f);
 
     /// <summary>Jumps straight to <paramref name="value"/> with no motion.</summary>
     public void Snap(float value)

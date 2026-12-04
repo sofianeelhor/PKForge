@@ -169,17 +169,40 @@ public static class WidgetLayout
 
 // ── The Pocket Pokéwalker ────────────────────────────────────────────────────────────────
 
-/// <summary>Where today's pedometer steps are counted from: the step counter's first reading of the day.</summary>
-public sealed record WalkerDayCount(DateOnly Day, long Anchor, long Last, long Carried = 0);
+/// <summary>
+/// Where today's pedometer steps are counted from: the step counter's first reading of the day
+/// (<paramref name="Anchor"/>), the highest reading since (<paramref name="Last"/>), the steps
+/// carried over from before a restart today (<paramref name="Carried"/>), and the boot those
+/// readings belong to (<paramref name="Boot"/>, Android's boot count; null when unknown).
+/// </summary>
+public sealed record WalkerDayCount(DateOnly Day, long Anchor, long Last, long Carried = 0, long? Boot = null)
+{
+    /// <summary>The steps counted today (worked out, not kept in the file).</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public long Steps =>Carried + Math.Max(0, Last - Anchor);
+
+    /// <summary>The steps counted on <paramref name="day"/>: 0 when this count is another day's.</summary>
+    public long StepsOn(DateOnly day) => Day == day ? Steps : 0;
+}
 
 /// <summary>Everything the Pokéwalker widget shows, worked out from the walk file without writing it.</summary>
 public sealed record WalkerWidgetView(
     bool Walking, string Name, int Species, int Form, bool Shiny, int Course, string CourseName,
-    int WalkSteps, long TodaySteps, int Watts, int Catches, int Items, bool CanRadar, bool CanDowse, bool Pedometer)
+    int WalkSteps, long TodaySteps, int Watts, int Catches, int Items, bool CanRadar, bool CanDowse,
+    WalkerStepSource Steps = WalkerStepSource.Pedometer)
 {
     public bool Alert => CanRadar || CanDowse;
 
-    public static WalkerWidgetView Idle(int watts = 0) => new(false, "", 0, 0, false, -1, "", 0, 0, watts, 0, 0, false, false, false);
+    /// <summary>Why steps cannot count, in a few words for the widget; null when they do.</summary>
+    public string? StepProblem => Steps switch
+    {
+        WalkerStepSource.NoSensor => "No step counter",
+        WalkerStepSource.NeedsPermission => "Tap: allow activity",
+        _ => null,
+    };
+
+    public static WalkerWidgetView Idle(int watts = 0, WalkerStepSource steps = WalkerStepSource.Pedometer) =>
+        new(false, "", 0, 0, false, -1, "", 0, 0, watts, 0, 0, false, false, steps);
 }
 
 /// <summary>
@@ -190,33 +213,39 @@ public sealed record WalkerWidgetView(
 /// </summary>
 public static class WalkerWidget
 {
-    /// <summary>The walk as it stands now: the pedometer's new steps or stroll mode's, counted but not saved.</summary>
-    public static WalkerState Project(WalkerState state, long? sensorNow, DateTimeOffset now)
-    {
-        if (state.Walk is null) return state;
-        if (state.SensorLast is not null)
-            return sensorNow is { } reading
-                ? WalkerRules.AddSteps(state, (int)Math.Min(int.MaxValue, WalkerRules.SensorDelta(state.SensorLast, reading)))
-                : state;
-        return WalkerRules.Stroll(state, now);
-    }
+    /// <summary>The walk as it stands now, counted from the step counter's new reading exactly as
+    /// the Pokéwalker counts it (<see cref="WalkerRules.Count"/>, the same <paramref name="boot"/> rule), but not saved.</summary>
+    public static WalkerState Project(WalkerState state, long? sensorNow, long? boot = null) => WalkerRules.Count(state, sensorNow, boot);
 
     /// <summary>
-    /// Today's steps from the step counter, which counts from boot: the first reading of a day is
-    /// its anchor; a lower reading means the phone restarted, so what was counted before is carried.
+    /// Today's steps from the step counter, which counts from boot (often hundreds of thousands):
+    /// the first reading of a day is its anchor, so the counter's history before it never counts.
+    /// A restart is told by the boot (<paramref name="boot"/>, Android's boot count), never by a
+    /// lower reading alone: Android replays an old value when a listener registers, and two readers
+    /// can race on the file, so a lower reading in the same boot is stale and changes nothing. After
+    /// a restart today the counter starts again from zero, so it is anchored at 0 and what was
+    /// counted before is carried. With the boot unknown (an older file, Android before 7) a lower
+    /// reading is taken as a restart anchored on itself: a few steps may be missed, none invented.
     /// </summary>
-    public static (WalkerDayCount Count, long Today) Today(WalkerDayCount? previous, long reading, DateOnly day)
+    public static (WalkerDayCount Count, long Today) Today(WalkerDayCount? previous, long reading, DateOnly day, long? boot = null)
     {
-        if (previous is null || previous.Day != day) return (new WalkerDayCount(day, reading, reading), 0);
-        var carried = previous.Carried;
-        var anchor = previous.Anchor;
-        if (reading < previous.Last)
+        reading = Math.Max(0, reading);
+        if (previous is null || previous.Day != day)
         {
-            carried += previous.Last - anchor;
-            anchor = 0;
+            var fresh = new WalkerDayCount(day, reading, reading, 0, boot);
+            return (fresh, 0);
         }
-        var count = previous with { Anchor = anchor, Last = reading, Carried = carried };
-        return (count, carried + reading - anchor);
+        var known = boot is not null && previous.Boot is not null;
+        WalkerDayCount count;
+        if (known && boot != previous.Boot)
+            count = new WalkerDayCount(day, 0, reading, previous.Steps, boot);
+        else if (reading >= previous.Last)
+            count = previous with { Last = reading, Boot = boot ?? previous.Boot };
+        else if (known)
+            count = previous;
+        else
+            count = new WalkerDayCount(day, reading, reading, previous.Steps, boot ?? previous.Boot);
+        return (count, count.Steps);
     }
 
     /// <summary>Whether a Radar search could start now (the Pokéwalker would accept it).</summary>
@@ -234,15 +263,14 @@ public static class WalkerWidget
         return WalkerCourses.Find(walk.Course) is { } course && course.Items.Any(i => walk.Steps >= i.Steps);
     }
 
-    /// <summary>The widget's view of a projected walk; <paramref name="pedometerToday"/> is null in stroll mode.</summary>
-    public static WalkerWidgetView View(WalkerState projected, long? pedometerToday, DateOnly today)
+    /// <summary>The widget's view of a projected walk: today's pedometer steps, and where steps come from.</summary>
+    public static WalkerWidgetView View(WalkerState projected, long pedometerToday, WalkerStepSource source)
     {
-        if (projected.Walk is not { } walk) return WalkerWidgetView.Idle(projected.Watts);
-        var stroll = projected.StrollDay == today ? projected.StrollToday : 0;
+        if (projected.Walk is not { } walk) return WalkerWidgetView.Idle(projected.Watts, source);
         var course = WalkerCourses.Find(walk.Course);
         return new WalkerWidgetView(true, walk.Name, walk.Species, walk.Form, walk.Shiny, walk.Course, course?.Name ?? "",
-            walk.Steps, pedometerToday ?? stroll, projected.Watts, walk.Catches.Count, walk.Items.Count,
-            CanRadar(projected), CanDowse(projected), projected.SensorLast is not null);
+            walk.Steps, pedometerToday, projected.Watts, walk.Catches.Count, walk.Items.Count,
+            CanRadar(projected), CanDowse(projected), source);
     }
 }
 

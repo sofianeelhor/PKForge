@@ -40,13 +40,13 @@ public static class RoamerEditor
         var actions = new List<PadOption>();
         if (roamer.CanReroll)
         {
-            actions.Add(new PadOption(Reroll, IconPath: "dice", Detail: "New random PID and IVs, made the way the game makes them."));
-            actions.Add(new PadOption(RerollShiny, IconPath: "shiny", Accent: UiTokens.Gold, Detail: "Rerolls until it comes out shiny; it stays legal to catch."));
+            actions.Add(new PadOption(Reroll, IconPath: "dice", Detail: "New PID and IVs."));
+            actions.Add(new PadOption(RerollShiny, IconPath: "shiny", Accent: UiTokens.Gold, Detail: "It stays legal."));
         }
         if (roamer.Generation == 6)
         {
-            actions.Add(new PadOption(SetState, IconPath: "map", Detail: "Whether the bird is roaming, waiting, defeated or captured."));
-            actions.Add(new PadOption(Times, IconPath: "records", Detail: "How many times you have run into it."));
+            actions.Add(new PadOption(SetState, IconPath: "map"));
+            actions.Add(new PadOption(Times, IconPath: "records"));
         }
         if (actions.Count == 0)
         {
@@ -69,7 +69,7 @@ public static class RoamerEditor
             {
                 var states = RoamerService.Gen6States.ToArray();
                 var picked = await EditorMenu.ShowAsync(host, "Roam state",
-                    "Captured and Defeated end the chase; Roaming puts the bird back on the routes.", states);
+                    null, states);
                 var state = Array.IndexOf(states, picked);
                 if (state < 0) return true;
                 return await WorldEventsMenu.WriteAsync(viewModel, s =>

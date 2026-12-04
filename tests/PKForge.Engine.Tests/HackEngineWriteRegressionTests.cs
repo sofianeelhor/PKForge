@@ -10,8 +10,7 @@ using Xunit;
 namespace PKForge.Engine.Tests;
 
 /// <summary>
-/// Write regressions from the 3.2 engine review and its audit of the other hack engines,
-/// each on a real gitignored save (skipped when absent). Every write is checked the same
+/// Write regressions of the ROM hack engines, each on a real gitignored save (skipped when absent). Every write is checked the same
 /// way: the untouched round trip stays byte-identical, the edit survives a reopen, every
 /// live sector checksum holds over the game's window, and the backup copy is untouched.
 /// </summary>

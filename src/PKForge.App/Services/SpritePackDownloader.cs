@@ -75,14 +75,14 @@ public sealed class SpritePackDownloader(ISpriteService sprites, IGameDataServic
         var missing = CountMissing();
         var list = new List<PackStatus>
         {
-            new(Main.Name, "Animated battle sprites, HOME pictures and item icons for every Pokémon, to use offline.",
+            new(Main.Name, "Animated battle sprites, HOME pictures and item icons.",
                 Main.Bytes, true, missing == 0, missing, File.Exists(Main.DoneMarker(root)) || HasFiles(root, "home") || HasFiles(root, "showdown")),
         };
         foreach (var addOn in AddOns)
         {
             var done = File.Exists(addOn.DoneMarker(root));
             list.Add(new(addOn.Name, addOn.Name == "BDSP icons"
-                    ? "Box icons in the Brilliant Diamond / Shining Pearl style, normal and shiny, for those games' boxes."
+                    ? "Box icons for Brilliant Diamond and Shining Pearl."
                     : "Extra art for PKForge.",
                 addOn.Bytes, false, done, done ? 0 : 1, done));
         }

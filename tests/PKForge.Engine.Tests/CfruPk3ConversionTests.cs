@@ -29,7 +29,7 @@ public sealed class CfruPk3ConversionTests(ITestOutputHelper output)
         "romhacks/batch-2026-11-12/romhack/romhack saves/Pokemon - GS Chronicles.sav",
     };
 
-    private static byte[]? TestData(string file)
+    internal static byte[]? TestData(string file)
     {
         var directory = new DirectoryInfo(AppContext.BaseDirectory);
         while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "PKForge.sln")))
@@ -72,11 +72,11 @@ public sealed class CfruPk3ConversionTests(ITestOutputHelper output)
             var pk3 = EntityBytes.Parse(export.Data, export.Format);
             if (pk3 is null)
             {
-                // Refused: the reason names the mon and what Generation 3 lacks, and the
-                // transfer refusal the player sees carries it.
+                // No PK3: the reason names the mon and what Generation 3 lacks. Only a species
+                // Generation 3 does not have is refused a transfer there.
                 var why = CfruEntity.Pk3Refusal(export.Data, export.Format!);
                 Assert.NotNull(why);
-                Assert.Contains(why, TransferCompatibility.ExplainRefusal(export.Data, "It", "Gen3", 3, "FireRed", export.Format));
+                Assert.Equal(slot.Species > 386, TransferCompatibility.ExplainRefusal(export.Data, "It", "Gen3", 3, "FireRed", export.Format) is not null);
                 var kind = why[(why.IndexOf(' ') + 1)..].Split(' ')[0];
                 refusals[kind] = refusals.GetValueOrDefault(kind) + 1;
                 continue;

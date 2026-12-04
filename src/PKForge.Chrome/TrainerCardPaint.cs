@@ -182,7 +182,7 @@ public static class TrainerCardPaint
             c.DrawRoundRect(SKRect.Inflate(footer, -1f, -1f), 16f, 16f, frame);
         if (scene.Cursor >= 0 && scene.Cursor < scene.Lines.Count)
         {
-            var hint = scene.ReadOnly ? "Hardcore mode: the card can be read, not changed." : scene.Lines[scene.Cursor].Hint;
+            var hint = scene.ReadOnly ? "Hardcore mode: no edits." : scene.Lines[scene.Cursor].Hint;
             Text(c, hint, footer.Left + 28f, footer.MidY, small, T.Value, footer.Width - 56f);
         }
 

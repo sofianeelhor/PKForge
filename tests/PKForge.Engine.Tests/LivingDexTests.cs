@@ -127,12 +127,12 @@ public sealed class LivingDexTests
         using var session = (SaveEngineSession)new SaveEngine().OpenBlankSession(version);
         var before = session.SaveFile.Data.ToArray();
         var error = Assert.Throws<InvalidOperationException>(() => session.PlaceLivingDex(File.ReadAllBytes(RepoPath(file))));
-        Assert.Contains("Nothing was written", error.Message);
+        Assert.Contains("was made for", error.Message);
         Assert.Equal(before, session.SaveFile.Data.ToArray());
 
         var outcome = new LegalizerService().FillLivingDex(session, File.ReadAllBytes(RepoPath(file)));
         Assert.False(outcome.Success);
-        Assert.Contains("Nothing was written", outcome.Message);
+        Assert.Contains("was made for", outcome.Message);
         Assert.Equal(before, session.SaveFile.Data.ToArray());
     }
 

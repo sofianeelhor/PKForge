@@ -145,7 +145,7 @@ internal sealed class ExpansionEngineSession : ISaveEngineSession
             mon.Nature, mon.ActiveAbility, mon.HeldItem,
             _tables.MoveToNational(moves[0]), _tables.MoveToNational(moves[1]),
             _tables.MoveToNational(moves[2]), _tables.MoveToNational(moves[3]),
-            mon.Ivs, mon.Evs, mon.IsShiny, mon.Ball, mon.OriginalTrainerName,
+            mon.Ivs, mon.Evs, mon.IsShiny, ExpansionBalls.ToNational(mon.Ball), mon.OriginalTrainerName,
             _tables.Types(mon.Species), mon.Gender, mon.Friendship, mon.Stats, mon.CurrentHp,
             (int)mon.StatusCondition,
             AbilityName: mon.ActiveAbility > ExpansionData.LastNationalAbility ? _tables.AbilityName(mon.ActiveAbility) : null,
@@ -164,6 +164,7 @@ internal sealed class ExpansionEngineSession : ISaveEngineSession
         if (mon is null)
             throw new InvalidOperationException("Cannot edit an empty slot.");
 
+        int? wantedBall = edit.Ball is { } picked && picked != ExpansionBalls.ToNational(mon.Ball) ? ExpansionBalls.FromNational(picked, _profile.GameName) : null;
         var before = mon.RawRecord();
         var wasEmpty = mon.IsEmpty;
         if (wasEmpty)
@@ -209,8 +210,8 @@ internal sealed class ExpansionEngineSession : ISaveEngineSession
         if (edit.EVs is { Count: 6 } evs && !evs.SequenceEqual(mon.Evs))
             mon.SetEvs(evs);
         if (edit.IsShiny is { } shiny && shiny != mon.IsShiny)
-            mon.RerollPid(shiny: shiny);
-        if (edit.Ball is { } ball && ball != mon.Ball)
+            mon.SetShiny(shiny);
+        if (wantedBall is { } ball)
             mon.SetBall(ball);
         if (edit.OriginalTrainer is { Length: > 0 } ot && ot != mon.OriginalTrainerName)
             mon.OriginalTrainerName = ot;
@@ -653,6 +654,7 @@ internal sealed class ExpansionEngineSession : ISaveEngineSession
         throw NotYet("The batch editor");
     public int BatchApplySlots(IReadOnlyList<(int Box, int Slot)> slots, IReadOnlyList<string> instructions) =>
         throw NotYet("The batch editor");
+    public bool CanArrangeBoxes => false;
     public void SwapBoxes(int a, int b) => throw NotYet("Box swapping");
     public void DeleteBox(int box) => throw NotYet("Box management");
 

@@ -5,7 +5,7 @@ namespace PKForge.Engine.RadicalRed;
 /// <summary>
 /// Pokémon Radical Red (CFRU engine on a FireRed base) save layout.
 ///
-/// Ground truth: the owner's champion save (128 KiB, 151 PC mons), the CFRU engine's
+/// Ground truth: a real champion save (128 KiB, 151 PC mons), the CFRU engine's
 /// own source (save.c / pokemon.h / pokemon_storage_system.c), and byte-level triage of
 /// that save. The file keeps the retail GBA envelope — 32 sectors
 /// of 0x1000, footer at +0xFF4 (id u16, checksum u16, signature u32, save index u32),
@@ -210,6 +210,10 @@ internal static class RadicalRedFormat
         }
         if (vanillaFailures == 0)
             return false; // a stock FRLG save, not the hack
+        // Crystal Advance Redux's later version shares the windows, the signature and the plaintext
+        // party, but keeps 80-byte records in its boxes.
+        if (RecognizedHacks.CrystalAdvanceReduxExpanded(data[..FileSize], sections))
+            return false;
 
         // Party sanity: u32 count <= 6; with at least one mon the first species must
         // be plaintext-sane. A fresh save has count 0 and a zeroed party (species 0)

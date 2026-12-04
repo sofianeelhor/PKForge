@@ -1,6 +1,7 @@
 using System.IO.Compression;
 using System.Text;
 using PKForge.Domain;
+using PKForge.Domain.Achievements;
 using PKForge.Infrastructure;
 using Xunit;
 
@@ -139,6 +140,79 @@ public sealed class DataArchiveTests : IDisposable
         var waiting = new WatchedRoot(EmulatorKind.MelonDS, "content://old", "melonDS");
         var relink = DataTransfer.ToRelink([waiting, waiting], Preferences);
         Assert.Equal([("melonDS", EmulatorKind.MelonDS), ("RetroArch saves", EmulatorKind.RetroArch)], relink.Select(r => (r.DisplayName, r.Kind)));
+    }
+
+    [Fact]
+    public void The_achievement_book_round_trips_and_an_import_adds_it_as_a_union()
+    {
+        var old = new AchievementStore(Path.Combine(Old, AchievementStore.Folder));
+        old.Update(book =>
+        {
+            book.Unlocks["shiny-first"] = new AchievementUnlock { At = 100, CatalogVersion = 1 };
+            return AchievementRules.CreditSteps(book, "old-phone", 12_000) | AchievementRules.RecordLegend(book, ParkLegend.BurnedTower);
+        });
+        File.WriteAllText(Path.Combine(Old, AchievementStore.Folder, AchievementStore.FileName + ".damaged"), "{ old");
+        var here = new AchievementStore(Path.Combine(New, AchievementStore.Folder));
+        here.Update(book =>
+        {
+            book.Unlocks["shiny-first"] = new AchievementUnlock { At = 500, CatalogVersion = 1 };
+            return AchievementRules.CreditSteps(book, "new-phone", 300);
+        });
+        var archive = ExportOld();
+
+        using (var reader = DataArchive.Open(new MemoryStream(archive)))
+        {
+            var result = DataArchive.Restore(reader, New, new FileBankService(Path.Combine(New, "bank")),
+                new JsonSaveIdentityStore(Path.Combine(New, "save-identities.json")), new InjectedGiftHistory(Path.Combine(New, "injected-gifts.json")),
+                new BankBoxNames(Path.Combine(New, "bank")), new BankBoxWallpapers(Path.Combine(New, "bank")), achievements: here);
+            Assert.True(result.AchievementsGrew);
+        }
+
+        var book = here.Read();
+        Assert.Equal(100, book.Unlocks["shiny-first"].At); // the earlier unlock wins
+        Assert.Equal(12_300, AchievementRules.TotalSteps(book));
+        Assert.Equal(["BurnedTower"], book.Ledger.Legends);
+        Assert.False(File.Exists(Path.Combine(New, AchievementStore.Folder, AchievementStore.FileName + ".damaged")));
+
+        // The same archive again adds nothing.
+        using var again = DataArchive.Open(new MemoryStream(archive));
+        Assert.False(DataArchive.Restore(again, New, new FileBankService(Path.Combine(New, "bank")),
+            new JsonSaveIdentityStore(Path.Combine(New, "save-identities.json")), new InjectedGiftHistory(Path.Combine(New, "injected-gifts.json")),
+            new BankBoxNames(Path.Combine(New, "bank")), new BankBoxWallpapers(Path.Combine(New, "bank")), achievements: here).AchievementsGrew);
+    }
+
+    [Fact]
+    public void An_achievement_book_restores_on_a_device_that_has_none()
+    {
+        new AchievementStore(Path.Combine(Old, AchievementStore.Folder)).Update(book => AchievementRules.RecordBond(book, "eevee", 5));
+        var result = ImportInto(New, ExportOld(), out _, out _);
+
+        Assert.True(result.AchievementsGrew);
+        Assert.Equal(5, new AchievementStore(Path.Combine(New, AchievementStore.Folder)).Read().Ledger.BondHigh["eevee"]);
+    }
+
+    [Fact]
+    public void The_pokewalker_travels_with_the_archive_and_never_replaces_a_walk_here()
+    {
+        Directory.CreateDirectory(Path.Combine(Old, "walker"));
+        File.WriteAllText(Path.Combine(Old, "walker", "walk.json"), "{\"Watts\":42}");
+        File.WriteAllText(Path.Combine(Old, "walker", "notes.txt"), "123"); // not the walk: stays behind
+        File.WriteAllText(Path.Combine(Old, "walker", "walk.json.tmp"), "{");
+        var archive = ExportOld();
+
+        using (var zip = new ZipArchive(new MemoryStream(archive)))
+            Assert.Equal(["data/walker/walk.json"], zip.Entries.Select(e => e.FullName).Where(n => n.StartsWith("data/walker/", StringComparison.Ordinal)));
+
+        ImportInto(New, archive, out _, out _);
+        Assert.Equal("{\"Watts\":42}", File.ReadAllText(Path.Combine(New, "walker", "walk.json")));
+        Assert.False(File.Exists(Path.Combine(New, "walker", "notes.txt")));
+
+        // A device with its own walk keeps it.
+        var third = Path.Combine(_root, "third");
+        Directory.CreateDirectory(Path.Combine(third, "walker"));
+        File.WriteAllText(Path.Combine(third, "walker", "walk.json"), "{\"Watts\":7}");
+        ImportInto(third, archive, out _, out _);
+        Assert.Equal("{\"Watts\":7}", File.ReadAllText(Path.Combine(third, "walker", "walk.json")));
     }
 
     [Theory]

@@ -161,11 +161,12 @@ internal sealed class RechargedYellowEngineSession : ISaveEngineSession
     public void SetAffixedRibbon(int box, int slot, int ribbonIndex) { ThrowIfDisposed(); _inner.SetAffixedRibbon(box, slot, ribbonIndex); }
     public IReadOnlyDictionary<string, int> GetObtainableRibbonMaxima(int box, int slot) { ThrowIfDisposed(); return _inner.GetObtainableRibbonMaxima(box, slot); }
     public int AwardAllObtainableRibbons(int box, int slot) { ThrowIfDisposed(); return _inner.AwardAllObtainableRibbons(box, slot); }
+    public int RemoveAllRibbons(int box, int slot) { ThrowIfDisposed(); return _inner.RemoveAllRibbons(box, slot); }
     public IReadOnlyList<CompassSetting> GetCompassSettings() => [];
     public bool SetCompassSetting(string id, int choiceIndex) => false;
     public IReadOnlyList<EncounterCard> GetEncounterCards(int species, int form) => [];
     public GenerationOutcome PlaceEncounter(int species, int form, int cardIndex, int targetBox, int targetSlot) =>
-        new(false, "Recharged Yellow has no offline encounter table.");
+        new(false, "PKForge has no encounter list for Recharged Yellow.");
 
     public TrainerInfo GetTrainer()
     {

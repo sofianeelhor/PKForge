@@ -37,10 +37,10 @@ public static class UiScaleSetting
 
     public static string Describe(int percent) => percent switch
     {
-        0 => "As designed. A wide phone gets wider screens, never cut ones.",
-        < 100 => "Smaller, more on screen. Menus change on next start.",
-        100 => "As designed. Menus change on next start.",
-        _ => "Bigger text and buttons. Menus change on next start.",
+        0 => "",
+        < 100 => "Menus change on next start.",
+        100 => "Menus change on next start.",
+        _ => "Menus change on next start.",
     };
 
     /// <summary>Sets the painted screens' factor for a window of this size.</summary>

@@ -71,15 +71,29 @@ public static class MauiProgram
         // The Item Bank's root is injected, so every data root can later move to one chosen folder.
         builder.Services.AddSingleton(_ =>
             new ItemBankStore(Path.Combine(FileSystem.AppDataDirectory, "item-bank")));
+        builder.Services.AddSingleton(_ =>
+            new NationalDexStore(Path.Combine(FileSystem.AppDataDirectory, NationalDexStore.Folder)));
+        builder.Services.AddSingleton<Services.NationalDexService>();
+        builder.Services.AddSingleton(_ =>
+            new AchievementStore(Path.Combine(FileSystem.AppDataDirectory, AchievementStore.Folder)));
+        builder.Services.AddSingleton<Services.AchievementFactsBuilder>();
+        builder.Services.AddSingleton<Services.AchievementService>();
         builder.Services.AddSingleton<ICustomGameArtStore>(_ =>
             new FileCustomGameArtStore(Path.Combine(FileSystem.AppDataDirectory, CustomGameArt.Folder)));
         builder.Services.AddSingleton<ISaveIdentityStore>(_ =>
             new JsonSaveIdentityStore(Path.Combine(FileSystem.AppDataDirectory, "save-identities.json")));
         builder.Services.AddSingleton<ISaveSessionService>(sp => new SaveSessionService(
             sp.GetRequiredService<ISaveFileAccess>(), sp.GetRequiredService<ISaveEngine>(),
-            sp.GetRequiredService<ISaveIdentityStore>()));
+            sp.GetRequiredService<ISaveIdentityStore>(),
+            (document, session) =>
+            {
+                sp.GetRequiredService<Services.NationalDexService>().ObserveOpen(document, session);
+                sp.GetRequiredService<Services.AchievementService>().ObserveOpen(document, session);
+            }));
         builder.Services.AddSingleton<Services.ProtectionStore>();
         builder.Services.AddSingleton<Services.PkforgeFolder>();
+        // The saves PKForge has written on this device: the achievements never read their money as the game's own.
+        builder.Services.AddSingleton(_ => new SaveWriteLog(Path.Combine(FileSystem.AppDataDirectory, "save-writes.json")));
         builder.Services.AddSingleton<ISafeSaveWriter, SafeSaveWriter>();
         builder.Services.AddSingleton<ILegalityService, LegalityService>();
         builder.Services.AddSingleton<ILegalityAssistService>(LegalityAssistService.Shared);
@@ -99,6 +113,7 @@ public static class MauiProgram
         builder.Services.AddSingleton<PokewalkerStrolls>();
         builder.Services.AddSingleton<PokeparkWildsStore>();
         builder.Services.AddSingleton<PokeparkWeatherService>();
+        builder.Services.AddSingleton<CryService>();
         builder.Services.AddSingleton<IParkOfflineStateStore, PokeparkOfflinePreferencesStore>();
         builder.Services.AddSingleton<ParkOfflineJournalService>();
         builder.Services.AddTransient<PokeparkPage>();

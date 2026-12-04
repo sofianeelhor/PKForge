@@ -6,10 +6,11 @@ namespace PKForge.Engine.Quetzal;
 /// <summary>
 /// One of Pokémon Quetzal's three PC record layouts. The game changed the record size
 /// between builds without marking the save, so the layout is identified from the data:
-/// a wrong stride cannot pass every non-empty record's field-range check in exactly one
-/// candidate.
+/// a wrong stride cannot pass every non-empty record's field-range check. Later builds
+/// also re-encoded the nature (<see cref="PackedNature"/>, see <see cref="QuetzalFormat"/>).
 /// </summary>
-internal readonly record struct QuetzalBoxFormat(int RecordSize, int BoxCount, int NicknameOffset, int PpOffset)
+internal readonly record struct QuetzalBoxFormat(int RecordSize, int BoxCount, int NicknameOffset, int PpOffset,
+    bool PackedNature = false)
 {
     public const int SlotsPerBox = 30;
 }
@@ -157,31 +158,80 @@ internal static class QuetzalFormat
     internal static int RecordOffset(QuetzalBoxFormat format, int box, int slot) =>
         RecordsOffset + (box * QuetzalBoxFormat.SlotsPerBox + slot) * format.RecordSize;
 
-    /// <summary>Identifies the PC record layout: exactly one candidate must validate every
-    /// non-empty record and hold at least one occupied one.</summary>
+    // ── Nature encodings ──
+    //
+    // Older builds keep the nature in bits 161-165 and leave bits 155-159 clear. Later ones
+    // (Quetzal 9.1 and the archive save's newest slot, which the game rewrote on load: every
+    // record's old nature n came back as 5n) store nature x 5 in a 7-bit value split around
+    // the female bit: its low 3 bits in 157-159, its high 4 in 161-164. Bit 165 is then a
+    // separate flag that is preserved untouched.
+    internal const int PlainNatureBit = 161;
+    internal const int PackedNatureLowBit = 157;
+    internal const int PackedNatureHighBit = 161;
+
+    /// <summary>A byte just past the 21-byte layout's last record: 0x40 in every packed-nature
+    /// sample and clear in every plain one. Consulted only when the records themselves fit
+    /// both nature encodings (an empty PC, or natures that read the same either way).</summary>
+    private const int PackedNatureMarkerOffset = 0xA943;
+    private const byte PackedNatureMarkerBit = 0x40;
+
+    internal static int PackedNatureValue(ReadOnlySpan<byte> record) =>
+        ReadField(record, PackedNatureLowBit, 3) | ReadField(record, PackedNatureHighBit, 4) << 3;
+
+    internal static void WritePackedNature(Span<byte> record, int nature)
+    {
+        var value = nature * 5;
+        WriteField(record, PackedNatureLowBit, 3, value & 7);
+        WriteField(record, PackedNatureHighBit, 4, value >> 3);
+    }
+
+    private static bool PlainNatureFits(ReadOnlySpan<byte> record) =>
+        ReadField(record, PackedNatureLowBit, 3) == 0 && ReadField(record, PlainNatureBit, 5) <= 24;
+
+    private static bool PackedNatureFits(ReadOnlySpan<byte> record) =>
+        PackedNatureValue(record) is var value && value % 5 == 0 && value / 5 <= 24;
+
+    /// <summary>Identifies the PC record layout. Each candidate stride must validate every
+    /// non-empty record under one nature encoding. When several do, they are told apart only
+    /// if they disagree about where the occupied records sit; when they agree (an empty PC,
+    /// or Pokémon only at the very start of box 1, where every stride reads the same bytes)
+    /// the 21-byte layout is used: it decodes those records identically and writes only the
+    /// bits every layout shares, so no edit can reach bytes a longer layout would own.</summary>
     internal static QuetzalBoxFormat? DetectBoxFormat(ReadOnlySpan<byte> data, int[] sections)
     {
-        QuetzalBoxFormat? found = null;
+        var markerByte = new byte[1];
+        ReadPc(data, sections, PackedNatureMarkerOffset, markerByte);
+        var marker = (markerByte[0] & PackedNatureMarkerBit) != 0;
+
+        var survivors = new List<(QuetzalBoxFormat Format, List<int> Occupied)>();
         Span<byte> record = stackalloc byte[38];
         foreach (var candidate in Candidates())
         {
             if (RecordsOffset + candidate.BoxCount * QuetzalBoxFormat.SlotsPerBox * candidate.RecordSize > PcLength)
                 continue;
-            var occupied = 0;
-            var valid = true;
+            var occupied = new List<int>();
+            bool valid = true, plain = true, packed = true;
             for (var slot = 0; slot < candidate.BoxCount * QuetzalBoxFormat.SlotsPerBox; slot++)
             {
                 var buffer = record[..candidate.RecordSize];
-                ReadPc(data, sections, RecordOffset(candidate, 0, 0) + slot * candidate.RecordSize, buffer);
+                var offset = slot * candidate.RecordSize;
+                ReadPc(data, sections, RecordsOffset + offset, buffer);
                 if (buffer.IndexOfAnyExcept((byte)0) < 0) continue;
                 if (!IsValidRecord(buffer)) { valid = false; break; }
-                occupied++;
+                plain &= PlainNatureFits(buffer);
+                packed &= PackedNatureFits(buffer);
+                if (!plain && !packed) { valid = false; break; }
+                occupied.Add(offset);
             }
-            if (!valid || occupied == 0) continue;
-            if (found is not null) return null; // ambiguous: never guess
-            found = candidate;
+            if (!valid) continue;
+            survivors.Add((candidate with { PackedNature = packed && (!plain || marker) }, occupied));
         }
-        return found;
+
+        if (survivors.Count == 0) return null;
+        if (survivors.Count == 1) return survivors[0].Format;
+        var first = survivors[0].Occupied;
+        if (survivors.Any(s => !s.Occupied.SequenceEqual(first))) return null; // never guess
+        return survivors.MinBy(s => s.Format.RecordSize).Format;
 
         static IEnumerable<QuetzalBoxFormat> Candidates()
         {
@@ -191,12 +241,13 @@ internal static class QuetzalFormat
         }
     }
 
+    /// <summary>The fields every layout shares. The nature is checked separately, since
+    /// its encoding depends on the build.</summary>
     private static bool IsValidRecord(ReadOnlySpan<byte> record)
     {
         var species = ReadField(record, 0, 11);
         if (species is < 1 or > MaxSpeciesId) return false;
         if (ReadField(record, 21, 17) > MaxExpField) return false;
-        if (ReadField(record, 161, 5) > 24) return false;
         if (ReadField(record, 166, 2) > 2) return false;
         for (var move = 0; move < 4; move++)
             if (ReadField(record, 48 + move * 10, 10) > MaxMoveId) return false;

@@ -44,7 +44,7 @@ public sealed class CompassSettingsTests
     [Fact]
     public void PreTwoOneCompassSavesAreLabeledButOfferNoSettings()
     {
-        // Ground truth from the owner's device: a pre-2.1 Compass save carries the
+        // Ground truth from a real device: a pre-2.1 Compass save carries the
         // all-versions TrainerSeed marker but none of the v2.1 setting blocks.
         var path = LocalArtifact("compass-pre21-main");
         if (path is null) return;

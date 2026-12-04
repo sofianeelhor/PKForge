@@ -123,6 +123,9 @@ public partial class SecondScreenState : ObservableObject
     /// <summary>The compare screen's payload: the side it has in focus, for the inspector. Its own
     /// field, so the Bank's <see cref="Inspected"/> is still there when the comparison closes.</summary>
     [ObservableProperty] private InspectorContent? _compared;
+
+    /// <summary>The achievements screen's payload: the badge under its cursor.</summary>
+    [ObservableProperty] private PKForge.Chrome.AchievementTile? _achievement;
 }
 
 /// <summary>What the inspector shows for a surface that drives it: the mon (null = empty slot),

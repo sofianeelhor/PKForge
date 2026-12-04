@@ -12,7 +12,7 @@ public static class WildsFarewell
     public static async Task<bool> RunAsync(Grid host, ParkWildFriend friend, Func<Task<bool>> release)
     {
         var confirmed = await PadMenu.ConfirmAsync(host, "Release to the Wilds?",
-            $"{friend.Name} leaves your {(string.IsNullOrEmpty(friend.Game) ? "box" : friend.Game)} for good and goes to live in the Wilds, the wild lands around the Poképark. It will remember you, and it may come back to visit.",
+            $"{friend.Name} leaves your {(string.IsNullOrEmpty(friend.Game) ? "box" : friend.Game)} for good. It may visit your Poképark.",
             "Release");
         if (!confirmed || !await release()) return false;
         var services = IPlatformApplication.Current?.Services;

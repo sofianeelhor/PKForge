@@ -167,6 +167,10 @@ public interface ISaveEngineSession : IDisposable
     /// <summary>Display name of a box (wallpaper names like HEAL, FOREST); "BOX" default.</summary>
     string GetBoxName(int box);
 
+    /// <summary>Whether <see cref="SwapBoxes"/> and <see cref="DeleteBox"/> work on this save;
+    /// most ROM hack sessions refuse them, and the box manager then offers neither.</summary>
+    bool CanArrangeBoxes => true;
+
     /// <summary>Swaps two boxes' entire contents (order management: box 1 with box 2).</summary>
     void SwapBoxes(int a, int b);
 
@@ -311,6 +315,9 @@ public interface ISaveEngineSession : IDisposable
     /// <summary>Awards every obtainable ribbon (see <see cref="GetObtainableRibbonMaxima"/>)
     /// in place. Returns how many ribbon values changed.</summary>
     int AwardAllObtainableRibbons(int box, int slot);
+    /// <summary>Removes every ribbon and mark the Pokémon's legality does not require (an event's
+    /// own ribbon stays), skipping read-only totals. Returns how many ribbon values changed.</summary>
+    int RemoveAllRibbons(int box, int slot) => 0;
 
     /// <summary>Whether offline legality analysis covers this save: stock engine formats
     /// yes; romhack sessions have no legality tables, so their surfaces skip the flows.</summary>
@@ -481,13 +488,16 @@ public sealed record PokerusInfo(
     int Strain,
     int Days);
 
-/// <summary>A format-supported ribbon, mark, or counted legacy ribbon.</summary>
+/// <summary>A format-supported ribbon, mark, or counted legacy ribbon. A read-only entry is a
+/// total the format derives from other ribbons (Gen 3's contest and battle memory counts): it is
+/// shown for information and never edited.</summary>
 public sealed record RibbonEntry(
     string Id,
     string Name,
     int Value,
     int MaxValue,
-    bool IsMark);
+    bool IsMark,
+    bool IsReadOnly = false);
 
 /// <summary>A Gen 8+ title selection. Choices contains only ribbons and marks the Pokémon owns.</summary>
 public sealed record AffixedRibbonInfo(
@@ -626,7 +636,9 @@ public sealed record EventGiftDetails
     public IReadOnlyList<EventGiftItem> Items { get; init; } = [];
 }
 
-/// <summary>What the user asked for; null fields mean "let the legalizer decide".</summary>
+/// <summary>What the user asked for; null fields mean "let the legalizer decide".
+/// <paramref name="Ivs"/> and <paramref name="AddRibbons"/> left null follow the app's
+/// generator settings (<see cref="IGenerationOwnershipSettings"/>).</summary>
 public sealed record GenerationRequest(
     int Species,
     int? Level,
@@ -636,7 +648,21 @@ public sealed record GenerationRequest(
     int? Ball,
     IReadOnlyList<int>? Moves,
     int Form = 0,
-    bool AllowUnsupportedSpecies = false);
+    bool AllowUnsupportedSpecies = false,
+    GeneratedIvMode? Ivs = null,
+    bool? AddRibbons = null);
+
+/// <summary>How a created Pokémon's IVs are chosen. Whatever the mode, an encounter that fixes
+/// its IVs, or guarantees some perfect ones, keeps them: the Pokémon always stays legal.</summary>
+public enum GeneratedIvMode
+{
+    /// <summary>31 everywhere the encounter allows it (Auto-Legality's default, as before).</summary>
+    Perfect,
+    /// <summary>Rolled at random within what the encounter allows.</summary>
+    Random,
+    /// <summary>As low as the encounter allows: 0, except the perfect IVs it guarantees.</summary>
+    LegalMinimum,
+}
 
 public sealed record GenerationOutcome(bool Success, string Message);
 
@@ -676,10 +702,17 @@ public sealed record TrainerStatsEdit(
     int? LeaguePoints = null,
     int? BlueberryPoints = null);
 
-/// <summary>App-owned generation preference consumed by the engine without depending on MAUI.</summary>
+/// <summary>App-owned generation preferences consumed by the engine without depending on MAUI.</summary>
 public interface IGenerationOwnershipSettings
 {
     bool UseCurrentTrainerForGeneration { get; }
+
+    /// <summary>ON (the default) lets the legalizer award every ribbon the Pokémon could have
+    /// earned; OFF keeps only the ribbons its legality requires (an event's own ribbon).</summary>
+    bool AddRibbonsToGenerated => true;
+
+    /// <summary>How created Pokémon get their IVs; perfect by default, as before.</summary>
+    GeneratedIvMode GeneratedIvs => GeneratedIvMode.Perfect;
 }
 
 public sealed record DexProgress(int Seen, int Caught, int Total);
@@ -792,14 +825,21 @@ public sealed record EntityDetail(
     int StatusCondition = 0,
     SpriteTraits Traits = default,
     string? AbilityName = null,
-    IReadOnlyList<string?>? MoveNames = null)
+    IReadOnlyList<string?>? MoveNames = null,
+    int StatusFormat = 3)
 {
+    // StatusFormat: the entity format (PKHeX's PKM.Format) that says how StatusCondition is
+    // encoded: a bitfield through Gen 4, a single status id from Gen 5 on. The ROM hack engines
+    // are all Gen 3/4 records, so the default fits them.
     // AbilityName / MoveNames: what a ROM hack engine calls an ability or move that has no
     // PKHeX id (Ability or MoveN is then 0), or one it cannot decode. Shown read-only in place
     // of the id's name; null where the id says it all.
 
     /// <summary>The sprite key (gender art, Alcremie sweet, cosplay via <see cref="Traits"/>).</summary>
     public SpriteLook Look => new(Species, Form, IsShiny, Traits);
+
+    /// <summary>The party status condition, decoded for <see cref="StatusFormat"/>.</summary>
+    public PartyStatus Status => PartyStatusCodec.Decode(StatusCondition, StatusFormat);
 }
 
 /// <summary>A partial entity mutation; only non-null fields are applied.</summary>

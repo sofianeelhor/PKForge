@@ -80,8 +80,8 @@ public static class UiTokens
     // ---- Worlds ----
     public static Color SummaryBg => Themed(As(Pksm.SummaryBg));
     public static readonly Color RibbonGold = As(Pksm.RibbonGold);
-    public static readonly Color GiftPink = As(Pksm.GiftPink);
-    public static readonly Color GiftPinkLight = As(Pksm.GiftPinkLight);
+    public static Color GiftPink => Themed(As(Pksm.GiftPink));
+    public static Color GiftPinkLight => Themed(As(Pksm.GiftPinkLight));
     public static readonly Color GiftRed = As(Pksm.GiftRed);
     public static Color BagNavy => Themed(As(Pksm.BagNavy));
     public static Color BagNavyDeep => Themed(As(Pksm.BagNavyDeep));
@@ -89,19 +89,23 @@ public static class UiTokens
     public static Color BagCyanEdge => Themed(As(Pksm.BagCyanEdge));
 
     // ---- Signal (functional, reserved) ----
-    public static readonly Color Green = As(Pksm.Legal);
-    public static readonly Color Yellow = As(Pksm.ShinyGold);
-    public static readonly Color Gold = As(Pksm.ShinyGold);   // shiny mark only
-    public static readonly Color RedOrange = As(Pksm.Illegal);
-    public static readonly Color Ok = Green;
-    public static readonly Color Warn = As(Pksm.ShinyGold);
-    public static readonly Color Bad = As(Pksm.Illegal);
+    // Deeper shades on a light theme (Pksm): themed like the chrome tokens.
+    public static Color Green => Themed(As(Pksm.Legal));
+    public static Color Yellow => Themed(As(Pksm.ShinyGold));
+    public static Color Gold => Themed(As(Pksm.ShinyGold));   // shiny mark only
+    public static Color RedOrange => Themed(As(Pksm.Illegal));
+    public static Color Ok => Green;
+    public static Color Warn => Themed(As(Pksm.ShinyGold));
+    public static Color Bad => Themed(As(Pksm.Illegal));
     public static Color DefaultAccent => Themed(Cyan);
 
     public static Color Bright => Themed(As(ColorTheme.Current.Bright));   // pure white chrome: titles, highlights
     public static Color WorldText => Themed(As(Pksm.Ink));
     public static Color WorldTextMuted => Themed(As(Pksm.InkSoft));
-    public static Color OnAccent => Themed(As(Pksm.LogoVoid));
+    public static Color OnAccent => Themed(As(Pksm.AccentInk));                 // ink on the accent (key discs)
+    public static Color OnVoid => Themed(As(Pksm.OnDark(Pksm.Ink)));            // ink on the void (pager keys, count plates)
+    public static Color OnVoidBright => Themed(As(Pksm.OnDark(ColorTheme.Current.Bright))); // the title bar's caption
+    public static Color DarkInk => Themed(As(Pksm.LogoVoid));                   // dark ink on a pale coloured fill
     public static Color Scrim => Themed(As(Pksm.LogoVoid).WithAlpha(0xCC / 255f));
 
     // ---- The designer's editor rows ----
@@ -117,8 +121,8 @@ public static class UiTokens
     public static SKColor SkInk => Pksm.Ink;
     public static SKColor SkMenuBlue => Pksm.StorageMenuBlue;
     public static SKColor SkFocusGold => Pksm.FocusBlue;
-    public static readonly SKColor SkShinyGold = Pksm.ShinyGold;
-    public static readonly SKColor SkCursorRed = Pksm.CursorRed;
+    public static SKColor SkShinyGold => Pksm.ShinyGold;
+    public static SKColor SkCursorRed => Pksm.CursorRed;
     public static SKColor SkDefaultAccent => Pksm.SelectBorder;
     public static SKColor SkLcdBg => Pksm.PaperShade;
     public static SKColor SkLcdText => Pksm.Ink;
@@ -148,6 +152,9 @@ public static class UiTokens
 
     public static Color PanelTop => Themed(As(PksmPaint.Lighter(Pksm.Paper, 0.05f)));       // faint top light
     public static Color PanelShadow => Themed(As(Pksm.LogoVoid));                            // hard pixel drop
+    public static Color DropShadow => Themed(As(ColorTheme.Current.Shadow));                 // a light theme's pale drop
+    /// <summary>The 1 dp drop under a label in <paramref name="ink"/>: the void, or pale under a light theme's dark ink.</summary>
+    public static Color TextShadow(Color ink) => As(Pksm.TextShadow(new SKColor((byte)(ink.Red * 255), (byte)(ink.Green * 255), (byte)(ink.Blue * 255)), Pksm.LogoVoid));
     public static Color StripTop => Themed(As(PksmPaint.Lighter(Pksm.HeaderBlue, 0.16f)));
     public static Color StripBottom => Themed(As(PksmPaint.Darker(Pksm.HeaderBlue, 0.1f)));
     public static Color ButtonTop => Themed(As(PksmPaint.Lighter(Pksm.LogoDeck, 0.04f)));
@@ -177,8 +184,9 @@ public static class UiTokens
     }
 
     /// <summary>Readable text colour for a signal used AS text on navy (chips become plain coloured text).</summary>
-    public static Color TextTone(Color signal) =>
-        signal.GetLuminosity() < 0.62f ? signal.WithLuminosity(0.66f) : signal;
+    public static Color TextTone(Color signal) => ColorTheme.Current.Light
+        ? signal.GetLuminosity() > 0.34f ? signal.WithLuminosity(0.3f) : signal   // on a light theme's pale panels
+        : signal.GetLuminosity() < 0.62f ? signal.WithLuminosity(0.66f) : signal;
 }
 
 /// <summary>The 18 Pokémon type colors (PKHeX type IDs 0–17), adaptive-theme source.</summary>
@@ -198,7 +206,7 @@ public static class TypePalette
     {
         var color = ForType(typeId);
         var luminance = 0.299f * color.Red + 0.587f * color.Green + 0.114f * color.Blue;
-        return luminance >= 0.58f ? UiTokens.OnAccent : Microsoft.Maui.Graphics.Colors.White;
+        return luminance >= 0.58f ? UiTokens.DarkInk : Microsoft.Maui.Graphics.Colors.White;
     }
 }
 

@@ -77,6 +77,47 @@ public sealed class AwardsEditingTests
         Assert.False(cleared.HasContestMemoryRibbon);
     }
 
+    /// <summary>
+    /// The 3.2.0 crash: removing ribbons from an Emerald Pokémon PKForge generated. Gen 3's
+    /// "memory" counts are totals of its contest and battle ribbons (get-only in PK3): they are
+    /// marked read-only, refused with a message instead of half-written, and "remove all" skips them.
+    /// </summary>
+    [Fact]
+    public void GeneratedEmeraldPokemonRefusesItsDerivedRibbonTotalsAndRemovesTheRest()
+    {
+        using var session = (SaveEngineSession)new SaveEngine().OpenBlankSession(3);
+        var outcome = new LegalizerService().Generate(session, 0, 0,
+            new GenerationRequest((int)Species.Zigzagoon, null, false, null, null, null, null));
+        Assert.True(outcome.Success, outcome.Message);
+
+        var ribbons = session.GetRibbons(0, 0);
+        var contest = Assert.Single(ribbons, r => r.Id == nameof(IRibbonSetMemory6.RibbonCountMemoryContest));
+        var battle = Assert.Single(ribbons, r => r.Id == nameof(IRibbonSetMemory6.RibbonCountMemoryBattle));
+        Assert.True(contest.IsReadOnly);
+        Assert.True(battle.IsReadOnly);
+        Assert.True(contest.Value > 0, "Auto-Legality awards the Hoenn contest ribbons");
+        Assert.DoesNotContain(ribbons, r => r.IsReadOnly && r.Id.StartsWith("RibbonCountG3", StringComparison.Ordinal));
+
+        // The refusal is clean: a clear exception, nothing written.
+        var before = session.ExportSlot(0, 0).Data;
+        var refused = Assert.Throws<InvalidOperationException>(() => session.SetRibbon(0, 0, contest.Id, 0));
+        Assert.Contains("change those instead", refused.Message);
+        Assert.Equal(before, session.ExportSlot(0, 0).Data);
+
+        // Each real ribbon can still be toggled off, which lowers the derived total.
+        session.SetRibbon(0, 0, "RibbonCountG3Cool", 0);
+        Assert.Equal(contest.Value - Assert.Single(ribbons, r => r.Id == "RibbonCountG3Cool").Value,
+            Assert.Single(session.GetRibbons(0, 0), r => r.Id == contest.Id).Value);
+
+        // "Remove all" never touches the totals, and the Pokémon stays legal.
+        var owned = session.GetRibbons(0, 0).Count(r => !r.IsReadOnly && r.Value > 0);
+        Assert.Equal(owned, session.RemoveAllRibbons(0, 0)); // the derived totals are not counted
+        var after = session.GetRibbons(0, 0);
+        Assert.DoesNotContain(after, r => r.Value > 0);
+        Assert.True(new LegalityAnalysis(session.SaveFile.GetBoxSlotAtIndex(0, 0)).Valid);
+        Assert.Equal(0, session.RemoveAllRibbons(0, 0));
+    }
+
     [Fact]
     public void AwardsSurviveAFullSaveWriteAndReopen()
     {

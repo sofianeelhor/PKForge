@@ -35,7 +35,7 @@ internal static class TypePlates
         var outline = size * 0.08f;
         foreach (var (dx, dy) in new[] { (-1, 0), (1, 0), (0, -1), (0, 1), (-1, -1), (1, 1), (-1, 1), (1, -1) })
             SummaryInk.Draw(c, text, r.MidX + dx * outline, baseline + dy * outline, size, Outline, align: SKTextAlign.Center);
-        SummaryInk.Draw(c, text, r.MidX, baseline, size, Pksm.Ink, align: SKTextAlign.Center);
+        SummaryInk.Draw(c, text, r.MidX, baseline, size, Pksm.OnDark(Pksm.Ink), align: SKTextAlign.Center);
     }
 
     /// <summary>A view that paints one type's plate; <see cref="Type"/> re-points it.</summary>

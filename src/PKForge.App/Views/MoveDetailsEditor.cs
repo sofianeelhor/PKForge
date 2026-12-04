@@ -47,10 +47,9 @@ public static class MoveDetailsEditor
             {
                 var badMoves = legality.Moves.Count(v => !v.Valid);
                 options.Add(new PadOption(SuggestMoves, Glyph: "●", Accent: UiTokens.Blueprint,
-                    Detail: badMoves > 0 ? $"A legal moveset for its level ({badMoves} move(s) not legal now)" : "A legal level-up moveset; preview first"));
+                    Detail: badMoves > 0 ? $"{badMoves} move(s) not legal now" : "A legal level-up moveset"));
                 if (details.SupportsRelearn)
-                    options.Add(new PadOption(SuggestRelearn, Glyph: "●", Accent: UiTokens.Blueprint,
-                        Detail: "The relearn moves its encounter expects; preview first"));
+                    options.Add(new PadOption(SuggestRelearn, Glyph: "●", Accent: UiTokens.Blueprint));
             }
 
             var choice = await EditorMenu.ShowAsync(host, "Move details", null, options.ToArray());
@@ -89,7 +88,7 @@ public static class MoveDetailsEditor
         var summary = facts is null ? null
             : $"{TypeFacts.Name(facts.Type)} · {TypeFacts.CategoryName(facts.Category)} · {InfoKit.MoveNumbers(facts with { PP = detail.MaxPP })}";
         var choice = await EditorMenu.ShowAsync(host, $"Move {index + 1} · {MoveName(data, detail.Move)}", summary,
-            new PadOption($"PP · {detail.PP}/{detail.MaxPP}", Detail: "Current PP left"),
+            new PadOption($"PP · {detail.PP}/{detail.MaxPP}"),
             new PadOption($"PP Ups · {detail.PPUps}/3", Detail: $"Max PP {detail.MaxPP}"),
             new PadOption("Restore PP", Detail: detail.PP == detail.MaxPP ? "Already full" : $"{detail.PP} → {detail.MaxPP}"));
         if (choice is null) return false;

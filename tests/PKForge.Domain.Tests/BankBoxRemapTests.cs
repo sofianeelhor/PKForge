@@ -55,6 +55,16 @@ public sealed class BankBoxRemapTests
         }
     }
 
+    [Fact]
+    public void BoxesSentToTheEndKeepTheirOrderAndTheOthersCloseUp()
+    {
+        Assert.Equal([0, 4, 1, 5, 2, 3], BankBoxRemap.ToEnd(6, [3, 1]).NewIndexOf);
+        Assert.True(BankBoxRemap.ToEnd(4, []).IsIdentity);
+        Assert.True(BankBoxRemap.ToEnd(3, [0, 1, 2]).IsIdentity);
+        BankBoxRemap.ToEnd(6, [3, 1]).Validate(6);
+        Assert.Throws<ArgumentOutOfRangeException>(() => BankBoxRemap.ToEnd(3, [3]));
+    }
+
     [Theory]
     [InlineData("color:3", "color:3")]
     [InlineData("art:box_wp01xy", "art:box_wp01xy")]

@@ -18,7 +18,7 @@ public sealed partial class HomePage : ContentPage, IPadHandler
     private int _shelfIndex = -1;
     private DsCard[] _cards = [];
     private readonly StatusToast _toast = new();
-    private int _zone;       // 0 = game shelf, 1 = the destination cards
+    private int _zone;       // 0 = game shelf, 1 = the destination cards, 2 = the Achievements button above the shelf
     private int _cardIndex;
     private PokeparkPage? _parkPage;
     private int _parkNavigationPending;
@@ -56,9 +56,12 @@ public sealed partial class HomePage : ContentPage, IPadHandler
         filterChip.GestureRecognizers.Add(filterTap);
         var headerRow = new Grid
         {
-            ColumnDefinitions = [new(GridLength.Star), new(GridLength.Auto)],
-            Children = { gamesLabel, filterChip },
+            ColumnSpacing = 10,
+            ColumnDefinitions = [new(GridLength.Star), new(GridLength.Auto), new(GridLength.Auto)],
+            Children = { gamesLabel, BuildAchievementsButton(), filterChip },
         };
+        Grid.SetColumn(_achievementsButton, 1);
+        Grid.SetColumn(filterChip, 2);
         _shelfItems = new HorizontalStackLayout
         {
             Spacing = 12,
@@ -98,14 +101,12 @@ public sealed partial class HomePage : ContentPage, IPadHandler
         var cards = new Grid
         {
             ColumnSpacing = 10,
-            ColumnDefinitions = [new(GridLength.Star), new(GridLength.Star), new(GridLength.Star), new(GridLength.Star), new(GridLength.Star), new(GridLength.Star)],
-            Children = { bank, saves, autopilot, park, events, settings },
         };
-        Grid.SetColumn(saves, 1);
-        Grid.SetColumn(autopilot, 2);
-        Grid.SetColumn(park, 3);
-        Grid.SetColumn(events, 4);
-        Grid.SetColumn(settings, 5);
+        for (var i = 0; i < _cards.Length; i++)
+        {
+            cards.ColumnDefinitions.Add(new(GridLength.Star));
+            cards.Add(_cards[i], i);
+        }
 
         var body = new Grid
         {
@@ -115,7 +116,7 @@ public sealed partial class HomePage : ContentPage, IPadHandler
             Children = { shelfArea, cards },
         };
         Grid.SetRow(cards, 1);
-        var bodyHost = new Grid { Children = { DsChrome.GridBackground(), body } };
+        var bodyHost = new Grid { Children = { DsChrome.GridBackground(scene: true), body } };
 
         var footer = DsChrome.Footer(
             ("A", "Open", () => OnPadButton(PadButton.A)),
@@ -251,6 +252,18 @@ public sealed partial class HomePage : ContentPage, IPadHandler
     /// <summary>Done once Home has shown the first time: a widget tap at a cold start waits for it.</summary>
     internal Task Appeared => _appeared.Task;
 
+    /// <summary>
+    /// Lets go of the shelf once another Home took this one's place (a color scheme change, or
+    /// the app left with B and opened again). The list outlives the page: a closed Home still
+    /// building cartridges for it fails in its dead window and leaves the new shelf empty.
+    /// </summary>
+    internal void Retire()
+    {
+        try { BindableLayout.SetItemsSource(_shelfItems, null); }
+        catch (Exception error) { AppLog.Error("home", "The closed Home's shelf did not clear", error); }
+        _shelfTileFits.Clear();
+    }
+
     /// <summary>A short line in Home's toast (a widget's target that is gone, say).</summary>
     internal void Notice(string text) => _toast.Show(text);
 
@@ -284,8 +297,16 @@ public sealed partial class HomePage : ContentPage, IPadHandler
             // coming back to Home (from the boxes, the Bank, the park) is neither.
             IPlatformApplication.Current?.Services.GetService<PkforgeFolder>()?.Start(syncNow: !_folderSyncedThisLaunch);
             _folderSyncedThisLaunch = true;
+            // The achievements wake 5 s later, in the background: Home's first frame never waits for them.
+            if (AchievementService.Current is { } achievements)
+            {
+                AchievementNotices.Attach(achievements);
+                achievements.Store.Changed += CountAchievements;
+                achievements.Start();
+            }
+            CountAchievements();
         }
-        _zone = 0;
+        FocusAchievements(false);
         ClearCardFocus();
         IPlatformApplication.Current?.Services.GetService<GamepadRouter>()?.Push(this);
         // Scan once per launch; coming back from the box must not trigger a re-walk.
@@ -337,15 +358,15 @@ public sealed partial class HomePage : ContentPage, IPadHandler
                 // First run plays like a Pokémon intro: a professor-style dialogue, then the choices.
                 await DialogueBox.ShowSequenceAsync(_hostGrid,
                     "Hello! Welcome to PKForge!",
-                    "This is a place where your Pokémon from every game can live together, safely.",
+                    "Here, your Pokémon from every game live together.",
                     "I can edit them, keep them in the Bank, and make sure each one is legal.",
-                    "And every change is backed up before it is written, so nothing is ever lost.",
+                    "And every change is backed up before it is written.",
                     "Now then... let's find your games!");
 
                 var choice = await PadMenu.ShowAsync(_hostGrid, "Get started", null,
-                    new PadOption("Link an emulator", IconPath: "link", Detail: "Where its games keep their saves."),
-                    new PadOption("Open a single save file", IconPath: "file", Detail: "One file instead of a whole folder."),
-                    new PadOption($"Download the sprite pack ({SpritePackDownloader.SizeHint})", IconPath: "download", Detail: "Animated sprites, HOME pictures and item icons, to use offline."),
+                    new PadOption("Link an emulator", IconPath: "link"),
+                    new PadOption("Open a single save file", IconPath: "file"),
+                    new PadOption($"Download the sprite pack ({SpritePackDownloader.SizeHint})", IconPath: "download"),
                     new PadOption("Maybe later", IconPath: "close"));
                 switch (choice)
                 {
@@ -376,6 +397,7 @@ public sealed partial class HomePage : ContentPage, IPadHandler
         if (_eventsSubscribed)
         {
             App.Resumed -= OnAppResumed;
+            if (AchievementService.Current is { } achievements) achievements.Store.Changed -= CountAchievements;
             _viewModel.LinkReported -= OnLinkReported;
             _viewModel.NoticeRaised -= _toast.Show;
             _viewModel.PropertyChanged -= OnViewModelChanged;
@@ -404,6 +426,10 @@ public sealed partial class HomePage : ContentPage, IPadHandler
         {
             case PadButton.Down when _zone == 0: _zone = 1; return FocusCard(0);
             case PadButton.Up when _zone == 1: _zone = 0; ClearCardFocus(); return true;
+            case PadButton.Up when _zone == 0: FocusAchievements(true); return true;
+            case PadButton.Down when _zone == 2: FocusAchievements(false); return true;
+            case PadButton.Left or PadButton.Right or PadButton.Up when _zone == 2: return true;
+            case PadButton.A when _zone == 2: _ = ShowAchievementsAsync(); return true;
             // Below the cards: the status line's facts, each leading to its place.
             case PadButton.Left: return _zone == 0 ? MoveShelf(-1) : FocusCard(_cardIndex - 1);
             case PadButton.Right: return _zone == 0 ? MoveShelf(1) : FocusCard(_cardIndex + 1);
@@ -476,10 +502,10 @@ public sealed partial class HomePage : ContentPage, IPadHandler
         (string Key, PadOption Option)[] filters =
         [
             ("all", new PadOption("All games", IconPath: "all")),
-            ("release", new PadOption("Release order", IconPath: "calendar", Detail: "Every game, from the oldest release to the newest.")),
+            ("release", new PadOption("Release order", IconPath: "calendar")),
             ("az", new PadOption("Alphabetical (A-Z)", IconPath: "alpha")),
-            ("vanilla", new PadOption("Official games", IconPath: "game", Detail: "Retail cartridges only, no ROM hacks.")),
-            ("hacks", new PadOption("ROM hacks", IconPath: "patch", Detail: "Saves you marked as a ROM hack, and CFRU hacks like Unbound or Radical Red.")),
+            ("vanilla", new PadOption("Official games", IconPath: "game")),
+            ("hacks", new PadOption("ROM hacks", IconPath: "patch")),
             ("gb", new PadOption("Game Boy & Color (Gen I-II)", IconPath: "platform-gb")),
             ("gbmono", new PadOption("Game Boy (Gen I)", IconPath: "platform-gb")),
             ("gbc", new PadOption("Game Boy Color (Gen II)", IconPath: "platform-gb")),
@@ -515,7 +541,7 @@ public sealed partial class HomePage : ContentPage, IPadHandler
     /// <summary>Long-press / B: the save's identity menu ("Open save" first); a shared cartridge picks the save first.</summary>
     private async Task ShowSaveMenuAsync(SaveCard card)
     {
-        var save = await ChooseSaveAsync(card, "Choose the save to rename, recolor or identify.");
+        var save = await ChooseSaveAsync(card, "");
         if (save is null) return;
         if (await SaveIdentitySheet.ShowAsync(_hostGrid, _viewModel, save))
             await OpenSaveAsync(save);
@@ -544,8 +570,8 @@ public sealed partial class HomePage : ContentPage, IPadHandler
             .Append(new PadOption(later, IconPath: "close")).ToArray();
         // The file's own name ("… Blue Version (USA).sav") puts the cursor on its edition.
         var named = SaveIdentityRules.EditionFromFileName(editions, save.FileName);
-        var message = "These versions write the same save file, so PKForge cannot tell them apart. " +
-            "Pick yours once; you can change it later from the save's menu (long-press).";
+        var message = "These versions write the same save file. " +
+            "You can change it later by holding the save.";
         if (named >= 0)
             message = $"The file name says {editions[named].Label}. " + message;
         else if (guess.Family == SaveLayoutFamily.RedBlue && SaveIdentityRules.FileNameSaysYellow(save.FileName))
@@ -572,7 +598,7 @@ public sealed partial class HomePage : ContentPage, IPadHandler
     {
         while (true)
         {
-            var platform = await PadMenu.ShowAsync(_hostGrid, "Link a storage unit", "Choose a platform to see its emulators.",
+            var platform = await PadMenu.ShowAsync(_hostGrid, "Link a storage unit", null,
                 new PadOption("Game Boy / Game Boy Color", IconPath: "platform-gb"),
                 new PadOption("Game Boy Advance", IconPath: "platform-gba"),
                 new PadOption("Nintendo DS", IconPath: "platform-ds"),
@@ -628,7 +654,7 @@ public sealed partial class HomePage : ContentPage, IPadHandler
                 "My Boy!" => "Save in game and close My Boy!. Select its MyBoy folder on internal storage, or its save folder (MyBoy/save by default, or the save path set in My Boy!'s settings) containing .sav battery saves. Save states (.sgm) are not supported. Restart the game normally after editing.",
                 "My OldBoy!" => "Save in game and close My OldBoy!. Select its MyOldBoy folder on internal storage, or its save folder (MyOldBoy/save by default, or the save path set in My OldBoy!'s settings) containing .sav battery saves. Save states are not supported. Restart the game normally after editing.",
                 "PokeDaisy" => "Save in game and close PokeDaisy. Select the save folder you chose in its setup (its own folder, or the RetroArch or mGBA folder it shares) containing .sav or .srm saves. Restart the game normally after editing.",
-                "Afterplay" => "Afterplay keeps its saves inside the app and its cloud, where Android gives no folder access. In Afterplay, export the game's in-game save (not a save state) to your storage, then pick that file here. After editing, import it back into Afterplay and restart the game normally.",
+                "Afterplay" => "In Afterplay, export the game's in-game save (not a save state) to your storage, then pick that file here. After editing, import it back into Afterplay and restart the game normally.",
                 "Azahar / Lime3DS" => "Save in game and close the emulator. Select the user folder you chose in its setup (the one containing sdmc); sdmc, Nintendo 3DS or a folder above the user folder also work. Restart the game normally after editing.",
                 "Citra MMJ" => "Save in game and close Citra MMJ. In the file picker open the Citra MMJ entry (or Android/data/org.citra.emu/files) and select citra-emu, or /citra-emu on older Android. Restart the game normally after editing.",
                 "Eden" => "Save in game and close the emulator. Select its files root containing the emulated storage. Restart the game normally after editing.",
@@ -636,7 +662,7 @@ public sealed partial class HomePage : ContentPage, IPadHandler
                 _ => "Save in game and close the emulator. Select its saves folder (or the folder containing your battery saves). Save states are not supported. Restart the game normally after editing.",
             };
             var proceed = await PadMenu.ShowAsync(_hostGrid, $"Link {choice}",
-                guidance + " If Android does not offer access to the folder, use Single save file with an exported save.",
+                guidance + " If Android hides the folder, export the save and use Open a save file.",
                 choice == "Afterplay" ? new PadOption("Choose file", IconPath: "file") : new PadOption("Choose folder", IconPath: "folder"),
                 new PadOption("Back", IconPath: "back"));
             if (proceed == "Choose file") { await LinkFileAsync(); return; }
@@ -685,7 +711,7 @@ public sealed partial class HomePage : ContentPage, IPadHandler
                 new(GamesSection, IconPath: "link", Detail: hidden > 0
                     ? $"Emulators, files, {hidden} hidden {(hidden == 1 ? "save" : "saves")}"
                     : "Emulators, files, rescan"),
-                new(LookSection, IconPath: "palette", Detail: "Colors, animations, music"),
+                new(LookSection, IconPath: "palette", Detail: "Colors, animations, music, cries"),
                 // Its own row, one press from Home: the widgets live outside PKForge, so nothing inside points at them.
                 new(WidgetsSection, IconPath: "park", Detail: "Living park, Pokéwalker, partner, egg"),
                 new(EditingSection, IconPath: "history", Detail: "Restore points and modes"),
@@ -710,7 +736,7 @@ public sealed partial class HomePage : ContentPage, IPadHandler
 
     private async Task<bool> QuitAsync()
     {
-        if (await PadMenu.ConfirmAsync(_hostGrid, "Quit PKForge?", "Unsaved edits in open menus are already backed up per write.", "Quit"))
+        if (await PadMenu.ConfirmAsync(_hostGrid, "Quit PKForge?", null, "Quit"))
             Microsoft.Maui.Controls.Application.Current?.Quit();
         return true;
     }
@@ -739,31 +765,34 @@ public sealed partial class HomePage : ContentPage, IPadHandler
         var hidden = _viewModel.HiddenSaves.Count;
         var rows = new List<(PadOption, Func<Task<bool>>)>
         {
-            (new("Link an emulator", IconPath: "link", Detail: "Where its games keep their saves."), Leave(ShowLinkMenuAsync)),
-            (new("Manage linked storage", IconPath: "sdcard", Detail: "Unlink; nothing is deleted."), Stay(ShowManageLinkedStorageAsync)),
-            (new("Open a save file", IconPath: "file", Detail: "One file instead of a whole folder."), Leave(LinkFileAsync)),
+            (new("Link an emulator", IconPath: "link"), Leave(ShowLinkMenuAsync)),
+            (new("Manage linked storage", IconPath: "sdcard"), Stay(ShowManageLinkedStorageAsync)),
+            (new("Open a save file", IconPath: "file"), Leave(LinkFileAsync)),
         };
         if (hidden > 0)
-            rows.Add((new($"Hidden saves ({hidden})", IconPath: "show", Detail: "Ones you hid, and backup copies."), Stay(ShowHiddenSavesAsync)));
+            rows.Add((new($"Hidden saves ({hidden})", IconPath: "show"), Stay(ShowHiddenSavesAsync)));
         var relink = AppDataTransfer.ToRelink.Count;
         if (relink > 0)
-            rows.Insert(1, (new($"Folders to link again ({relink})", IconPath: "unlink", Detail: "Linked on your other device."), Stay(ShowFoldersToRelinkAsync)));
+            rows.Insert(1, (new($"Folders to link again ({relink})", IconPath: "unlink"), Stay(ShowFoldersToRelinkAsync)));
         rows.Add(PkforgeFolderRow());
-        rows.Add((new("Rescan games", IconPath: "refresh", Detail: "Look through linked folders again."), Leave(RescanFromSettingsAsync)));
-        rows.Add((new("Scan report", IconPath: "report", Detail: "What the last scan found, to send us."), Stay(ShowScanReportAsync)));
+        rows.Add((new("Rescan games", IconPath: "refresh"), Leave(RescanFromSettingsAsync)));
+        rows.Add((new("Scan report", IconPath: "report", Detail: "To send us when a save is missing."), Stay(ShowScanReportAsync)));
         return [.. rows];
     });
 
     private Task<bool> ShowLookSettingsAsync() => ShowSectionAsync(LookSection, () =>
     [
-        (new($"Color scheme: {PKForge.Chrome.ColorTheme.Current.Name}", IconPath: "palette", Detail: "The default blues, or one theme per type."), ShowColorSchemeAsync),
-        (new($"Box background: {BoxBackground.Name(BoxBackground.Style)}", IconPath: "box", Detail: "How the game's wallpapers are shown."), Stay(ShowBoxBackgroundAsync)),
+        (new($"Color scheme: {PKForge.Chrome.ColorTheme.Current.Name}", IconPath: "palette"), ShowColorSchemeAsync),
+        (new($"Box background: {BoxBackground.Name(BoxBackground.Style)}", IconPath: "box"), Stay(ShowBoxBackgroundAsync)),
         (new($"Animations: {MotionSetting.Name(MotionSetting.Level)}", IconPath: "gears", Detail: MotionSetting.Describe(MotionSetting.Level)), Stay(CycleMotionAsync)),
         (new($"UI scale: {UiScaleSetting.Name(UiScaleSetting.Percent)}", IconPath: "compact", Detail: UiScaleSetting.Describe(UiScaleSetting.Percent)), Stay(CycleUiScaleAsync)),
-        (new(SecondScreenMode.UserOff ? "Second screen: OFF" : "Second screen: ON", IconPath: "compact", Detail: "OFF leaves the other screen free, for an emulator."), Stay(ToggleSecondScreenAsync)),
-        (new($"Sprite packs (full pack {SpritePackDownloader.SizeHint})", IconPath: "download", Detail: "Download, resume or delete each pack."), Leave(() => DownloadSpritePackAsync(start: false))),
-        (new("Music", IconPath: "music", Detail: "Play your own audio files in the background."), Stay(ShowMusicAsync)),
-        (new("Home-screen widgets", IconPath: "park", Detail: "Living park, Pokéwalker, partner and egg."), Stay(() => WidgetMenu.ShowAsync(_hostGrid, HomeWidgetTab.Pokepark))),
+        (new(SecondScreenMode.UserOff ? "Second screen: OFF" : "Second screen: ON", IconPath: "compact", Detail: "OFF leaves it free for an emulator."), Stay(ToggleSecondScreenAsync)),
+        (new($"Sprite packs (full pack {SpritePackDownloader.SizeHint})", IconPath: "download"), Leave(() => DownloadSpritePackAsync(start: false))),
+        (new("Music", IconPath: "music", Detail: "From your own audio files."), Stay(ShowMusicAsync)),
+        (new($"Pokémon cries: {CryMenu.Describe(IPlatformApplication.Current!.Services.GetRequiredService<CryService>())}", IconPath: "pokedex"), Stay(() => CryMenu.ShowAsync(_hostGrid, text => _viewModel.Status = text))),
+        (new($"Achievement sound: {(GameSound.Achievement.IsOn ? "ON" : "OFF")}", IconPath: "achievements"), Stay(() => ToggleSoundAsync(GameSound.Achievement))),
+        (new($"Evolution sound: {(GameSound.Evolution.IsOn ? "ON" : "OFF")}", IconPath: "evolve"), Stay(() => ToggleSoundAsync(GameSound.Evolution))),
+        (new("Home-screen widgets", IconPath: "park"), Stay(() => WidgetMenu.ShowAsync(_hostGrid, HomeWidgetTab.Pokepark))),
     ]);
 
     /// <summary>
@@ -790,19 +819,35 @@ public sealed partial class HomePage : ContentPage, IPadHandler
         var trainerProfiles = IPlatformApplication.Current!.Services.GetRequiredService<TrainerProfileStore>();
         return
         [
-            (new("Restore points", IconPath: "history", Detail: "Put a save back as it was before a change."), Leave(() => PushAsync<BackupHistoryPage>())),
-            (new(Services.HardcoreMode.IsOn ? "Hardcore mode: ON" : "Hardcore mode: OFF", IconPath: "hardcore", Detail: "ON allows moves only: no edits, new Pokémon or copies."), Stay(ToggleHardcoreAsync)),
-            (new(Services.HaXMode.IsOn ? "HaX mode: ON" : "HaX mode: OFF", IconPath: "hax", Detail: "ON lets pickers offer any option, even illegal ones."), Stay(ToggleHaXAsync)),
+            (new("Restore points", IconPath: "history", Detail: "Undo a change to a save."), Leave(() => PushAsync<BackupHistoryPage>())),
+            (new(Services.HardcoreMode.IsOn ? "Hardcore mode: ON" : "Hardcore mode: OFF", IconPath: "hardcore", Detail: "No edits, new Pokémon or copies."), Stay(ToggleHardcoreAsync)),
+            (new(Services.HaXMode.IsOn ? "HaX mode: ON" : "HaX mode: OFF", IconPath: "hax", Detail: "Allows illegal options."), Stay(ToggleHaXAsync)),
             (new(Services.PokemonHistorySetting.IsOn ? "Pokémon History: ON" : "Pokémon History: OFF", IconPath: "history",
-                Detail: "ON returns a Pokémon's old data when it comes back."), Stay(TogglePokemonHistoryAsync)),
+                Detail: "A Pokémon back from an older game regains what it lost there."), Stay(TogglePokemonHistoryAsync)),
             (new(trainerProfiles.UseCurrentTrainerForGeneration ? "Generated Pokémon obey trainer: ON" : "Generated Pokémon obey trainer: OFF", IconPath: "profile",
-                Detail: "ON gives new Pokémon the open save's trainer."), Stay(() =>
+                Detail: "New Pokémon belong to the open save's trainer."), Stay(() =>
             {
                 trainerProfiles.SetUseCurrentTrainerForGeneration(!trainerProfiles.UseCurrentTrainerForGeneration);
                 return Task.CompletedTask;
             })),
-            (new("Export all PKForge data", IconPath: "export", Detail: "Everything PKForge keeps, in one .zip for another device."), Stay(ExportAllDataAsync)),
-            (new("Import PKForge data", IconPath: "import", Detail: "Adds an exported .zip. Nothing here is lost."), Stay(ImportDataAsync)),
+            (new(trainerProfiles.AddRibbonsToGenerated ? "Generated Pokémon get ribbons: ON" : "Generated Pokémon get ribbons: OFF", IconPath: "ribbons",
+                Detail: "An event Pokémon always keeps its own."), Stay(() =>
+            {
+                trainerProfiles.SetAddRibbonsToGenerated(!trainerProfiles.AddRibbonsToGenerated);
+                return Task.CompletedTask;
+            })),
+            (new($"Generated IVs: {TrainerProfileStore.IvLabel(trainerProfiles.GeneratedIvs)}", IconPath: "stats"), Stay(() =>
+            {
+                trainerProfiles.SetGeneratedIvs(trainerProfiles.GeneratedIvs switch
+                {
+                    GeneratedIvMode.Perfect => GeneratedIvMode.Random,
+                    GeneratedIvMode.Random => GeneratedIvMode.LegalMinimum,
+                    _ => GeneratedIvMode.Perfect,
+                });
+                return Task.CompletedTask;
+            })),
+            (new("Export all PKForge data", IconPath: "export", Detail: "One .zip, for another device."), Stay(ExportAllDataAsync)),
+            (new("Import PKForge data", IconPath: "import", Detail: "Added to what is here."), Stay(ImportDataAsync)),
         ];
     });
 
@@ -870,7 +915,8 @@ public sealed partial class HomePage : ContentPage, IPadHandler
                 AppDataTransfer.WriteSafetyArchive();
                 var restored = PKForge.Infrastructure.DataArchive.Restore(archive, FileSystem.AppDataDirectory, bank,
                     services.GetRequiredService<ISaveIdentityStore>(), services.GetRequiredService<InjectedGiftHistory>(),
-                    BankBoxDecor.Names, BankBoxDecor.Wallpapers, services.GetService<PKForge.Infrastructure.ItemBankStore>());
+                    BankBoxDecor.Names, BankBoxDecor.Wallpapers, services.GetService<PKForge.Infrastructure.ItemBankStore>(),
+                    services.GetService<PKForge.Infrastructure.NationalDexStore>(), services.GetService<PKForge.Infrastructure.AchievementStore>());
                 AppDataTransfer.ApplyPreferences(archive.Preferences);
                 AppDataTransfer.SetToRelink(preview.ToRelink);
                 return restored;
@@ -913,7 +959,7 @@ public sealed partial class HomePage : ContentPage, IPadHandler
     [
         (new("About PKForge", IconPath: "info"), Stay(() => AboutPopup.ShowAsync(_hostGrid))),
         (new("Check for update", IconPath: "update"), Stay(() => CheckForUpdateAsync(automatic: false))),
-        (new("Share logs", IconPath: "export", Detail: "Crash reports and recent activity, to send us."), Leave(ShareLogsAsync)),
+        (new("Share logs", IconPath: "export", Detail: "To send us after a problem."), Leave(ShareLogsAsync)),
     ]);
 
     private Task CycleMotionAsync()
@@ -945,7 +991,7 @@ public sealed partial class HomePage : ContentPage, IPadHandler
         if (_viewModel.IsBusy && !_viewModel.ReleaseIfStuck())
         {
             await PadMenu.ShowAsync(_hostGrid, "Still busy",
-                $"PKForge is still busy with {_viewModel.BusyWith}. Try again in a moment; if it stays stuck, close and reopen PKForge.", "OK");
+                $"PKForge is busy with {_viewModel.BusyWith}. If it stays stuck, close and reopen PKForge.", "OK");
             return;
         }
         // Called directly: the command refuses to start while an older run it owns is still pending.
@@ -958,6 +1004,14 @@ public sealed partial class HomePage : ContentPage, IPadHandler
         if (action != "Copy report") return;
         await Clipboard.Default.SetTextAsync(_viewModel.ScanReport);
         _viewModel.Status = "Scan report copied.";
+    }
+
+    /// <summary>Turning it on plays it once: the player hears what they chose.</summary>
+    private static Task ToggleSoundAsync(GameSound sound)
+    {
+        sound.IsOn = !sound.IsOn;
+        _ = sound.PlayAsync();
+        return Task.CompletedTask;
     }
 
     private async Task ToggleSecondScreenAsync()
@@ -984,14 +1038,14 @@ public sealed partial class HomePage : ContentPage, IPadHandler
         if (Services.PokemonHistorySetting.IsOn)
         {
             Services.PokemonHistorySetting.Set(false);
-            _viewModel.Status = "What Pokémon History remembered is kept for next time.";
+            _viewModel.Status = "What it remembered is kept.";
             return;
         }
         var on = await PadMenu.ConfirmAsync(_hostGrid, "Turn on Pokémon History?",
-            "An older game cannot hold everything a newer one gives a Pokémon (a Hidden Ability, ribbons, where it was met). " +
-            "With Pokémon History on, PKForge keeps the exact copy a Pokémon had in each game it leaves. When it comes back, " +
-            "that copy returns with everything it did since (levels, moves, EVs, evolution), and the transfer preview says what came back.\n\n" +
-            "It only gives a Pokémon its own data back, so Hardcore mode keeps it.", "Turn on");
+            "An older game can't hold everything a Pokémon has, like a Hidden Ability or ribbons. " +
+            "With Pokémon History on, the Pokémon gets it all back when it returns, " +
+            "and keeps the levels, moves and EVs it gained.",
+            "Turn on");
         if (on) Services.PokemonHistorySetting.Set(true);
     }
 
@@ -1002,9 +1056,9 @@ public sealed partial class HomePage : ContentPage, IPadHandler
             Services.HaXMode.Set(false);
             return;
         }
-        var on = await PadMenu.ConfirmAsync(_hostGrid, "Turn on hax mode?",
-            "Pickers will offer every option instead of the legal subset (any ability on any mon). " +
-            "Use at your own risk: mons edited this way will show as illegal.", "Turn on");
+        var on = await PadMenu.ConfirmAsync(_hostGrid, "Turn on HaX mode?",
+            "You can give a Pokémon anything, like any Ability. " +
+            "It will show as illegal.", "Turn on");
         if (on) Services.HaXMode.Set(true);
     }
 
@@ -1027,8 +1081,8 @@ public sealed partial class HomePage : ContentPage, IPadHandler
             var copies = hidden.Count(s => s.IsCopy);
             var save = await SavePickerSheet.ChooseFromTileAsync(_hostGrid, hidden, "Hidden saves",
                 copies == 0
-                    ? "Pick a save to show it on Home and in save pickers again."
-                    : $"Pick a save to show it on Home and in save pickers again. {copies} of these {(copies == 1 ? "is a backup copy" : "are backup copies")} found in a backup or hidden folder.",
+                    ? "Pick a save to show it again."
+                    : $"Pick a save to show it again. {copies} of these {(copies == 1 ? "is a backup copy" : "are backup copies")} found in a backup or hidden folder.",
                 allowSingle: true);
             if (save is null) return;
             var current = _viewModel.Identities.Get(save.DocumentId) ?? new SaveIdentity(save.DocumentId);
@@ -1066,21 +1120,21 @@ public sealed partial class HomePage : ContentPage, IPadHandler
             .Select(root => new PadOption(root.Kind == EmulatorKind.LinkedFile
                 ? $"Forget linked file · {root.DisplayName}"
                 : $"Unlink {SaveDescriptions.EmulatorName(root.Kind)} · {root.DisplayName}", IconPath: IconFor(root.Kind)))
-            .Append(new PadOption("Unlink all storage units", IconPath: "unlink", Detail: "Your files stay on the device."))
+            .Append(new PadOption("Unlink all storage units", IconPath: "unlink"))
             .Append(new PadOption("Cancel", IconPath: "close"))
             .ToArray();
-        var choice = await PadMenu.ShowAsync(_hostGrid, "Linked storage", "Remove a linked emulator folder or save file without resetting the app.", options);
+        var choice = await PadMenu.ShowAsync(_hostGrid, "Linked storage", "Your files stay on the device.", options);
         if (choice is null or "Cancel") return;
 
         var store = IPlatformApplication.Current!.Services.GetRequiredService<IWatchedRootStore>();
         if (choice == "Unlink all storage units")
         {
             var confirmedAll = await PadMenu.ConfirmAsync(_hostGrid, "Unlink all storage?",
-                "Every linked emulator folder will be removed from PKForge. Your files stay on the device.", "Unlink all");
+                "Your files stay on the device.", "Unlink all");
             if (!confirmedAll) return;
             foreach (var root in roots)
                 store.RemoveRoot(root);
-            _viewModel.Status = "All linked storage units removed.";
+            _viewModel.Status = "All storage unlinked.";
         }
         else
         {
@@ -1088,7 +1142,7 @@ public sealed partial class HomePage : ContentPage, IPadHandler
             if (index < 0 || index >= roots.Count) return;
             var root = roots[index];
             var confirmed = await PadMenu.ConfirmAsync(_hostGrid, "Unlink storage?",
-                $"Remove {SaveDescriptions.EmulatorName(root.Kind)} · {root.DisplayName} from PKForge? Your files stay on the device.", "Unlink");
+                $"{SaveDescriptions.EmulatorName(root.Kind)} · {root.DisplayName}. Your files stay on the device.", "Unlink");
             if (!confirmed) return;
             store.RemoveRoot(root);
             _viewModel.Status = $"{SaveDescriptions.EmulatorName(root.Kind)} unlinked.";
@@ -1128,7 +1182,7 @@ public sealed partial class HomePage : ContentPage, IPadHandler
             return;
 
         var choice = await DialogueChoiceBox.ShowAsync(_hostGrid,
-            $"A new version of PKForge is available! Version {update.Version} is ready to install. Would you like to update now?",
+            $"PKForge {update.Version} is available. Update now?",
             "YES", "NO", "DON'T REMIND ME");
         switch (choice)
         {
@@ -1140,7 +1194,7 @@ public sealed partial class HomePage : ContentPage, IPadHandler
                 break;
             case "DON'T REMIND ME":
                 service.DontRemindMe(update);
-                _viewModel.Status = $"I won't remind you about version {update.Version} again.";
+                _viewModel.Status = $"Version {update.Version} is skipped.";
                 break;
         }
     }
@@ -1149,7 +1203,7 @@ public sealed partial class HomePage : ContentPage, IPadHandler
     {
         var service = IPlatformApplication.Current!.Services.GetRequiredService<AppUpdateService>();
         var overlay = LoadingOverlay.Show(_hostGrid, "Downloading the update!",
-            $"PKForge {update.Version} is on its way. Android will confirm the installation.");
+            $"Downloading PKForge {update.Version}. Android will ask you to confirm.");
         AppUpdateInstallResult result;
         try
         {
@@ -1169,7 +1223,7 @@ public sealed partial class HomePage : ContentPage, IPadHandler
             Android.Util.Log.Error("PKForgeUpdate", $"Download/install failed: {error}");
             _viewModel.Status = $"Update failed. {Domain.ErrorText.Plain(error)}";
             var openRelease = await PadMenu.ConfirmAsync(_hostGrid, "Open the release page?",
-                "The in-app installer could not finish. The GitHub release page has the same APK.", "Open");
+                "The update could not be installed. You can get it from the GitHub release page.", "Open");
             if (openRelease)
                 await Launcher.OpenAsync(update.ReleaseUrl);
             return;
@@ -1199,7 +1253,7 @@ public sealed partial class HomePage : ContentPage, IPadHandler
             case AppUpdateInstallResult.InstallPermissionRequired:
                 _pendingAuthorizedUpdate = update;
                 var permissionChoice = await DialogueChoiceBox.ShowAsync(_hostGrid,
-                    "Android needs permission to install PKForge updates. Allow install unknown apps for PKForge, then check again?",
+                    "Allow PKForge to install unknown apps in Android's settings, then check again.",
                     "OPEN SETTINGS", "NOT NOW");
                 if (permissionChoice == "OPEN SETTINGS")
                     AppUpdateService.OpenInstallPermissionSettings();
@@ -1211,7 +1265,7 @@ public sealed partial class HomePage : ContentPage, IPadHandler
     {
         _viewModel.Status = $"Update failed: {reason}";
         var openRelease = await PadMenu.ConfirmAsync(_hostGrid, "Open the release page?",
-            $"Android did not install the update ({reason}). The GitHub release page has the same APK.", "Open");
+            $"Android did not install the update ({reason}). You can get it from the GitHub release page.", "Open");
         if (openRelease)
             await Launcher.OpenAsync(update.ReleaseUrl);
     }
@@ -1224,10 +1278,10 @@ public sealed partial class HomePage : ContentPage, IPadHandler
         var styles = Enum.GetValues<PKForge.Chrome.StoragePaint.WallpaperStyle>();
         var picked = await PadMenu.ShowAsync(_hostGrid, "Box background", null,
             [
-                new PadOption(BoxBackground.Name(PKForge.Chrome.StoragePaint.WallpaperStyle.Blue), Detail: "The game's wallpaper pattern in the color scheme's tones."),
-                new PadOption(BoxBackground.Name(PKForge.Chrome.StoragePaint.WallpaperStyle.Veiled), Detail: "The game's wallpaper under a veil of the color scheme."),
-                new PadOption(BoxBackground.Name(PKForge.Chrome.StoragePaint.WallpaperStyle.Duotone), Detail: "The wallpaper's pattern in two tones, the color scheme's to its own."),
-                new PadOption(BoxBackground.Name(PKForge.Chrome.StoragePaint.WallpaperStyle.Horizon), Detail: "The wallpaper rises from the bottom and fades into the color scheme."),
+                new PadOption(BoxBackground.Name(PKForge.Chrome.StoragePaint.WallpaperStyle.Blue), Detail: "The wallpaper in the color scheme's tones."),
+                new PadOption(BoxBackground.Name(PKForge.Chrome.StoragePaint.WallpaperStyle.Veiled), Detail: "The wallpaper, tinted."),
+                new PadOption(BoxBackground.Name(PKForge.Chrome.StoragePaint.WallpaperStyle.Duotone), Detail: "The wallpaper in two tones."),
+                new PadOption(BoxBackground.Name(PKForge.Chrome.StoragePaint.WallpaperStyle.Horizon), Detail: "The wallpaper, fading to the top."),
             ]);
         foreach (var style in styles.Where(style => BoxBackground.Name(style) == picked))
         {
@@ -1241,7 +1295,7 @@ public sealed partial class HomePage : ContentPage, IPadHandler
     private async Task<bool> ShowColorSchemeAsync()
     {
         var theme = await ThemePicker.ShowAsync(_hostGrid);
-        if (theme is null || theme.Id == PKForge.Chrome.ColorTheme.Current.Id) return true;
+        if (theme is null || theme.Id == PKForge.Chrome.ColorTheme.Current.Id || !RewardGate.IsUnlocked(theme)) return true;
         ColorThemeSetting.Set(theme);
         AppLog.Info("theme", $"Player picked the {theme.Id} color scheme");
         if (Application.Current is App app) await app.ReloadForThemeAsync();
@@ -1278,7 +1332,7 @@ public sealed partial class HomePage : ContentPage, IPadHandler
     {
         if (AppLog.UnseenCrashes().Count == 0) return;
         var choice = await PadMenu.ShowAsync(_hostGrid, "PKForge closed unexpectedly",
-            "A crash report was saved. Sharing it helps us fix it: it holds the error, your recent activity, file names and your device model, never your save data.",
+            "Share the crash report? It holds the error, your recent activity, file names and device model, never your save data.",
             "Share report", "Not now");
         AppLog.MarkCrashesSeen();
         if (choice == "Share report") await ShareLogsAsync();
@@ -1466,7 +1520,7 @@ public sealed partial class HomePage : ContentPage, IPadHandler
         // inside the tile so it never clips.
         var countLabel = new Label
         {
-            TextColor = UiTokens.Ink0,
+            TextColor = UiTokens.OnVoid,
             FontSize = UiTokens.TextSmall,
             FontAttributes = FontAttributes.Bold,
             HorizontalTextAlignment = TextAlignment.Center,
@@ -1571,8 +1625,8 @@ public sealed partial class HomePage : ContentPage, IPadHandler
     {
         var choice = await PadMenu.ShowAsync(_hostGrid, "Event database", null,
             new PadOption($"Community boxes ({Services.CommunityBoxService.RepoTitle})", IconPath: "community",
-                Detail: "Event Pokémon collections shared online, to put in your Bank."),
-            new PadOption("Wonder cards", IconPath: "events", Detail: "Found inside each game: open a game, press Y, then Wonder cards."));
+                Detail: "Event Pokémon to download into your Bank."),
+            new PadOption("Wonder cards", IconPath: "events", Detail: "Inside each game: press Y, then Wonder cards."));
         switch (choice)
         {
             case var boxes when boxes?.StartsWith("Community boxes", StringComparison.Ordinal) == true:
@@ -1580,7 +1634,7 @@ public sealed partial class HomePage : ContentPage, IPadHandler
                 break;
             case "Wonder cards":
                 await PadMenu.ShowAsync(_hostGrid, "Wonder cards",
-                    "Wondercards depend on the game they are delivered to. Open a game from the shelf, press the Y button (Save data), and choose Wonder cards there.", "OK");
+                    "Open a game, press Y, then choose Wonder cards.", "OK");
                 break;
         }
     }
@@ -1606,8 +1660,7 @@ public sealed partial class HomePage : ContentPage, IPadHandler
         {
             var confirmed = await PadMenu.ConfirmAsync(_hostGrid,
                 "Emulated console storage",
-                $"{save.GameLabel} lives inside {save.Emulator}'s emulated storage - the delicate path. " +
-                "PKForge backs up before every write, but close the emulator first.",
+                $"Close {save.Emulator} before you edit {save.GameLabel}.",
                 "Connect");
             if (!confirmed) return false;
         }

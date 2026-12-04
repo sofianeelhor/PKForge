@@ -8,7 +8,8 @@ public sealed class SafeSaveWriter(
     ISaveEngine engine,
     IBackupService backups,
     ISaveFileAccess access,
-    ISaveIdentityStore? identities = null) : ISafeSaveWriter
+    ISaveIdentityStore? identities = null,
+    SaveWriteLog? written = null) : ISafeSaveWriter
 {
     private readonly HashSet<string> _confirmedLayoutRisk = new(StringComparer.Ordinal);
     private readonly Lock _gate = new();
@@ -141,6 +142,8 @@ public sealed class SafeSaveWriter(
 
         var backup = await backups.CreateAsync(original, changeDescription, documentId, cancellationToken).ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
+        // Logged before the write: a write that fails halfway still counts as PKForge's.
+        written?.Record(documentId);
         await access.WriteAtomicallyAsync(documentId, candidate, cancellationToken).ConfigureAwait(false);
         // A write that passed the checks keeps the file's layout, so the candidate inherits
         // the verdict and the next write skips the whole-file layout analysis.

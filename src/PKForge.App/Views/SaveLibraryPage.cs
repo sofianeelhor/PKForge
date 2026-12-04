@@ -158,7 +158,7 @@ public sealed class SaveLibraryPage : ContentPage, IPadHandler
         };
         Grid.SetRow(ficheButtons, 1);
         ficheButtons.SetBinding(IsVisibleProperty, new Binding(nameof(IsVisible), source: _fiche));
-        _ficheEmpty.Text = "Pick a save to see its party, its Pokédex and what you can do with it.";
+        _ficheEmpty.Text = "Pick a save.";
         _ficheEmpty.VerticalOptions = LayoutOptions.Center;
         _ficheEmpty.HorizontalTextAlignment = TextAlignment.Center;
         var fichePanel = Kit.Well(new Grid { Children = { _ficheEmpty, ficheBody } }, padding: 14);
@@ -488,28 +488,28 @@ public sealed class SaveLibraryPage : ContentPage, IPadHandler
         var save = row.Entry.Save;
         var options = new List<PadOption>
         {
-            new(OpenOption, IconPath: "game", Detail: "Open its boxes."),
-            new(SnapshotOption, IconPath: "history", Detail: "Keep it as it is now, by name."),
+            new(OpenOption, IconPath: "game"),
+            new(SnapshotOption, IconPath: "history", Detail: "A copy of it as it is now."),
             new(DetailsOption, IconPath: "info", Detail: "Party, boxes, Pokédex, file."),
-            new(JournalOption, IconPath: "report", Detail: "Since its last restore point."),
+            new(JournalOption, IconPath: "report"),
             new(HistoryOption, IconPath: "history", Detail: row.Snapshots == 0 ? "Put it back as it was." : $"And your {(row.Snapshots == 1 ? "snapshot" : $"{row.Snapshots} snapshots")}."),
-            new(IdentityOption, IconPath: "palette", Detail: "Rename, recolor, set the game."),
+            new(IdentityOption, IconPath: "palette"),
             row.Entry.OnShelf
-                ? new(HideOption, IconPath: "close", Detail: "It stays in this list.")
-                : new(ShowOption, IconPath: "show", Detail: "Put it on the Home shelf."),
-            new(ExportOption, IconPath: "export", Detail: "Another emulator, a sync folder."),
+                ? new(HideOption, IconPath: "close")
+                : new(ShowOption, IconPath: "show"),
+            new(ExportOption, IconPath: "export"),
         };
         if (row.Snapshots > 0)
-            options.Insert(2, new PadOption(RestoreSnapshotOption, IconPath: "history", Detail: "Put it back as one of them was."));
+            options.Insert(2, new PadOption(RestoreSnapshotOption, IconPath: "history"));
         // The playthrough's copies, grouped under this entry.
         if (row.Versions.Count > 0)
             options.Add(new PadOption(VersionsOption, IconPath: "file", Detail: $"{row.Versions.Count} other file{(row.Versions.Count == 1 ? "" : "s")} of this adventure."));
         // Cartridge saves only: .sav, .srm and .dsv are the same memory in other wrappers.
         if (save.Generation is >= 1 and <= 5)
-            options.Add(new PadOption(ConvertOption, IconPath: "export", Detail: "A new file next to it; the original stays."));
+            options.Add(new PadOption(ConvertOption, IconPath: "export", Detail: "A new file. The original stays."));
         // Only when the game has another save to compare it with.
         if (_viewModel.SameGame(row).Count > 0)
-            options.Add(new PadOption(CompareOption, IconPath: "report", Detail: "What each one has alone."));
+            options.Add(new PadOption(CompareOption, IconPath: "report"));
         var choice = await PadMenu.ShowAsync(_hostGrid, row.Title, $"{row.Who}\n{row.Where}", [.. options]);
         switch (choice)
         {
@@ -557,7 +557,7 @@ public sealed class SaveLibraryPage : ContentPage, IPadHandler
                 var text = journal switch
                 {
                     null => "The save or its restore point could not be read.",
-                    { Since: null } => "No restore point of this save yet to compare with. PKForge keeps one each time it writes the save, or when you take a snapshot.",
+                    { Since: null } => "No restore point of this save yet.",
                     { Since: { } since, Facts: var facts } =>
                         $"Since {(SaveLibrary.SnapshotName(since.ChangeDescription) is { } name ? $"the snapshot \"{name}\"" : "the last restore point")} ({RestorePoints.When(since.CreatedUtc, DateTimeOffset.Now)}):\n{SaveJournal.Report(facts)}",
                 };
@@ -604,7 +604,7 @@ public sealed class SaveLibraryPage : ContentPage, IPadHandler
             $"Put {Place(row)} back as it was in \"{SaveLibrary.SnapshotName(snapshot.ChangeDescription)}\" ({RestorePoints.When(snapshot.CreatedUtc, DateTimeOffset.Now)})? Restore points can undo it.",
             "Restore");
         if (!confirmed) return;
-        var overlay = LoadingOverlay.Show(_hostGrid, "Restoring…", "The current state is kept first.");
+        var overlay = LoadingOverlay.Show(_hostGrid, "Restoring…");
         try { await _viewModel.RestoreSnapshotAsync(row, snapshot); }
         finally { overlay.Close(); }
     }
@@ -638,7 +638,7 @@ public sealed class SaveLibraryPage : ContentPage, IPadHandler
         var options = conversions.Select(option => new PadOption(Label(option.Target), IconPath: "export",
             Detail: option.Result.Succeeded ? $"As {option.Result.FileName}" : option.Result.Refusal)).ToArray();
         var picked = await PadMenu.ShowAsync(_hostGrid, "Convert for another emulator",
-            "Only conversions that come back to the very same bytes are offered.", options);
+            null, options);
         if (picked is null) return;
         var chosen = conversions[Array.FindIndex(options, option => option.Label == picked)].Result;
         if (!chosen.Succeeded)
@@ -665,7 +665,7 @@ public sealed class SaveLibraryPage : ContentPage, IPadHandler
             other = others[Array.FindIndex(options, option => option.Label == picked)];
         }
 
-        var overlay = LoadingOverlay.Show(_hostGrid, "Comparing…", "Both files are only read.");
+        var overlay = LoadingOverlay.Show(_hostGrid, "Comparing…");
         SaveComparison? comparison;
         try { comparison = await _viewModel.CompareAsync(row, other); }
         finally { overlay.Close(); }

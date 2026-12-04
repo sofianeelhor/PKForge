@@ -283,6 +283,173 @@ public static class ParkEffects
                 if ((age / 100) % 2 == 0) { Dot(px + 5, py - 3, shine); Dot(px - 3, py - 2, shine); }
                 break;
             }
+            default:
+                DrawLegend(canvas, paint, effect, age);
+                break;
         }
+    }
+
+    // ── The legends' effects: everything in whole pixels and in steps, no smooth fades ──────────
+
+    // Opacity in four steps over the effect's life (full, then three steps down).
+    private static byte Stepped(long age, long span) => (age * 4 / Math.Max(1, span)) switch { 0 or 1 => 255, 2 => 170, _ => 90 };
+
+    private static void DrawLegend(SKCanvas canvas, SKPaint paint, ParkEffect effect, long age)
+    {
+        float x = MathF.Round(effect.X), y = MathF.Round(effect.Y);
+        var alpha = Stepped(age, Duration);
+        void Dot(float px, float py, SKColor color, float size = 1)
+        {
+            paint.Color = color.WithAlpha(alpha);
+            canvas.DrawRect(MathF.Round(px), MathF.Round(py), size, size, paint);
+        }
+        // The frame of a short flip-book: 70 ms a frame.
+        var frame = (int)(age / 70);
+        switch (effect.Kind)
+        {
+            case ParkEffectKind.Quake:
+                // Dust kicked up off the ground at both sides, in hops; cracks for a moment.
+                for (var i = 0; i < 4; i++)
+                {
+                    var reach = 6 + Math.Min(frame, 8) * 2 + i * 3;
+                    var hop = (frame + i) % 3 == 0 ? 2 : (frame + i) % 3 == 1 ? 1 : 0;
+                    Dot(x - reach, y - hop, new SKColor(150, 120, 84), 2);
+                    Dot(x + reach - 1, y - hop, new SKColor(150, 120, 84), 2);
+                }
+                if (frame < 8)
+                {
+                    var crack = new SKColor(60, 44, 30);
+                    for (var i = 0; i < 4 + frame; i++) { Dot(x - 2 - i, y + 1 + i % 2, crack); Dot(x + 2 + i, y + 2 - i % 2, crack); }
+                }
+                break;
+            case ParkEffectKind.Streak:
+            {
+                // Straight down out of the sky: a green column with yellow dashes running down it,
+                // then rings of dust on the ground where it lands.
+                SKColor green = new(64, 168, 80), dark = new(30, 96, 52), yellow = new(248, 214, 64);
+                if (frame < 16)
+                {
+                    for (var dy = -160; dy < 0; dy += 2)
+                    {
+                        Dot(x - 2, y + dy, dark); Dot(x - 1, y + dy, green, 3); Dot(x - 1, y + dy + 1, green, 3);
+                        if ((dy / 2 + frame * 3) % 9 == 0) { Dot(x - 4, y + dy, yellow); Dot(x + 3, y + dy - 3, yellow); }
+                        if ((dy / 2 - frame * 4) % 11 == 0) Dot(x, y + dy, yellow, 1);
+                    }
+                }
+                if (frame >= 14)
+                {
+                    var r = 6 + (frame - 14) * 4;
+                    for (var i = 0; i < 16; i++)
+                    {
+                        var angle = i * MathF.PI / 8;
+                        Dot(x + MathF.Cos(angle) * r, y + 10 + MathF.Sin(angle) * r * .4f, i % 2 == 0 ? green : yellow, 2);
+                    }
+                }
+                break;
+            }
+            case ParkEffectKind.Rift:
+            {
+                // A tear in the air, opening then closing, with dark shards flung out of it.
+                SKColor black = new(20, 10, 30), red = new(200, 40, 60), violet = new(110, 60, 160);
+                var open = frame < 10 ? Math.Min(frame, 4) : Math.Max(0, 14 - frame);
+                for (var dy = -18; dy <= 8; dy++)
+                {
+                    var jag = (dy * 7 & 3) - 1;
+                    var half = open * (1 - MathF.Abs(dy + 5) / 14f);
+                    if (half <= 0) continue;
+                    Dot(x + jag - half, y + dy, black, MathF.Max(1, MathF.Round(half * 2)));
+                    Dot(x + jag - half - 1, y + dy, red); Dot(x + jag + half, y + dy, red);
+                }
+                for (var i = 0; i < 6; i++)
+                {
+                    var angle = i * MathF.PI / 3 + .5f;
+                    var r = 4 + frame * 2;
+                    Dot(x + MathF.Cos(angle) * r, y - 5 + MathF.Sin(angle) * r * .7f, i % 2 == 0 ? violet : black, 2);
+                }
+                break;
+            }
+            case ParkEffectKind.Glaciate:
+            {
+                // A sudden cold: ice crystals spread over the ground in a ring, snow falling.
+                SKColor ice = new(210, 240, 255), blue = new(120, 180, 240);
+                var r = 6 + Math.Min(frame, 10) * 3;
+                for (var i = 0; i < 12; i++)
+                {
+                    var angle = i * MathF.PI / 6;
+                    float px = x + MathF.Cos(angle) * r, py = y + 10 + MathF.Sin(angle) * r * .45f;
+                    Dot(px, py, ice); Dot(px - 1, py, blue); Dot(px + 1, py, blue); Dot(px, py - 1, blue); Dot(px, py + 1, blue);
+                }
+                for (var i = 0; i < 10; i++)
+                    Dot(x - 20 + i * 4 + (i * 5 % 3), y - 24 + (frame * 2 + i * 7) % 34, ice);
+                break;
+            }
+            case ParkEffectKind.Rainbow:
+            {
+                // Feathers of every colour, falling and swaying, one pixel step at a time.
+                SKColor[] colors = [new(230, 60, 50), new(245, 150, 40), new(250, 220, 60), new(90, 190, 80), new(70, 150, 230), new(150, 90, 200), new(255, 255, 240)];
+                for (var i = 0; i < 14; i++)
+                {
+                    var sway = (frame / 2 + i) % 4 is 0 or 1 ? 1 : -1;
+                    float px = x - 26 + i * 4 + sway, py = y - 46 + (frame * 3 + i * 11) % 50;
+                    Dot(px, py, colors[i % colors.Length], 2); Dot(px + sway, py + 2, colors[i % colors.Length]);
+                }
+                break;
+            }
+            case ParkEffectKind.Mind:
+            {
+                // Three rings, knowledge, emotion and willpower, spreading out one after another.
+                SKColor[] colors = [new(250, 220, 70), new(250, 130, 180), new(90, 160, 250)];
+                for (var ring = 0; ring < 3; ring++)
+                {
+                    var r = (frame - ring * 3) * 4;
+                    if (r <= 0) continue;
+                    for (var i = 0; i < 20; i++)
+                    {
+                        var angle = i * MathF.PI / 10;
+                        Dot(x + MathF.Cos(angle) * r, y + 8 + MathF.Sin(angle) * r * .5f, colors[ring], 2);
+                    }
+                }
+                break;
+            }
+        }
+    }
+
+    /// <summary>How far the screen is shaken now by a quake within the view, in whole art
+    /// pixels: a few short jolts that die away.</summary>
+    public static (int X, int Y) Shake(IEnumerable<ParkEffect> effects, long time, SKRect visible)
+    {
+        (int, int)[] jolts = [(2, 0), (-2, 1), (1, -1), (-2, 0), (2, 1), (-1, -1), (1, 0), (-1, 1), (1, 0), (0, -1), (1, 0), (-1, 0)];
+        foreach (var effect in effects)
+        {
+            var age = time - effect.At;
+            if (effect.Kind != ParkEffectKind.Quake || age is < 0 or >= 600 || !visible.Contains(effect.X, effect.Y)) continue;
+            var (dx, dy) = jolts[age / 50];
+            // The last jolts are half as strong.
+            return age < 300 ? (dx, dy) : (Math.Sign(dx), Math.Sign(dy));
+        }
+        return (0, 0);
+    }
+
+    /// <summary>The whole screen flashing for a legend within the view, in three steps: its colour
+    /// and opacity now (transparent when nothing flashes).</summary>
+    public static SKColor ScreenFlash(IEnumerable<ParkEffect> effects, long time, SKRect visible)
+    {
+        foreach (var effect in effects)
+        {
+            var (color, from) = effect.Kind switch
+            {
+                // Rayquaza touching down, at the end of its streak.
+                ParkEffectKind.Streak => (new SKColor(250, 255, 235), 1000L),
+                ParkEffectKind.Rift => (new SKColor(40, 10, 60), 0L),
+                ParkEffectKind.Glaciate => (new SKColor(225, 245, 255), 0L),
+                ParkEffectKind.Rainbow => (new SKColor(255, 240, 205), 0L),
+                ParkEffectKind.Mind => (new SKColor(255, 200, 235), 0L),
+                _ => (SKColors.Transparent, -1L)
+            };
+            var age = time - effect.At - from;
+            if (from < 0 || age is < 0 or >= 240 || !visible.Contains(effect.X, effect.Y)) continue;
+            return color.WithAlpha((byte)(age < 80 ? 170 : age < 160 ? 110 : 50));
+        }
+        return SKColors.Transparent;
     }
 }

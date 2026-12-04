@@ -13,7 +13,7 @@ namespace PKForge.App.Views;
 /// The Hall of Fame museum (<see cref="MuseumPaint"/>), opened from the Saves section: every
 /// playthrough on the Home shelf, one hall each along a timeline, with its champion teams,
 /// badges, time, Pokédex and records. Left/Right walk the halls, Up/Down the hall's teams,
-/// A opens the save, B closes. Every save is only read.
+/// A opens the save, Y shows the achievements, B closes. Every save is only read.
 /// </summary>
 internal sealed class MuseumScreen : IPadHandler
 {
@@ -34,7 +34,7 @@ internal sealed class MuseumScreen : IPadHandler
     {
         // The loading overlay holds the pad (B cancels) until the museum pushes itself: nothing
         // reaches the Saves page beneath in between, so it cannot be closed under the museum.
-        var overlay = LoadingOverlay.Show(host, "Opening the museum…", "Every save is only read.");
+        var overlay = LoadingOverlay.Show(host, "Opening the museum…");
         IReadOnlyList<(SaveLibraryRow, MuseumHall)> halls;
         Dictionary<string, SKImage?> art;
         try
@@ -55,6 +55,8 @@ internal sealed class MuseumScreen : IPadHandler
 
     private MuseumScreen(Grid host, ISpriteService sprites, IReadOnlyList<(SaveLibraryRow, MuseumHall)> halls, Dictionary<string, SKImage?> art)
     {
+        // Y opens the achievements from here: their stamps bake while the museum is looked at.
+        AchievementsScreen.Prewarm();
         _host = host;
         _sprites = sprites;
         _halls = halls;
@@ -68,6 +70,7 @@ internal sealed class MuseumScreen : IPadHandler
             ("◀▶", "Halls", null),
             ("▲▼", "Teams", null),
             ("A", "Open this save", () => OnPadButton(PadButton.A)),
+            ("Y", "Achievements", () => OnPadButton(PadButton.Y)),
             ("B", "Back", () => OnPadButton(PadButton.B)));
         var screen = new Grid
         {
@@ -135,7 +138,7 @@ internal sealed class MuseumScreen : IPadHandler
         if (hall.DexTotal > 0) facts.Add($"Pokédex {Museum.Count(hall.DexCaught)} caught of {Museum.Count(hall.DexTotal)}");
         facts.Add(hall.Pokemon == 1 ? "1 Pokémon" : $"{Museum.Count(hall.Pokemon)} Pokémon");
         // The timeline is a calendar: a date or a year under every stop, never a play time (that
-        // one reads "14:03…" beside "2026", QA 2026-11-12; it stays in the facts, "First clear at…").
+        // one reads "14:03…" beside "2026"; it stays in the facts, "First clear at…").
         var when = r.FirstClearDate is { } date ? Day(date)
             : hall.LastPlayed is { } played ? played.Year.ToString(CultureInfo.InvariantCulture)
             : "";
@@ -205,7 +208,6 @@ internal sealed class MuseumScreen : IPadHandler
         };
         var scene = new MuseumScene(totals, [.. _halls.Select(h => View(h.Hall))], _cursor, team,
             Math.Clamp(_team, 0, Math.Max(0, teams.Count - 1)), teams.Count, noTeam,
-            "Every save on the Home shelf, read as it is: nothing is written.",
             "No save on the Home shelf yet.", Medal);
         _hits = MuseumPaint.Paint(args.Surface.Canvas, args.Info, scene, BoxBrowserPage.PixelTypeface());
     }
@@ -247,6 +249,8 @@ internal sealed class MuseumScreen : IPadHandler
             case PadButton.Up: MoveTeam(-1); return true;
             case PadButton.Down: MoveTeam(1); return true;
             case PadButton.A when _cursor < _halls.Count: _closed.TrySetResult(_halls[_cursor].Row); return true;
+            // Over the museum, which takes the pad back when they close.
+            case PadButton.Y: _ = AchievementsScreen.ShowAsync(_host); return true;
             case PadButton.B: _closed.TrySetResult(null); return true;
             default: return true; // modal while open
         }

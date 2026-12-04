@@ -28,12 +28,12 @@ public sealed partial class BoxBrowserPage
         var session = _sessionsFor();
         var stock = session is SaveEngineSession && session.SupportsLegalityAnalysis;
         return Menu(
-            stock ? Allowed(SaveAction.BatchEdit, new(BulkLegalize, IconPath: "fix", Detail: "Flagged ones get their closest legal version.")) : null,
-            stock ? Allowed(SaveAction.BatchEdit, new(BulkShiny, IconPath: "shiny", Detail: "Only when a legal shiny version exists, unless HaX mode is on.")) : null,
-            stock ? Allowed(SaveAction.BatchEdit, new(BulkUnshiny, IconPath: "shiny", Detail: "Only when a legal version exists, unless HaX mode is on.")) : null,
-            stock && session!.Generation >= 6 ? Allowed(SaveAction.BatchEdit, new(BulkHandler, IconPath: "trainer", Detail: "You become their current trainer, as after a real trade.")) : null,
-            session is SaveEngineSession ? Allowed(SaveAction.BatchEdit, new(BulkHeal, IconPath: "heal", Detail: "Full HP, status and PP; boxed ones get PP back.")) : null,
-            Allowed(SaveAction.Release, new(BulkClones, IconPath: "release", Detail: "Keep one of each; release the copies.")));
+            stock ? Allowed(SaveAction.BatchEdit, new(BulkLegalize, IconPath: "fix", Detail: "PID, nature or IVs may change.")) : null,
+            stock ? Allowed(SaveAction.BatchEdit, new(BulkShiny, IconPath: "shiny", Detail: "Skips shiny-locked ones unless HaX mode is on.")) : null,
+            stock ? Allowed(SaveAction.BatchEdit, new(BulkUnshiny, IconPath: "shiny")) : null,
+            stock && session!.Generation >= 6 ? Allowed(SaveAction.BatchEdit, new(BulkHandler, IconPath: "trainer")) : null,
+            session is SaveEngineSession ? Allowed(SaveAction.BatchEdit, new(BulkHeal, IconPath: "heal", Detail: "HP, status and PP.")) : null,
+            Allowed(SaveAction.Release, new(BulkClones, IconPath: "release", Detail: "Keeps one of each.")));
     }
 
     /// <summary>Runs a bulk entry; false when <paramref name="choice"/> is not one.</summary>
@@ -45,7 +45,7 @@ public sealed partial class BoxBrowserPage
             {
                 var legalizer = IPlatformApplication.Current?.Services.GetService<ILegalizerService>();
                 if (legalizer is null) return true;
-                await RunBulkAsync(BulkLegalize, "Every illegal marked Pokémon is rewritten to its closest legal version; legal ones are left alone.",
+                await RunBulkAsync(BulkLegalize, "Illegal ones become their closest legal version. PID, nature or IVs may change.",
                     "Legalizing…", (s, slots, report) => legalizer.LegalizeSlots(s, slots, report));
                 return true;
             }
@@ -55,20 +55,20 @@ public sealed partial class BoxBrowserPage
                 var hax = HaXMode.IsOn;
                 await RunBulkAsync(choice, (shiny
                         ? "Marked Pokémon become shiny. "
-                        : "Marked Pokémon lose their shininess. ") +
-                    (hax ? "HaX mode: the PID is rewritten even when that breaks legality."
-                        : "A legal Pokémon is only changed when a legal version of it exists (shiny-locked ones stay as they are)."),
+                        : "") +
+                    (hax ? "HaX mode is on: some may become illegal."
+                        : "Shiny-locked ones are skipped."),
                     shiny ? "Making shiny…" : "Removing shiny…",
                     (s, slots, report) => BulkBoxActions.SetShiny(s, slots, shiny, keepLegal: !hax, report)
                         .ToOutcome(shiny ? "Made shiny:" : "Removed shiny from"));
                 return true;
             }
             case BulkHandler:
-                await RunBulkAsync(BulkHandler, "Your trainer becomes the current handler of the marked Gen 6+ Pokémon, as a real trade does (name, gender, friendship, trade memory). Your own Pokémon return to you as OT; any handover that would break legality is skipped.",
+                await RunBulkAsync(BulkHandler, "You become the current trainer of the marked Gen 6+ Pokémon. Those it would make illegal are skipped.",
                     null, (s, slots, _) => BulkBoxActions.SetCurrentTrainerAsHandler(s, slots).ToOutcome("Handed over"));
                 return true;
             case BulkHeal:
-                await RunBulkAsync(BulkHeal, "Party members get full HP, status and PP; boxed Pokémon get their PP back.",
+                await RunBulkAsync(BulkHeal, "",
                     null, (s, slots, _) => BulkBoxActions.Heal(s, slots).ToOutcome("Healed"));
                 return true;
             case BulkClones:
@@ -86,10 +86,10 @@ public sealed partial class BoxBrowserPage
         var marked = _viewModel.MarkedSlots.ToList();
         if (marked.Count == 0) return;
         var confirmed = await PadMenu.ConfirmAsync(_hostGrid, $"{verb}?",
-            $"{explanation}\n{marked.Count} marked. Restore points can undo it.", verb);
+            $"{marked.Count} marked. {explanation}", verb);
         if (!confirmed) return;
 
-        var overlay = overlayTitle is null ? null : LoadingOverlay.Show(_hostGrid, overlayTitle, $"{marked.Count} Pokémon, one backed-up write.");
+        var overlay = overlayTitle is null ? null : LoadingOverlay.Show(_hostGrid, overlayTitle, $"{marked.Count} Pokémon");
         try
         {
             var ok = await _viewModel.RunMutationAsync(s => operation(s, marked, (done, total) => overlay?.Report(done, total)),
@@ -124,7 +124,7 @@ public sealed partial class BoxBrowserPage
         }
         var lockedNote = locked.Count > 0 ? $" {locked.Count} locked clone(s) stay." : "";
         var confirmed = await PadMenu.ConfirmAsync(_hostGrid, "Delete clones?",
-            $"{targets.Count} duplicate(s) share an identity (EC + PID, or PID + OT + TID) with another marked Pokémon. One of each is kept (a party member first).{lockedNote} Restore points can undo it.",
+            $"{targets.Count} duplicate(s) released, one of each kept.{lockedNote} Restore points can undo it.",
             "Delete clones");
         if (!confirmed) return;
         await _viewModel.BulkReleaseAsync(targets);
@@ -142,19 +142,20 @@ public sealed partial class BoxBrowserPage
     /// Paste many sets, see each one's legality after an offline dry run, choose which to
     /// keep and where they go, then place them all in one backed-up write.
     /// </summary>
-    private async Task ImportShowdownPreviewedAsync(string title)
+    /// <param name="prepared">Sets already written (the battle helper's "Make this set"): no paste asked.</param>
+    private async Task ImportShowdownPreviewedAsync(string title, string? prepared = null)
     {
         if (Denied(SaveAction.CreateMon)) return;
         var session = _sessionsFor();
         var legalizer = IPlatformApplication.Current?.Services.GetService<ILegalizerService>();
         if (session is null || legalizer is null) return;
-        var text = await TextPopup.ShowAsync(_hostGrid, title,
-            "Paste a whole team or box: one Showdown set per Pokémon, a blank line between sets.");
+        var text = prepared ?? await TextPopup.ShowAsync(_hostGrid, title,
+            "Leave a blank line between sets.");
         if (string.IsNullOrWhiteSpace(text)) return;
 
         var hax = HaXMode.IsOn;
         IReadOnlyList<ShowdownSetPreview> previews;
-        var overlay = LoadingOverlay.Show(_hostGrid, "Reading the sets…", "Each set is legalized offline as a dry run; nothing is placed yet.");
+        var overlay = LoadingOverlay.Show(_hostGrid, "Reading the sets…");
         try
         {
             previews = await Task.Run(() => ShowdownTeamService.Preview(session, legalizer, text, hax,
@@ -180,11 +181,11 @@ public sealed partial class BoxBrowserPage
             var count = chosen.Count(c => c);
             var importLabel = $"Import {count} set(s)…";
             var options = new List<PadOption>();
-            if (count > 0) options.Add(new PadOption(importLabel, Glyph: "●", Accent: UiTokens.Green, Detail: "Choose where they go next"));
+            if (count > 0) options.Add(new PadOption(importLabel, Glyph: "●", Accent: UiTokens.Green));
             for (var i = 0; i < previews.Count; i++)
                 options.Add(SetRow(previews[i], chosen[i]));
             var choice = await PadMenu.ShowAsync(_hostGrid, $"{title} · {previews.Count} set(s)",
-                Note("A: include or leave out a set. Legality comes from the offline dry run."), options.ToArray());
+                Note("A leaves a set out."), options.ToArray());
             if (choice is null) return;
             if (choice == importLabel) break;
             var index = options.FindIndex(o => o.Label == choice) - (count > 0 ? 1 : 0);
@@ -208,7 +209,7 @@ public sealed partial class BoxBrowserPage
         var fits = Math.Min(picked.Count, targets.Count);
         var confirmed = await PadMenu.ConfirmAsync(_hostGrid, "Import sets?",
             $"{fits} Pokémon go into empty slots" + (picked.Count > targets.Count ? $"; {picked.Count - targets.Count} do not fit and are skipped" : "") +
-            ". Nothing is overwritten. Restore points can undo it.", "Import");
+            ".", "Import");
         if (!confirmed) return;
 
         var place = LoadingOverlay.Show(_hostGrid, "Placing the sets…", "One backed-up write.");

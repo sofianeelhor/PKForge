@@ -1,6 +1,7 @@
 namespace PKForge.App.Services;
 
-public enum PadButton { A, B, X, Y, Start, L, R, Up, Down, Left, Right, Select }
+/// <summary>The console's buttons. R3 is a press on the right stick (the cry button where every face button is taken).</summary>
+public enum PadButton { A, B, X, Y, Start, L, R, Up, Down, Left, Right, Select, R3 }
 
 /// <summary>A screen that owns the gamepad while visible. Return false to let the system handle the press.</summary>
 public interface IPadHandler

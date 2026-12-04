@@ -9,7 +9,31 @@ public sealed class TrainerProfileStore : IGenerationOwnershipSettings
     private const string ProfilesKey = "trainer_profiles_v1";
     private const string GenerationKey = "generated_pokemon_use_current_trainer";
 
+    private const string RibbonsKey = "generated_pokemon_add_ribbons";
+    private const string IvsKey = "generated_pokemon_ivs";
+
     public bool UseCurrentTrainerForGeneration => Preferences.Default.Get(GenerationKey, true);
+
+    /// <summary>ON (default, as before 3.2.1): created Pokémon get every ribbon they could have earned.</summary>
+    public bool AddRibbonsToGenerated => Preferences.Default.Get(RibbonsKey, true);
+
+    /// <summary>Perfect by default, as before 3.2.1.</summary>
+    public GeneratedIvMode GeneratedIvs =>
+        Enum.TryParse<GeneratedIvMode>(Preferences.Default.Get(IvsKey, nameof(GeneratedIvMode.Perfect)), out var mode)
+            ? mode
+            : GeneratedIvMode.Perfect;
+
+    public void SetAddRibbonsToGenerated(bool enabled) => Preferences.Default.Set(RibbonsKey, enabled);
+
+    public void SetGeneratedIvs(GeneratedIvMode mode) => Preferences.Default.Set(IvsKey, mode.ToString());
+
+    /// <summary>How each IV mode reads in menus.</summary>
+    public static string IvLabel(GeneratedIvMode mode) => mode switch
+    {
+        GeneratedIvMode.Random => "Random",
+        GeneratedIvMode.LegalMinimum => "Keep legal minimum",
+        _ => "Perfect (31)",
+    };
 
     public IReadOnlyList<TrainerProfile> Profiles
     {

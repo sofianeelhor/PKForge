@@ -24,7 +24,6 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
     private readonly ThemeService _theme;
     private readonly SKCanvasView _canvas;
     private readonly SKCanvasView _boxBar;
-    private readonly SKCanvasView _boxNeighbors;
     private readonly FrameInvalidator _frame;
     private readonly ContentView _footerHost;
     private readonly Grid _storageContent;
@@ -48,20 +47,13 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
     private Grid _hostGrid = null!;
     private long _partyPulseStart = Environment.TickCount64;
     private IDispatcherTimer? _partyPulseTimer;
-    private IDispatcherTimer? _boxManagePulseTimer;
-    private bool _boxManageMode;
-    private bool _boxManageBusy;
-    private bool _boxHeld;
     private bool _editorFocusMode;
     private int _editorFocusIndex;
-    private int _heldBox;
-    private int _slotBeforeBoxManage = -1;
     /// <summary>A is down in multi-select: d-pad moves stretch the area gesture.</summary>
     private bool _selectHeld;
     /// <summary>The slot a touch drag last reported, so moves only repaint on a new slot.</summary>
     private int _touchDragSlot = -1;
     private readonly HashSet<int> _lockedSlots = [];
-    private readonly HashSet<int> _markedBoxes = [];
 
     /// <summary>The party cursor breathes: a light repaint loop that only runs on the party view.</summary>
     private void EnsurePartyPulse()
@@ -86,9 +78,10 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
         _viewModel = viewModel;
         _viewModel.ConfirmHackRisk = async _ =>
         {
+            StageOverlay.Stop(); // the question is asked on the page, not under a scene
             var choice = await PadMenu.ShowAsync(_hostGrid, RomHackNotice.Title, RomHackNotice.Warning,
                 new PadOption(RomHackNotice.EditOption, Glyph: "!", Accent: UiTokens.Bad,
-                    Detail: "Saves your edit now. Restore points can undo it."),
+                    Detail: "Saves your edit now."),
                 new PadOption("Cancel", IconPath: "back", Detail: "Nothing is written."));
             return choice == RomHackNotice.EditOption;
         };
@@ -111,21 +104,12 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
         boxBarTap.Tapped += (_, args) => TapBoxBar(args.GetPosition(_boxBar)?.X ?? _boxBar.Width / 2);
         _boxBar.GestureRecognizers.Add(boxBarTap);
 
-        // In the box manager the three cards are touch targets: neighbors browse (or swap
-        // the held box), the middle card marks the box.
-        _boxNeighbors = new SKCanvasView { HeightRequest = 100, IsVisible = false };
-        _boxNeighbors.PaintSurface += PaintGuard.Wrap("The box manager", PaintBoxNeighbors);
-        var neighborTap = new TapGestureRecognizer();
-        neighborTap.Tapped += (_, args) => TapBoxNeighbors(args.GetPosition(_boxNeighbors)?.X ?? _boxNeighbors.Width / 2);
-        _boxNeighbors.GestureRecognizers.Add(neighborTap);
-
         var screenBody = new Grid
         {
-            RowDefinitions = [new(GridLength.Auto), new(GridLength.Auto), new(GridLength.Star)],
-            Children = { _boxBar, _boxNeighbors, _canvas },
+            RowDefinitions = [new(GridLength.Auto), new(GridLength.Star)],
+            Children = { _boxBar, _canvas },
         };
-        Grid.SetRow(_boxNeighbors, 1);
-        Grid.SetRow(_canvas, 2);
+        Grid.SetRow(_canvas, 1);
 
         // The grid canvas paints its own well (BoxGridRenderer), the party its own deck.
         var screen = screenBody;
@@ -141,7 +125,7 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
             Children = { screen, _sidePanel },
         };
         Grid.SetColumn(_sidePanel, 1);
-        var bodyHost = new Grid { Children = { DsChrome.GridBackground(), _storageContent } };
+        var bodyHost = new Grid { Children = { DsChrome.GridBackground(scene: true), _storageContent } };
 
         var title = string.IsNullOrEmpty(_viewModel.ConnectedName) ? "Storage" : _viewModel.ConnectedName;
         _footerHost = new ContentView();
@@ -180,9 +164,9 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
             {
                 _boxBar.InvalidateSurface();
                 // Through RefreshFooter: a carried group keeps its own footer when the box changes.
-                if (_viewModel.SelectMode && !_boxManageMode && !_editorFocusMode) RefreshFooter();
+                if (_viewModel.SelectMode && !_editorFocusMode) RefreshFooter();
             }
-            if (args.PropertyName is nameof(BoxBrowserViewModel.CarrySource) && !_viewModel.SelectMode && !_boxManageMode && !_editorFocusMode)
+            if (args.PropertyName is nameof(BoxBrowserViewModel.CarrySource) && !_viewModel.SelectMode && !_editorFocusMode)
                 SetStorageFooter(); // Grab ↔ Place, Back ↔ Cancel
         };
         AttachToViewModel();
@@ -236,22 +220,14 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
         var bounds = new SKRect(0, 0, args.Info.Width, args.Info.Height);
         var unit = args.Info.Height / HeaderDesignHeight;
         var fontSize = 34f * unit;
-        if (_boxManageMode && _boxHeld)
-        {
-            var phase = (Environment.TickCount64 % 900) / 900d * Math.PI * 2;
-            var breath = (float)((Math.Sin(phase) + 1) * 0.5);
-            bounds.Inflate(-2f - breath * 3f, -1f - breath);
-            fontSize += breath * 1.5f;
-        }
         using var font = new SKFont(PixelTypeface(), fontSize);
         // The game's own box name (PKHeX IBoxDetailName; "BOX 01" style when the save has none).
         var boxName = _viewModel.BoxIndex == -1 ? "Party"
             : _sessionsFor() is { } headerSession && _viewModel.BoxIndex < _viewModel.BoxCount
                 ? headerSession.GetBoxName(_viewModel.BoxIndex)
                 : $"Box {_viewModel.BoxIndex + 1:00}";
-        if (_boxManageMode) boxName = _boxHeld ? $"Holding · {boxName}" : $"Manage · {boxName}";
         // The header says what the selection can do next: "hold to carry" cannot be guessed.
-        else if (_groupHeld) boxName = $"{boxName} · A sets down {_viewModel.MarkedCount}";
+        if (_groupHeld) boxName = $"{boxName} · A sets down {_viewModel.MarkedCount}";
         else if (_viewModel.SelectMode && _viewModel.MarkedCount > 0) boxName = $"{boxName} · {_viewModel.MarkedCount} · hold A to carry";
         else if (_viewModel.SelectMode) boxName = $"{boxName} · A marks, hold to sweep";
         StoragePaint.BoxHeader(canvas, bounds, boxName, font,
@@ -259,68 +235,8 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
             canNext: _viewModel.BoxIndex < _viewModel.BoxCount - 1, unit);
     }
 
-    /// <summary>The header's height in the 1920×1080 mockup: its unit is its height over this.</summary>
+    /// <summary>The header's height in the 1920×1080 design: its unit is its height over this.</summary>
     private const float HeaderDesignHeight = 72f;
-
-    /// <summary>A compact three-box map keeps both neighbors understandable while ordering.</summary>
-    private void PaintBoxNeighbors(object? sender, SKPaintSurfaceEventArgs args)
-    {
-        var canvas = args.Surface.Canvas;
-        canvas.Clear(Pksm.Housing);
-        var session = _sessionsFor();
-        if (!_boxManageMode || session is null) return;
-        using var label = new SKFont(PixelTypeface(), 13);
-        var gap = 10f;
-        var cardWidth = (args.Info.Width - gap * 4) / 3f;
-        for (var offset = -1; offset <= 1; offset++)
-        {
-            var box = _viewModel.BoxIndex + offset;
-            var left = gap + (offset + 1) * (cardWidth + gap);
-            var rect = new SKRect(left, 3, left + cardWidth, args.Info.Height - 3);
-            if ((uint)box >= (uint)_viewModel.BoxCount) continue;
-            var locked = DocumentId is not null && Protection.IsBoxLocked(DocumentId!, box);
-            using var background = new SKPaint { Color = BoxGridRenderer.WallpaperAt(box), IsAntialias = true };
-            using var border = new SKPaint
-            {
-                Color = locked ? Pksm.Illegal : _markedBoxes.Contains(box) ? Pksm.SelectBorder : offset == 0 ? Pksm.ShinyGold : SKColors.White,
-                Style = SKPaintStyle.Stroke, StrokeWidth = offset == 0 ? 4 : 2, IsAntialias = true,
-            };
-            canvas.DrawRoundRect(rect, 7, 7, background);
-            canvas.DrawRoundRect(rect, 7, 7, border);
-            PksmPaint.CenterText(canvas, $"{(offset < 0 ? "L  " : offset > 0 ? "R  " : "")}{session.GetBoxName(box)}",
-                rect.MidX, rect.Top + 13, label, SKColors.White, Pksm.WallpaperShade(background.Color), SKTextAlign.Center);
-            if (locked)
-                PksmPaint.CenterText(canvas, "LOCK", rect.Right - 22, rect.Bottom - 8, label,
-                    SKColors.White, Pksm.Illegal, SKTextAlign.Center);
-
-            // A Gen 1 or 2 box holds 20, not 30: reading past its end threw and took the app down.
-            var slots = Enumerable.Range(0, Math.Min(BoxGridRenderer.Columns * BoxGridRenderer.Rows, _viewModel.BoxCapacity))
-                .Select(slot => session.ReadEntity(box, slot)).ToArray();
-            var dotW = (rect.Width - 12) / BoxGridRenderer.Columns;
-            var dotH = (rect.Height - 24) / BoxGridRenderer.Rows;
-            using var occupied = new SKPaint { Color = SKColors.White.WithAlpha(220), IsAntialias = true };
-            using var shiny = new SKPaint { Color = Pksm.ShinyGold, IsAntialias = true };
-            for (var slot = 0; slot < slots.Length; slot++)
-            {
-                if (slots[slot].IsEmpty) continue;
-                var x = rect.Left + 6 + (slot % BoxGridRenderer.Columns + 0.5f) * dotW;
-                var y = rect.Top + 21 + (slot / BoxGridRenderer.Columns + 0.5f) * dotH;
-                var radius = Math.Min(dotW, dotH) * 0.42f;
-                var sprite = _sprites.GetSprite(slots[slot].Look);
-                if (sprite is null)
-                {
-                    _sprites.Warm(slots[slot].Look, _boxNeighbors.InvalidateSurface);
-                    canvas.DrawCircle(x, y, radius * 0.65f, slots[slot].IsShiny ? shiny : occupied);
-                    continue;
-                }
-                var image = Services.SpriteImages.Of(sprite);
-                var scale = Math.Min(radius * 2 / image.Width, radius * 2 / image.Height);
-                var width = image.Width * scale;
-                var height = image.Height * scale;
-                canvas.DrawImage(image, new SKRect(x - width / 2, y - height / 2, x + width / 2, y + height / 2), BoxGridRenderer.SpriteSampling);
-            }
-        }
-    }
 
     // ── Cursor modes ──────────────────────────────────────────────────────────
     // Like the games' PC: the red hand moves one Pokémon, the green hand marks many.
@@ -345,7 +261,7 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
         ("A", "Mark", () => { OnPadButton(PadButton.A); OnPadReleased(PadButton.A); }),
         ("Y", _viewModel.CurrentBoxFullyMarked ? "Unmark box" : "Select box", () => OnPadButton(PadButton.Y)),
         ("X", $"Actions ({_viewModel.MarkedCount})", () => ShowOrganizerMenuAsync().Observe("box", ReportScreenError)),
-        ("+", "Boxes", EnterBoxManageMode),
+        ("+", "Boxes", OpenBoxManager),
         ("LR", "Box", () => OnPadButton(PadButton.R)),
         ("-", "Move mode", ExitSelectMode),
         ("B", _viewModel.MarkedCount > 0 ? "Clear" : "Done", () => OnPadButton(PadButton.B)));
@@ -353,8 +269,7 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
     /// <summary>The footer for whichever mode is active; every mode change ends here.</summary>
     private void RefreshFooter()
     {
-        if (_boxManageMode) SetBoxManageFooter();
-        else if (_editorFocusMode) SetEditorFooter();
+        if (_editorFocusMode) SetEditorFooter();
         else if (_groupHeld) SetGroupFooter();
         else if (_viewModel.SelectMode) SetSelectFooter();
         else SetStorageFooter();
@@ -362,7 +277,7 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
 
     private void EnterSelectMode()
     {
-        if (_boxManageMode || _editorFocusMode || _viewModel.Save is null) return;
+        if (_editorFocusMode || _viewModel.Save is null) return;
         _selectHeld = false;
         _viewModel.EnterSelectMode();
         if (_viewModel.SelectedSlot < 0) _viewModel.SelectSlot(0);
@@ -388,20 +303,13 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
     /// <summary>Box bar touch: the chevron caps page the boxes, the name opens the box manager.</summary>
     private void TapBoxBar(double x)
     {
-        if (_boxManageMode || _editorFocusMode || _viewModel.Save is null) return;
+        if (_editorFocusMode || _viewModel.Save is null) return;
         // The chevrons own the ends of the header, up to where the banner starts.
         var cap = Math.Max(44, StoragePaint.BannerRect(new SKRect(0, 0, (float)_boxBar.Width, (float)_boxBar.Height),
             (float)_boxBar.Height / HeaderDesignHeight).Left);
         if (x < cap) OnPadButton(PadButton.L);
         else if (x > _boxBar.Width - cap) OnPadButton(PadButton.R);
-        else EnterBoxManageMode();
-    }
-
-    private void TapBoxNeighbors(double x)
-    {
-        if (!_boxManageMode) return;
-        var third = _boxNeighbors.Width / 3;
-        OnPadButton(x < third ? PadButton.L : x > third * 2 ? PadButton.R : PadButton.Y);
+        else OpenBoxManager();
     }
 
     private void SetEditorFooter() => _footerHost.Content = DsChrome.Footer(
@@ -409,13 +317,6 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
         ("A", "Use field", () => ActivateEditorFocus()),
         ("B", "Box", ExitEditorFocusMode),
         ("+", "Box", ExitEditorFocusMode));
-
-    private void SetBoxManageFooter() => _footerHost.Content = DsChrome.Footer(
-        ("A", _boxHeld ? "Drop box" : "Hold box", () => OnPadButton(PadButton.A)),
-        ("B", "Done", ExitBoxManageMode),
-        ("LR", _boxHeld ? "Swap" : "Browse", null),
-        ("Y", _markedBoxes.Contains(_viewModel.BoxIndex) ? "Deselect" : "Select", ToggleMarkedBox),
-        ("X", "Box actions", () => ShowBoxBulkActionsAsync().Observe("box", ReportScreenError)));
 
     // ── Hardcore mode ─────────────────────────────────────────────────────────
     // One guard per surface, never a condition buried inside a flow. Allowed()/Menu()
@@ -507,16 +408,14 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
                 RomHackNotice.MarkFlagged(documentId);
                 if (!_viewModel.OpenSaveIsReadOnly) return; // already accepted (e.g. on Home)
                 var choice = await PadMenu.ShowAsync(_hostGrid, RomHackNotice.Title, RomHackNotice.Warning,
-                    new PadOption(RomHackNotice.ReadOnlyOption, IconPath: "box",
-                        Detail: "Look at boxes and party. Nothing is ever written."),
+                    new PadOption(RomHackNotice.ReadOnlyOption, IconPath: "box"),
                     new PadOption(RomHackNotice.EditOption, Glyph: "!", Accent: UiTokens.Bad,
-                        Detail: "Restore points can undo any edit. Change this later from Home."));
+                        Detail: "You can change this later from Home."));
                 if (choice == RomHackNotice.EditOption) _viewModel.AcceptHackRisk();
                 break;
             case LayoutRiskKind.CorruptingLayout when CorruptingExplained.Add(documentId):
                 await PadMenu.ShowAsync(_hostGrid, RomHackNotice.CorruptingTitle,
-                    $"PKForge can show this save but will not write it: {risk.Reason}\n" +
-                    "Writing it would break the file, so there is no way to edit it at your own risk.", "OK");
+                    $"This save can only be viewed: {risk.Reason}", "OK");
                 break;
         }
     }
@@ -548,7 +447,7 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
     }
 
 
-    // The box and the editor panel split the width as the mockup does: 1072 to 740.
+    // The box and the editor panel split the width as the design does: 1072 to 740.
     private static readonly GridLength PanelWidth = new(740, GridUnitType.Star);
     private static readonly double PanelSpacing = Design(32);
 
@@ -656,7 +555,7 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
                 : "This Pokémon";
             if (string.IsNullOrWhiteSpace(name)) name = "This Pokémon";
             var choice = await PadMenu.ShowAsync(_hostGrid, "Unsaved changes",
-                $"{name} has changes that are not in your save yet.",
+                $"{name}",
                 "Save changes", "Discard changes", "Keep editing");
             switch (choice)
             {
@@ -819,7 +718,8 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
                 BoxTools: session.SupportsBoxTools,
                 CreateMon: Guard.Allows(SaveAction.CreateMon),
                 BatchEdit: Guard.Allows(SaveAction.BatchEdit),
-                LivingDex: session.LivingDexBundle is not null));
+                LivingDex: session.LivingDexBundle is not null,
+                Battle: PKForge.Engine.StrategyService.GameOf(session) is not null));
             var shelves = groups.Select(g => new HubShelf(g.Title, [.. g.Rows.Select(r => new HubTile(r.Title, r.Detail, r.Icon, r.Short))])).ToList();
             var (opened, tab, row) = await ToolHubScreen.ShowAsync(_hostGrid, shelves, () => BoxCardOf(session), _toolsTab, _toolsRow);
             (_toolsTab, _toolsRow) = (tab, row);
@@ -828,7 +728,7 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
             {
                 // These turn the boxes into another mode: the hub steps aside for good.
                 case StorageTool.MultiSelect: EnterSelectMode(); return;
-                case StorageTool.BoxManager: EnterBoxManageMode(); return;
+                case StorageTool.BoxManager: OpenBoxManager(); return;
                 case StorageTool.SortBoxes: await ShowSortMenuAsync(); break;
                 case StorageTool.ImportFiles: await BulkImportAsync(); break;
                 case StorageTool.ImportShowdown: await ImportShowdownTeamAsync(); break;
@@ -838,6 +738,9 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
                 case StorageTool.DayCare: await DaycareEditor.ShowAsync(_hostGrid, session, _viewModel); break;
                 case StorageTool.BatchEditor: await RunBatchEditorAsync(); break;
                 case StorageTool.BattlePrep: await ShowBattlePrepAsync(); break;
+                case StorageTool.TeamCheck: await ShowTeamCheckAsync(session); break;
+                case StorageTool.SpeedTiers: await ShowSpeedTiersAsync(session); break;
+                case StorageTool.BattleSets: await ShowBattleSetsAsync(session); break;
                 case StorageTool.Presets: await ShowPresetsMenuAsync(); break;
                 case StorageTool.Rename: await ShowBatchRenameAsync(); break;
                 case StorageTool.TrainerProfiles: await ShowTrainerProfilesAsync(); break;
@@ -898,281 +801,7 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
         return new SaveDataCard(game, session.GetBoxName(box), -1, facts, seats);
     }
 
-    /// <summary>Game-style box ordering lives directly in storage: the current box is
-    /// picked up, breathes in the normal box bar, and L/R trades it with its neighbor.</summary>
-    private void EnterBoxManageMode()
-    {
-        if (_viewModel.BoxCount == 0) return;
-        if (_viewModel.BoxIndex < 0) _viewModel.BoxIndex = 0;
-        _boxManageMode = true;
-        _boxHeld = false;
-        _heldBox = _viewModel.BoxIndex;
-        _slotBeforeBoxManage = _viewModel.SelectedSlot;
-        _viewModel.SelectedSlot = -1;
-        _markedBoxes.Clear();
-        // Multi-select marks survive the trip: the box manager can add whole boxes to them.
-        if (_selectHeld) { _selectHeld = false; _viewModel.CommitRectangle(); }
-        _viewModel.CancelCarry();
-        _viewModel.Status = "Box manager - A hold · L/R browse · Y mark box · X actions";
-        _sidePanel.IsVisible = false;
-        _storageContent.ColumnDefinitions[1].Width = new GridLength(0);
-        _storageContent.ColumnSpacing = 0;
-        _canvas.EnableTouchEvents = false;
-        _boxNeighbors.IsVisible = true;
-        _boxNeighbors.HeightRequest = 100;
-        SetBoxManageFooter();
-        if (_boxManagePulseTimer is null)
-        {
-            _boxManagePulseTimer = Dispatcher.CreateTimer();
-            _boxManagePulseTimer.Interval = TimeSpan.FromMilliseconds(60);
-            _boxManagePulseTimer.Tick += BoxManagePulse;
-        }
-        _boxBar.InvalidateSurface();
-    }
-
-    private void BoxManagePulse(object? sender, EventArgs args) => _boxBar.InvalidateSurface();
-
-    private void UpdateBoxManagePulse()
-    {
-        if (_boxManageMode && _boxHeld && MotionSetting.Decorative) _boxManagePulseTimer?.Start();
-        else _boxManagePulseTimer?.Stop();
-    }
-
-    private void ExitBoxManageMode()
-    {
-        if (!_boxManageMode) return;
-        _boxManageMode = false;
-        _boxHeld = false;
-        _markedBoxes.Clear();
-        _boxManagePulseTimer?.Stop();
-        _boxNeighbors.IsVisible = false;
-        _canvas.EnableTouchEvents = true;
-        _sidePanel.IsVisible = true;
-        _storageContent.ColumnDefinitions[1].Width = PanelWidth;
-        _storageContent.ColumnSpacing = PanelSpacing;
-        _viewModel.SelectedSlot = _slotBeforeBoxManage;
-        if (_viewModel.SelectMode) _viewModel.Status = $"Multi-select - {_viewModel.MarkedCount} marked";
-        else ShowReady();
-        RepaintStorage();
-    }
-
     private readonly CarryHand _hand = new();
-
-    // A held box moves by writing the save: one press, one swap.
-    bool IPadPagingHandler.ShouldersRepeat => !_boxHeld;
-
-    private async Task ShiftHeldBoxAsync(int delta)
-    {
-        if (_boxManageBusy) return;
-        var target = _heldBox + delta;
-        if ((uint)target >= (uint)_viewModel.BoxCount)
-        {
-            _viewModel.Status = delta < 0 ? "Box is already first" : "Box is already last";
-            return;
-        }
-
-        _boxManageBusy = true;
-        try
-        {
-            var from = _heldBox;
-            var ok = await _viewModel.RunMutationAsync(session =>
-            {
-                session.SwapBoxes(from, target);
-                return new GenerationOutcome(true, $"Box {from + 1:00} swapped with box {target + 1:00}.");
-            }, Math.Max(0, _viewModel.SelectedSlot), refreshSlot: false, action: SaveAction.Move);
-            if (!ok) return;
-            _heldBox = target;
-            _viewModel.BoxIndex = target;
-            _viewModel.RefreshAllSlots();
-            _viewModel.Status = $"Holding box {_heldBox + 1:00} - L/R swap · A drop";
-            _canvas.InvalidateSurface();
-            _boxBar.InvalidateSurface();
-            _boxNeighbors.InvalidateSurface();
-        }
-        finally { _boxManageBusy = false; }
-    }
-
-    private void BrowseManagedBoxes(int delta)
-    {
-        var target = _viewModel.BoxIndex + delta;
-        if ((uint)target >= (uint)_viewModel.BoxCount) return;
-        _viewModel.BoxIndex = target;
-        _heldBox = target;
-        SetBoxManageFooter();
-        _boxNeighbors.InvalidateSurface();
-    }
-
-    private void ToggleMarkedBox()
-    {
-        var box = _viewModel.BoxIndex;
-        if (!_markedBoxes.Remove(box)) _markedBoxes.Add(box);
-        _viewModel.Status = _markedBoxes.Count == 0
-            ? "Box manager - no boxes selected"
-            : $"Box manager - {Count(_markedBoxes.Count, "box", "boxes")} selected";
-        SetBoxManageFooter();
-        _boxNeighbors.InvalidateSurface();
-    }
-
-    private async Task ShowBoxBulkActionsAsync()
-    {
-        if (_boxHeld || _boxManageBusy) return;
-        var selected = _markedBoxes.Count == 0 ? new[] { _viewModel.BoxIndex } : _markedBoxes.OrderBy(x => x).ToArray();
-        var noun = selected.Length == 1 ? $"box {selected[0] + 1:00}" : $"{selected.Length} selected boxes";
-        var emptyLabel = _markedBoxes.Count > 0 ? "Empty selected boxes" : "Empty all boxes";
-        var choice = await PadMenu.ShowAsync(_hostGrid, $"Box actions · {noun}",
-            Note("No selection means the current box."),
-            Menu(
-                new PadOption("Select Pokémon in these boxes", IconPath: "select", Detail: "Then act on them in multi-select."),
-                new PadOption("Mark all boxes", IconPath: "selectall", Detail: "For the actions below."),
-                new PadOption("Lock / Unlock box(es)", IconPath: "padlock", Detail: "Sorting, batch edits and emptying skip locked ones."),
-                Allowed(SaveAction.Duplicate, new("Copy box(es)…", IconPath: "copy", Detail: "Over other boxes, replacing what is there.")),
-                new PadOption("Delete box(es) (rescue Pokémon)", IconPath: "delete", Detail: "Their Pokémon move to free slots first."),
-                new PadOption(emptyLabel, IconPath: "clear", Detail: "Releases their Pokémon; the party stays."),
-                new PadOption("Clear box marks", IconPath: "deselect"),
-                new PadOption("Save box(es) as .pk files…", IconPath: "folder", Detail: "One per Pokémon; nothing is replaced."),
-                // Name/wallpaper act on the box under the cursor (PKHeX SAV_BoxLayout edits one box at a time).
-                _sessionsFor() is { } layoutSession && Engine.BoxLayoutService.SupportsNames(layoutSession)
-                    ? new PadOption(BoxLayoutEditor.RenameLabel, IconPath: "rename") : null,
-                _sessionsFor() is { } wallSession && Engine.BoxLayoutService.SupportsWallpapers(wallSession)
-                    ? new PadOption(BoxLayoutEditor.WallpaperLabel, IconPath: "box") : null));
-        if ((choice == BoxLayoutEditor.RenameLabel || choice == BoxLayoutEditor.WallpaperLabel) && _sessionsFor() is { } boxSession)
-        {
-            var box = _viewModel.BoxIndex;
-            var changed = choice == BoxLayoutEditor.RenameLabel
-                ? await BoxLayoutEditor.RenameAsync(_hostGrid, boxSession, _viewModel, box)
-                : await BoxLayoutEditor.PickWallpaperAsync(_hostGrid, boxSession, _viewModel, box);
-            if (changed) { _boxBar.InvalidateSurface(); _boxNeighbors.InvalidateSurface(); }
-            SetBoxManageFooter();
-            return;
-        }
-        if (choice == "Mark all boxes")
-        {
-            _markedBoxes.Clear();
-            foreach (var box in Enumerable.Range(0, _viewModel.BoxCount)) _markedBoxes.Add(box);
-            _viewModel.Status = $"Box manager - {_markedBoxes.Count} boxes selected";
-            SetBoxManageFooter();
-            _boxNeighbors.InvalidateSurface();
-            return;
-        }
-        if (choice == "Select Pokémon in these boxes")
-        {
-            // Box marks become Pokémon marks: back on the grid in multi-select, ready for X.
-            if (!_viewModel.SelectMode) _viewModel.EnterSelectMode();
-            _viewModel.MarkBoxes(selected);
-            ExitBoxManageMode();
-            return;
-        }
-        if (choice == "Clear box marks")
-        {
-            _markedBoxes.Clear();
-            SetBoxManageFooter();
-            _boxNeighbors.InvalidateSurface();
-            return;
-        }
-        if (choice == "Save box(es) as .pk files…")
-        {
-            var boxes = selected.ToHashSet();
-            await SavePkFilesAsync([.. _viewModel.AllSlots.Where(s => boxes.Contains(s.Box) && s.Species is > 0)
-                .OrderBy(s => s.Box).ThenBy(s => s.Slot).Select(s => (s.Box, s.Slot))], noun);
-            return;
-        }
-        if (choice == "Lock / Unlock box(es)")
-        {
-            var docId = DocumentId;
-            if (docId is null) return;
-            var lockedCount = 0;
-            foreach (var box in selected)
-                if (Protection.ToggleBox(docId, box)) lockedCount++;
-            _viewModel.Status = $"{Count(Protection.LockedBoxes(docId).Count, "box", "boxes")} locked.";
-            SetBoxManageFooter();
-            _boxNeighbors.InvalidateSurface();
-            return;
-        }
-        var lockedTargets = selected.Where(box => DocumentId is not null && Protection.IsBoxLocked(DocumentId!, box)).ToList();
-        if ((choice == "Empty selected boxes" || choice == "Delete box(es) (rescue Pokémon)") && lockedTargets.Count > 0)
-        {
-            _viewModel.Status = lockedTargets.Count == 1
-                ? $"Box {lockedTargets[0] + 1} is locked. Unlock it first."
-                : $"{lockedTargets.Count} of these boxes are locked. Unlock them first.";
-            return;
-        }
-        if (choice == emptyLabel && choice == "Empty selected boxes")
-        {
-            var confirmed = await PadMenu.ConfirmAsync(_hostGrid, "Empty selected boxes?",
-                $"Every Pokémon in {Count(selected.Length, "box", "boxes")} is released. Restore points can undo it.", "Empty");
-            if (!confirmed) return;
-            await _viewModel.RunMutationAsync(session =>
-            {
-                foreach (var box in selected) session.ClearBox(box);
-                return new GenerationOutcome(true, $"Emptied {Count(selected.Length, "box", "boxes")}.");
-            }, Math.Max(0, _viewModel.SelectedSlot), refreshSlot: false, action: SaveAction.Release);
-        }
-        else if (choice == "Empty all boxes")
-        {
-            var docId = DocumentId;
-            if (docId is not null && Protection.LockedBoxes(docId).Count > 0)
-            {
-                _viewModel.Status = "Locked boxes are protected - unlock or empty them one by one";
-                return;
-            }
-            var confirmed = await PadMenu.ConfirmAsync(_hostGrid, "Empty every box?",
-                "Every boxed Pokémon is released; the party stays. Restore points can undo it.", "Empty all");
-            if (!confirmed) return;
-            await _viewModel.RunMutationAsync(session =>
-            {
-                foreach (var box in Enumerable.Range(0, _viewModel.BoxCount)) session.ClearBox(box);
-                return new GenerationOutcome(true, "All storage boxes emptied.");
-            }, Math.Max(0, _viewModel.SelectedSlot), refreshSlot: false, action: SaveAction.Release);
-        }
-        else if (choice == "Copy box(es)…")
-        {
-            var starts = Enumerable.Range(0, _viewModel.BoxCount - selected.Length + 1)
-                .Select(i => $"Start at box {i + 1:00}").ToArray();
-            var targetChoice = await PadMenu.ShowAsync(_hostGrid, "Copy boxes", "Choose the first destination box. Existing contents there will be replaced.", starts);
-            var start = Array.IndexOf(starts, targetChoice);
-            if (start < 0) return;
-            var confirmed = await PadMenu.ConfirmAsync(_hostGrid, "Replace destination boxes?",
-                $"{Count(selected.Length, "box", "boxes")} copied from box {start + 1:00} on, replacing what is there.", "Copy");
-            if (!confirmed) return;
-            await _viewModel.RunMutationAsync(session =>
-            {
-                var copies = selected.Select(source => Enumerable.Range(0, _viewModel.BoxCapacity)
-                    .Where(slot => !session.ReadEntity(source, slot).IsEmpty)
-                    .Select(slot => (Slot: slot, Export: session.ExportSlot(source, slot))).ToArray()).ToArray();
-                for (var i = 0; i < copies.Length; i++)
-                {
-                    session.ClearBox(start + i);
-                    foreach (var copy in copies[i])
-                        session.ImportSlot(start + i, copy.Slot, copy.Export.Data, copy.Export.Format);
-                }
-                return new GenerationOutcome(true, $"Copied {Count(copies.Length, "box", "boxes")} from box {start + 1:00} on.");
-            }, Math.Max(0, _viewModel.SelectedSlot), refreshSlot: false, action: SaveAction.Duplicate);
-        }
-        else if (choice == "Delete box(es) (rescue Pokémon)")
-        {
-            var rescueNote = selected.Length >= _viewModel.BoxCount
-                ? "Every box is selected: rescued Pokémon have nowhere to go, so they are released."
-                : "Pokémon are rescued into free slots first.";
-            var confirmed = await PadMenu.ConfirmAsync(_hostGrid, "Delete selected boxes?",
-                $"{Count(selected.Length, "box", "boxes")} leave the order. {rescueNote}", "Delete");
-            if (!confirmed) return;
-            await _viewModel.RunMutationAsync(session =>
-            {
-                foreach (var box in selected.OrderByDescending(x => x)) session.DeleteBox(box);
-                return new GenerationOutcome(true, $"Deleted {Count(selected.Length, "box", "boxes")}.");
-            }, Math.Max(0, _viewModel.SelectedSlot), refreshSlot: false, action: SaveAction.Move);
-        }
-        else return;
-
-        _markedBoxes.Clear();
-        _viewModel.RefreshAllSlots();
-        // Box writes move Pokémon between slots: slot marks would point at the wrong mons.
-        _viewModel.ClearMarksQuietly();
-        _heldBox = _viewModel.BoxIndex;
-        SetBoxManageFooter();
-        _canvas.InvalidateSurface();
-        _boxNeighbors.InvalidateSurface();
-    }
 
     /// <summary>The multi-select action menu (X): selection shortcuts first, then what to do
     /// with the marked Pokémon. Actions only appear once something is marked - no dead entries.</summary>
@@ -1318,7 +947,7 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
         {
             new(_viewModel.CurrentBoxFullyMarked ? $"Unmark {page}" : $"Select all in {page}", IconPath: "selectall"),
             new("Select all boxes", IconPath: "all"),
-            new($"Invert {page}", IconPath: "invert", Detail: "Swap marked and unmarked."),
+            new($"Invert {page}", IconPath: "invert"),
         };
         if (count > 0)
         {
@@ -1330,14 +959,15 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
                 new PadOption("Move to another game…", IconPath: "send", Detail: "They leave this save."),
                 Allowed(SaveAction.Duplicate, new("Copy to another game…", IconPath: "copy", Detail: "The originals stay here.")),
                 Allowed(SaveAction.Duplicate, new("Duplicate", IconPath: "copy", Detail: "Into the first free box slots.")),
-                new PadOption("Export (.pk files)", IconPath: "export", Detail: "Share each as its own file."),
-                new PadOption("Save .pk files to a folder", IconPath: "folder", Detail: "One per Pokémon; nothing is replaced."),
+                new PadOption("Send to Poképark", IconPath: "park", Detail: count == 1 ? "It stays in this save too." : "They stay in this save too."),
+                new PadOption("Export (.pk files)", IconPath: "export"),
+                new PadOption("Save .pk files to a folder", IconPath: "folder"),
                 new PadOption("Release", IconPath: "release")));
             options.AddRange(BulkOptions());
         }
-        options.Add(new("Mark Pokémon holding…", IconPath: "item", Detail: "Pick an item, then mark them or go to one."));
+        options.Add(new("Mark Pokémon holding…", IconPath: "item"));
         options.Add(new("Box manager…", IconPath: "box", Detail: "Reorder, copy, lock or empty."));
-        options.Add(new("Back to move mode", IconPath: "confirm", Detail: "Leave multi-select."));
+        options.Add(new("Back to move mode", IconPath: "confirm"));
 
         var choice = await PadMenu.ShowAsync(_hostGrid, $"Multi-select · {count} marked",
             Note("Marks stay while you change box with L/R."), options.ToArray());
@@ -1390,6 +1020,9 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
             case "Copy to Bank":
                 await SendSelectionToBankAsync(copy: true);
                 break;
+            case "Send to Poképark":
+                await SendToParkAsync([.. _viewModel.MarkedSlots], marked: true);
+                break;
             case "Export (.pk files)":
             {
                 var directory = System.IO.Path.Combine(FileSystem.CacheDirectory, "export");
@@ -1411,7 +1044,7 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
                 await ReleaseSelectionAsync();
                 break;
             case "Box manager…":
-                EnterBoxManageMode();
+                OpenBoxManager();
                 return;
             case "Back to move mode":
                 ExitSelectMode();
@@ -1472,7 +1105,7 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
         // batch (per-mon prompts over N mons would be a questionnaire).
         var marked = _viewModel.MarkedSlots.ToArray();
         var firstExport = session.ExportSlot(marked[0].Box, marked[0].Slot);
-        var firstPreview = await transfer.PreviewAsync(firstExport.Data, MonName(marked[0].Box, marked[0].Slot), target, startAt: startAt);
+        var firstPreview = await transfer.PreviewAsync(firstExport.Data, MonName(marked[0].Box, marked[0].Slot), target, format: firstExport.Format, startAt: startAt);
         if (!await Services.TransferPreviewPrompt.ConfirmAsync(_hostGrid, firstPreview,
                 count == 1 ? MonName(marked[0].Box, marked[0].Slot) : $"{MonName(marked[0].Box, marked[0].Slot)} (1 of {count})", target.GameLabel)) return;
 
@@ -1480,7 +1113,7 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
         // these slots in one write, and a failed release takes the batch back out of that game.
         var items = marked.Select(m => session.ExportSlot(m.Box, m.Slot))
             .Select((export, i) => new PKForge.Engine.TransferItem(export.Data, export.Format, MonName(marked[i].Box, marked[i].Slot))).ToArray();
-        var leaving = PortalSources(marked);
+        using var scene = BetweenGames(copy, target, marked);
         IReadOnlyList<SlotRef> landed = [];
         var outcome = await PKForge.Engine.BankTransfers.MoveAsync(items.Length, target.GameLabel,
             async () =>
@@ -1498,7 +1131,58 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
         if (outcome.Success && copy) _viewModel.ClearMarksQuietly();
         if (outcome.Success) _viewModel.ReportWrite(outcome.Message);
         else _viewModel.Status = outcome.Message;
-        if (outcome.Success) PlayPortal(leaving);
+        if (!outcome.Success) return;
+        // The emptied box, then the cartridges over it.
+        _canvas.InvalidateSurface();
+        _boxBar.InvalidateSurface();
+        await scene.PlayAsync(_hostGrid, outcome.Message);
+    }
+
+    /// <summary>The open save as Home's shelf knows it; null when it is not on the shelf.</summary>
+    private static DetectedSave? OpenGame()
+    {
+        var services = IPlatformApplication.Current?.Services;
+        return services?.GetService<ISaveSessionService>()?.Current?.Document.DocumentId is { } open
+            ? services.GetService<SavePickerViewModel>()?.Saves.FirstOrDefault(s => s.DocumentId == open)
+            : null;
+    }
+
+    /// <summary>What stands at <paramref name="slots"/>, in their order: read before a write changes them.</summary>
+    private SlotSummary[] Standing(IEnumerable<(int Box, int Slot)> slots)
+    {
+        var all = _viewModel.AllSlots;
+        return [.. slots.Select(m => all.FirstOrDefault(s => s.Box == m.Box && s.Slot == m.Slot)).OfType<SlotSummary>()];
+    }
+
+    /// <summary>The cartridge scene of a send to another game, made while the Pokémon still stand in their slots.</summary>
+    private TransferScene BetweenGames(bool copy, DetectedSave target, IEnumerable<(int Box, int Slot)> slots) =>
+        TransferScene.Between(copy, OpenGame(), _viewModel.Save?.Generation ?? 0, target,
+            Standing(slots.Take(TransferScenePaint.MaxMembers(copy ? TransferSceneKind.Copy : TransferSceneKind.Move))),
+            _sprites, BdspIcons.AppliesTo(_viewModel.Save?.Format));
+
+    /// <summary>The cartridge scene of a duplicate in this game.</summary>
+    private TransferScene Duplicated(IEnumerable<(int Box, int Slot)> slots) =>
+        TransferScene.Duplicate(OpenGame(), _viewModel.Save?.Generation ?? 0,
+            Standing(slots.Take(TransferScenePaint.MaxMembers(TransferSceneKind.Duplicate))), _sprites, BdspIcons.AppliesTo(_viewModel.Save?.Format));
+
+    /// <summary>Sends Pokémon of this save to the Poképark, as many as there is room for; they stay here too.</summary>
+    private async Task SendToParkAsync(IReadOnlyList<(int Box, int Slot)> slots, bool marked = false)
+    {
+        var sent = IPlatformApplication.Current!.Services.GetRequiredService<PokeparkService>().AddSaveVisitors(slots);
+        if (sent.Arrival is { } arrival)
+        {
+            // The marks stay when some could not go: the player sees what the rest is about.
+            if (marked && sent.Left is null) _viewModel.ClearMarksQuietly();
+            _canvas.InvalidateSurface();
+            _boxBar.InvalidateSurface();
+            // The scene says who moved in; what is left to say is said once it has ended.
+            if (await ParkArrivalOverlay.PlayAsync(_hostGrid, sent.Joined, arrival, _sprites))
+            {
+                if (sent.Left is { } left) _viewModel.Status = left;
+                return;
+            }
+        }
+        _viewModel.Status = sent.Message;
     }
 
     /// <summary>A marked Pokémon's name for a message: its nickname, else its species, never a file name.</summary>
@@ -1543,6 +1227,7 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
         if (_sessionsFor() is null) return;
         var sources = _viewModel.MarkedSlots.ToArray();
         var used = new HashSet<(int Box, int Slot)>();
+        using var scene = Duplicated(sources);
         var ok = await _viewModel.RunMutationAsync(s =>
         {
             var cloned = 0;
@@ -1565,10 +1250,14 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
             }
             return new GenerationOutcome(cloned > 0,
                 cloned == 0 ? "No Pokémon could be duplicated. Check free storage."
-                : $"Cloned {cloned} Pokémon." + (cloned < sources.Length ? $" {sources.Length - cloned} could not be duplicated." : ""));
+                : $"{cloned} Pokémon duplicated." + (cloned < sources.Length ? $" {sources.Length - cloned} could not be duplicated." : ""));
         }, Math.Max(0, _viewModel.SelectedSlot), action: SaveAction.Duplicate);
         _viewModel.RefreshAllSlots();
-        if (ok) _viewModel.ClearMarksQuietly();
+        if (!ok) return;
+        _viewModel.ClearMarksQuietly();
+        _canvas.InvalidateSurface();
+        _boxBar.InvalidateSurface();
+        await scene.PlayAsync(_hostGrid, _viewModel.Status);
     }
 
     /// <summary>Deposits every marked mon in the Bank, all or none: every one is read first,
@@ -1622,7 +1311,7 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
             }
         }
         var confirmed = await PadMenu.ConfirmAsync(_hostGrid, "Release selection?",
-            $"Release all {_viewModel.MarkedCount} marked Pokémon? Restore points can undo it.",
+            $"{_viewModel.MarkedCount} Pokémon. Restore points can undo it.",
             "Release all");
         if (!confirmed) return;
         await _viewModel.BulkReleaseAsync();
@@ -1701,11 +1390,11 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
         if (session.LivingDexBundle is not { } bundleName)
         {
             await PadMenu.ShowAsync(_hostGrid, "No living dex for this game",
-                "PKForge has no pre-made living dex for this game yet. Nothing was changed.", "OK");
+                "PKForge has none for this game yet.", "OK");
             return;
         }
         var confirmed = await PadMenu.ConfirmAsync(_hostGrid, "Generate living dex?",
-            "This OVERWRITES every box with one legal Pokémon of every species this game supports. " +
+            "This replaces every box with one legal Pokémon of each species. " +
             "Restore points can undo it.",
             "Fill my boxes");
         if (!confirmed) return;
@@ -1721,12 +1410,11 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
         catch
         {
             await PadMenu.ShowAsync(_hostGrid, "No living dex for this game",
-                "The living dex file for this game is missing from the app. Nothing was changed.", "OK");
+                "Its file is missing from the app.", "OK");
             return;
         }
 
-        var overlay = LoadingOverlay.Show(_hostGrid, "Filling the living dex…",
-            "One of every species, copied from the pre-generated dex. This is a straight write.");
+        var overlay = LoadingOverlay.Show(_hostGrid, "Filling the living dex…");
         GenerationOutcome? outcome = null;
         try
         {
@@ -1889,7 +1577,7 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
         if (!session.SupportsLegalityAnalysis)
         {
             await PadMenu.ShowAsync(_hostGrid, "Legality check",
-                "This save is a romhack format without offline legality tables - nothing to check here.", "OK");
+                "Legality can't be checked on this ROM hack.", "OK");
             return;
         }
 
@@ -1900,7 +1588,7 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
             var results = await _viewModel.GetLegalitySweepAsync(
                 () =>
                 {
-                    overlay = LoadingOverlay.Show(_hostGrid, "Checking legality…", "Scanning the party and every box.");
+                    overlay = LoadingOverlay.Show(_hostGrid, "Checking legality…");
                     overlay.Cancellation.Token.Register(cancellation.Cancel);
                 },
                 (done, total) => overlay?.Report(done, total),
@@ -1915,8 +1603,8 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
             var choice = illegal.Count == 0
                 ? await PadMenu.ShowAsync(_hostGrid, "Legality check", $"All {results.Count} Pokémon are legal.", "OK")
                 : await PadMenu.ShowAsync(_hostGrid, "Legality check",
-                    Note($"{illegal.Count} illegal of {results.Count}. The red-dotted slots in this box fail PKHeX's checks."),
-                    Menu(Allowed(SaveAction.EditMon, new("Legalize all illegal", IconPath: "fix", Detail: "Each flagged Pokémon gets its closest legal version.")),
+                    Note($"{illegal.Count} of {results.Count} are illegal, marked with a red dot."),
+                    Menu(Allowed(SaveAction.EditMon, new("Legalize all illegal", IconPath: "fix", Detail: "PID, nature or IVs may change.")),
                         new PadOption("Close", IconPath: "close")));
             if (choice == "Legalize all illegal")
                 await LegalizeAllIllegalAsync(illegal);
@@ -1940,12 +1628,12 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
         if (session is null || legalizer is null) return;
 
         var confirmed = await PadMenu.ConfirmAsync(_hostGrid, "Legalize all illegal?",
-            $"{illegal.Count} Pokémon will be rewritten to their closest legal versions. " +
+            $"{illegal.Count} Pokémon. Their PID, nature or IVs may change. " +
             "Restore points can undo it.", "Legalize");
         if (!confirmed) return;
 
         var targets = illegal.Select(v => (v.Box, v.Slot)).ToList();
-        var overlay = LoadingOverlay.Show(_hostGrid, "Legalizing…", "Repairing every flagged Pokémon in one write.");
+        var overlay = LoadingOverlay.Show(_hostGrid, "Legalizing…");
         try
         {
             var ok = await _viewModel.RunMutationAsync(
@@ -1975,7 +1663,7 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
         if (!session.SupportsLegalityAnalysis)
         {
             await PadMenu.ShowAsync(_hostGrid, "Audit report",
-                "This save is a romhack format without offline legality tables - nothing to audit here.", "OK");
+                "Legality can't be checked on this ROM hack.", "OK");
             return;
         }
 
@@ -1988,7 +1676,7 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
             sweep = await _viewModel.GetLegalitySweepAsync(
                 () =>
                 {
-                    overlay = LoadingOverlay.Show(_hostGrid, "Auditing…", "Fingerprinting every Pokémon and checking values.");
+                    overlay = LoadingOverlay.Show(_hostGrid, "Auditing…");
                     overlay.Cancellation.Token.Register(cancellation.Cancel);
                 },
                 (done, total) => overlay?.Report(done, total),
@@ -2064,10 +1752,12 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
             var rng = session.GetRngInfo(summary.Box, summary.Slot);
             var detail = session.ReadEntity(summary.Box, summary.Slot);
             var tid = session.GetMetInfo(summary.Box, summary.Slot).TID;
+            var name = detail.Nickname is { Length: > 0 } ? detail.Nickname : detail.SpeciesName;
+            // Gen 1/2 have no PID: every Pokémon of a trainer would share one fingerprint.
             fingerprints.Add(new MonFingerprint(
                 rng.Pid, rng.EncryptionConstant, detail.OriginalTrainer, tid,
                 summary.Box == -1 ? $"Party {summary.Slot + 1}" : $"B{summary.Box + 1}-{summary.Slot + 1}",
-                detail.Nickname is { Length: > 0 } ? detail.Nickname : detail.SpeciesName));
+                name, session.Generation <= 2 ? MonFingerprint.GameBoy(detail.Species, detail.Level, rng.IVs, name) : null));
         }
         return fingerprints;
     }
@@ -2083,7 +1773,7 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
         };
         if (clones.Count == 0)
         {
-            lines.Add("No clones: every Pokémon has a unique identity fingerprint.");
+            lines.Add("No clones.");
         }
         else
         {
@@ -2097,7 +1787,7 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
         lines.Add(string.Empty);
         if (illegal.Count == 0)
         {
-            lines.Add("No impossible values: every Pokémon passed PKHeX's checks.");
+            lines.Add("No impossible values.");
         }
         else
         {
@@ -2109,7 +1799,7 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
             }
         }
         lines.Add(string.Empty);
-        lines.Add("Bank audit is future work: bank entries keep no EC/PID fingerprint.");
+        lines.Add("The Bank is not checked here.");
         return lines;
     }
 
@@ -2142,8 +1832,8 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
         var legalizer = IPlatformApplication.Current!.Services.GetRequiredService<ILegalizerService>();
         var data = IPlatformApplication.Current!.Services.GetRequiredService<IGameDataService>();
 
-        var choice = await PadMenu.ShowAsync(_hostGrid, "Egg factory", "Every egg fills an empty PC slot. One backed-up write.",
-            new PadOption("One egg of every species", IconPath: "egg", Detail: "One per evolution line: an egg hatches as the first stage."),
+        var choice = await PadMenu.ShowAsync(_hostGrid, "Egg factory", "Eggs go into empty slots.",
+            new PadOption("One egg of every species", IconPath: "egg", Detail: "One per evolution line."),
             new PadOption("Pick a species…", IconPath: "pokedex"));
         if (choice is null) return;
 
@@ -2168,7 +1858,7 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
         var shiny = await PadMenu.ConfirmAsync(_hostGrid, "Shiny eggs?", "Every egg hatches shiny.", "Yes, shiny");
 
         var options = new Domain.EggOptions(maxIv, shiny);
-        var overlay = LoadingOverlay.Show(_hostGrid, "Generating eggs…", "Each egg comes from the game's own egg encounter, checked by PKHeX.");
+        var overlay = LoadingOverlay.Show(_hostGrid, "Generating eggs…");
         try
         {
             var list = species;
@@ -2186,12 +1876,12 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
         if (Denied(SaveAction.BatchEdit)) return;
         var session = _sessionsFor();
         if (session is null) return;
-        var choice = await PadMenu.ShowAsync(_hostGrid, "Battle prep", "Every action is one backed-up write.",
+        var choice = await PadMenu.ShowAsync(_hostGrid, "Battle prep", null,
             new PadOption("Heal party", IconPath: "heal"),
             new PadOption("Heal all (party + boxes)", IconPath: "heal"),
-            new PadOption("PP Max all moves", IconPath: "moves", Detail: "Max PP Ups on every move, in the party and unlocked boxes."),
+            new PadOption("PP Max all moves", IconPath: "moves", Detail: "PP Ups too. Locked boxes are skipped."),
             new PadOption("Set party to Lv50 (flat rules)", IconPath: "level"),
-            new PadOption("Set all to Lv100", IconPath: "level", Detail: "The party and every unlocked box go to level 100."));
+            new PadOption("Set all to Lv100", IconPath: "level", Detail: "Locked boxes are skipped."));
         if (choice is null) return;
 
         var party = new[] { -1 };
@@ -2236,7 +1926,7 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
         }
 
         var confirmed = await PadMenu.ConfirmAsync(_hostGrid, $"{choice}?",
-            $"Applies to {what}. Backed up first.", choice);
+            $"Applies to {what}.", choice);
         if (!confirmed) return;
 
         await _viewModel.RunMutationAsync(s =>
@@ -2470,7 +2160,7 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
                 .Append(new PadOption("Close", IconPath: "close"))
                 .ToArray();
             var choice = await PadMenu.ShowAsync(_hostGrid, "Compass settings",
-                "Pokemon Compass options. One backed-up write per change.", options);
+                null, options);
             if (choice is null or "Close") return;
 
             var setting = settings.FirstOrDefault(s => choice.StartsWith(s.Name + ":", StringComparison.Ordinal));
@@ -2531,7 +2221,7 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
             return;
         }
         var confirmed = await PadMenu.ConfirmAsync(_hostGrid, "Unlock legal fashion?",
-            "Unlock every outfit this Sword or Shield save can legitimately own. Restore points can undo it.", "Unlock");
+            "Every outfit this save can legally own.", "Unlock");
         if (!confirmed) return;
         await _viewModel.RunMutationAsync(s =>
         {
@@ -2543,13 +2233,13 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
     private async Task ShowFashionXYAsync(ISaveEngineSession session)
     {
         var choice = await PadMenu.ShowAsync(_hostGrid, "Fashion", Note(null),
-            new PadOption("Unlock all clothes", IconPath: "box", Detail: "Every outfit and accessory your trainer can wear."),
-            new PadOption("Max Style", IconPath: "trainer", Detail: $"Style is {session.GetStylePoints()} of {byte.MaxValue}. High Style opens the Lumiose boutiques and restaurants."));
+            new PadOption("Unlock all clothes", IconPath: "box"),
+            new PadOption("Max Style", IconPath: "trainer", Detail: $"Now {session.GetStylePoints()} of {byte.MaxValue}. Opens the Lumiose boutiques."));
         switch (choice)
         {
             case "Unlock all clothes":
                 if (!await PadMenu.ConfirmAsync(_hostGrid, "Unlock all clothes?",
-                    "Unlock every outfit this X or Y save can own. Restore points can undo it.", "Unlock")) return;
+                    "Every outfit this save can legally own.", "Unlock")) return;
                 await _viewModel.RunMutationAsync(s =>
                 {
                     s.UnlockAllLegalFashion();
@@ -2558,7 +2248,7 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
                 return;
             case "Max Style":
                 if (!await PadMenu.ConfirmAsync(_hostGrid, "Set Style to max?",
-                    "Lets you into every Lumiose boutique and restaurant without earning Style. Restore points can undo it.", "Set")) return;
+                    "Opens every Lumiose boutique and restaurant.", "Set")) return;
                 await _viewModel.RunMutationAsync(s =>
                 {
                     s.SetStylePoints(byte.MaxValue);
@@ -2586,12 +2276,12 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
             var options = Menu(
                 new("Save current trainer as profile", IconPath: "profile"),
                 _viewModel.SelectedSlot >= 0 && profiles.Count > 0
-                    ? Allowed(SaveAction.EditMon, new("Apply profile to selected Pokémon", IconPath: "profile", Detail: "Make a saved profile this Pokémon's original trainer."))
+                    ? Allowed(SaveAction.EditMon, new("Apply profile to selected Pokémon", IconPath: "profile"))
                     : null,
                 profiles.Count > 0 ? new("Delete a profile", IconPath: "delete") : null,
                 new(store.UseCurrentTrainerForGeneration
                     ? "Generated Pokémon obey trainer: ON"
-                    : "Generated Pokémon obey trainer: OFF", IconPath: "profile", Detail: "ON makes Pokémon you create belong to the open save's trainer.")).ToList();
+                    : "Generated Pokémon obey trainer: OFF", IconPath: "profile", Detail: "New Pokémon belong to the open save's trainer.")).ToList();
 
             var choice = await PadMenu.ShowAsync(_hostGrid, "Trainer profiles",
                 Note(profiles.Count == 0 ? "No named profiles yet." : string.Join('\n', profiles.Select(ProfileSummary))),
@@ -2940,7 +2630,7 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
             // A failure after the save was written (refreshing the grid) keeps the move: the save holds it.
             if (!outcome && bankWritten && _viewModel.MutationGeneration != generation) outcome = true;
             if (!outcome && bankWritten) RestoreBank(store, after!, before);
-            if (!outcome) { Report(bankWritten ? "Not saved: the file was left as it was, the items stay banked." : _viewModel.Status); BuildOffers(); Invalidate(); return; }
+            if (!outcome) { Report(bankWritten ? "Not saved." : _viewModel.Status); BuildOffers(); Invalidate(); return; }
             Report(moved < Math.Min(amount, offer.Entry.Count)
                 ? $"{name} ×{moved} came out: this game stops there. The rest stays banked."
                 : $"Saved: {name} ×{moved} from the Item Bank.");
@@ -2983,7 +2673,7 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
             if (!outcome && bankWritten && _viewModel.MutationGeneration != generation) outcome = true;
             if (!outcome && bankWritten) RestoreBank(store, after!, before);
             Report(outcome ? $"Saved: {name} ×{moved} is in the Item Bank." : bankWritten
-                ? "Not saved: the file was left as it was, and the Item Bank too." : _viewModel.Status);
+                ? "Not saved." : _viewModel.Status);
             _bankAmount = 1;
             Rebuild();
         }
@@ -3234,7 +2924,7 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
             if (Refuse()) return;
             var name = ItemName(item.Id);
             if (!await PadMenu.ConfirmAsync(_host, $"Remove {name}?",
-                $"Every {name} leaves the bag. Restore points can undo it.", "Remove")) return;
+                "Restore points can undo it.", "Remove")) return;
             await WriteAsync(item.Id, 0);
         }
 
@@ -3381,7 +3071,7 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
                     _bag.FirstOrDefault(p => p.Name == change.Pouch)?.Items.FirstOrDefault(i => i.Id == change.Item) is { } held
                     && held.Count < change.Count) : default;
                 var cap = capped.Pouch is null ? 0 : _bag.First(p => p.Name == capped.Pouch).Items.First(i => i.Id == capped.Item).Count;
-                Report(!outcome ? "Not saved: the file was left as it was."
+                Report(!outcome ? "Not saved."
                     : capped.Pouch is not null ? $"{ItemName(capped.Item)} stops at ×{cap} in this game."
                     : "Saved. Restart the game to see it.");
                 return outcome;
@@ -3404,7 +3094,7 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
                 stored = s.SetItemCount(pouchName, itemId, count);
                 return new GenerationOutcome(true, stored == 0 ? $"{name} removed." : $"{name} ×{stored}");
             }, _slotSeed, refreshSlot: false, action: SaveAction.EditInventory);
-            Report(outcome ? $"Saved: {(stored == 0 ? $"{name} removed" : $"{name} ×{stored}")}. Restart the game to see it." : "Not saved: the file was left as it was.");
+            Report(outcome ? $"Saved: {(stored == 0 ? $"{name} removed" : $"{name} ×{stored}")}. Restart the game to see it." : "Not saved.");
             Rebuild();
         }
 
@@ -3427,12 +3117,12 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
         private async Task ShowPresetsAsync()
         {
             if (!await FlushPendingAsync()) return;
-            var choice = await PadMenu.ShowAsync(_host, "Item presets", "Only items legal in this game are changed.",
-                new PadOption("Save current bag as preset", IconPath: "preset", Detail: "Store what your bag holds now, to apply again later."),
-                new PadOption("My item presets", IconPath: "preset", Detail: "Apply, update, rename or delete your saved bags."),
+            var choice = await PadMenu.ShowAsync(_host, "Item presets", null,
+                new PadOption("Save current bag as preset", IconPath: "preset"),
+                new PadOption("My item presets", IconPath: "preset"),
                 new PadOption("Refill this pouch to 99", IconPath: "fill"),
                 new PadOption("Give every Poké Ball x50", IconPath: "ball"),
-                new PadOption("Healing supplies x20", IconPath: "heal", Detail: "20 of each potion, drink, revive and status heal."),
+                new PadOption("Healing supplies x20", IconPath: "heal", Detail: "Potions, drinks, revives, status heals."),
                 new PadOption("Nuzlocke starter supplies", IconPath: "skull", Detail: "10 Poké Balls, 10 Potions, 3 Antidotes, 3 Paralyze Heals, 2 Escape Ropes."),
                 new PadOption("Remove every item in this pouch", IconPath: "clear"));
             if (choice is null) return;
@@ -3456,7 +3146,7 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
             if (choice == "Remove every item in this pouch")
             {
                 var confirmed = await PadMenu.ConfirmAsync(_host, "Empty this pouch?",
-                    $"Every item in {BagPouchLooks.Of(_bag[_pouchIndex].Name).Title} is removed. Restore points can undo it.", "Empty");
+                    $"{BagPouchLooks.Of(_bag[_pouchIndex].Name).Title}. Restore points can undo it.", "Empty");
                 if (!confirmed) return;
             }
 
@@ -3503,18 +3193,18 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
                 var presets = store.Read();
                 if (presets.Count == 0)
                 {
-                    await PadMenu.ShowAsync(_host, "My item presets", "Adjust your bag, then choose Save current bag as preset.", "OK");
+                    await PadMenu.ShowAsync(_host, "My item presets", "No preset yet. Use Save current bag as preset.", "OK");
                     return;
                 }
                 var labels = presets.Select(p => $"{p.Name} (Gen {p.Generation})").ToArray();
-                var selected = await PadMenu.ShowAsync(_host, "My item presets", "Presets set saved quantities. Other items stay in your bag.", labels);
+                var selected = await PadMenu.ShowAsync(_host, "My item presets", "Other items stay in your bag.", labels);
                 var index = Array.IndexOf(labels, selected);
                 if (index < 0) return;
                 var preset = presets[index];
                 var action = await PadMenu.ShowAsync(_host, preset.Name,
-                    $"{preset.Items.Count} items. Compatible items apply within Gen {preset.Generation}.",
+                    $"{preset.Items.Count} items, Gen {preset.Generation}",
                     new PadOption("Apply preset", IconPath: "confirm"),
-                    new PadOption("Update from current bag", IconPath: "refresh", Detail: "Replace this preset with what your bag holds now."),
+                    new PadOption("Update from current bag", IconPath: "refresh"),
                     new PadOption("Rename", IconPath: "rename"),
                     new PadOption("Delete", IconPath: "delete"));
                 if (action == "Rename")
@@ -3528,7 +3218,7 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
                 }
                 else if (action == "Update from current bag")
                 {
-                    if (await PadMenu.ConfirmAsync(_host, "Update preset?", "Replace this preset with the current bag and its generation?", "Update"))
+                    if (await PadMenu.ConfirmAsync(_host, "Update preset?", preset.Name, "Update"))
                         await SavePersonalPresetAsync(store, preset);
                 }
                 else if (action == "Apply preset")
@@ -3538,11 +3228,11 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
                         pouch => pouches.Contains(pouch) ? _session.GetPouchLegalItems(pouch) : []);
                     if (changes.Count == 0)
                     {
-                        await PadMenu.ShowAsync(_host, "No compatible items", $"This preset was saved for Gen {preset.Generation}. Only matching legal items can be applied.", "OK");
+                        await PadMenu.ShowAsync(_host, "No compatible items", $"This preset was made for Gen {preset.Generation}.", "OK");
                         continue;
                     }
                     if (!await PadMenu.ConfirmAsync(_host, "Apply item preset?",
-                        $"Set quantities for {changes.Count} items; skip {preset.Items.Count - changes.Count} incompatible items. Game quantity limits apply. Other items are kept.", "Apply")) continue;
+                        $"{changes.Count} items set, {preset.Items.Count - changes.Count} not in this game.", "Apply")) continue;
                     var ok = await _viewModel.RunMutationAsync(s =>
                     {
                         var original = s.GetBag().SelectMany(pouch => pouch.Items.Select(item =>
@@ -3689,33 +3379,6 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
             return true;
         }
 
-        if (_boxManageMode)
-        {
-            switch (button)
-            {
-                case PadButton.L:
-                    if (_boxHeld) _ = ShiftHeldBoxAsync(-1); else BrowseManagedBoxes(-1);
-                    return true;
-                case PadButton.R:
-                    if (_boxHeld) _ = ShiftHeldBoxAsync(1); else BrowseManagedBoxes(1);
-                    return true;
-                case PadButton.Y: ToggleMarkedBox(); return true;
-                case PadButton.X: ShowBoxBulkActionsAsync().Observe("box", ReportScreenError); return true;
-                case PadButton.A:
-                    _boxHeld = !_boxHeld;
-                    _heldBox = _viewModel.BoxIndex;
-                    _viewModel.Status = _boxHeld
-                        ? $"Holding box {_heldBox + 1:00} - L/R swap · A drop"
-                        : "Box manager - A hold · L/R browse · Y mark box · X actions";
-                    SetBoxManageFooter();
-                    UpdateBoxManagePulse();
-                    _boxBar.InvalidateSurface();
-                    return true;
-                case PadButton.B: ExitBoxManageMode(); return true;
-                default: return true;
-            }
-        }
-
         if (_editorFocusMode)
         {
             switch (button)
@@ -3801,7 +3464,7 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
                 _canvas.InvalidateSurface();
                 return true;
             case PadButton.X: ShowOrganizerMenuAsync().Observe("box", ReportScreenError); return true;
-            case PadButton.Start: EnterBoxManageMode(); return true;
+            case PadButton.Start: OpenBoxManager(); return true;
             case PadButton.B:
                 if (_viewModel.MarkedCount > 0) { _viewModel.ClearMarks(); _canvas.InvalidateSurface(); }
                 else ExitSelectMode();
@@ -4033,11 +3696,7 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
         var export = await Task.Run(() => session.ExportSlot(_viewModel.BoxIndex, slot));
         var partner = await Task.Run(() => HomeWidgets.PartnerFrom(export.Data, export.Format, origin, null, document.DocumentId));
         if (partner is null) { _viewModel.Status = "This Pokémon can't be a partner."; return; }
-        await HomeWidgets.SetPartnerAsync(partner);
-        _viewModel.Status = HomeWidgets.HasAny(HomeWidgetKind.Partner)
-            ? $"{partner.Name} is your partner on the home screen."
-            : $"{partner.Name} is your partner. Add the Partner widget from Settings › Home-screen widgets.";
-        await WidgetMenu.OfferOnceAsync(_hostGrid, HomeWidgetKind.Partner, $"{partner.Name} can keep you company on your home screen: the Partner widget shows it, asleep at night.");
+        await PartnerOverlay.ChooseAsync(_hostGrid, partner, _sprites, status => _viewModel.Status = status);
     }
 
     /// <summary>The open save's Day Care, for the egg widget's tap.</summary>
@@ -4056,32 +3715,32 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
         var options = new List<PadOption>();
         if (verdict is { Valid: false })
         {
-            options.Add(new("Explain legality", IconPath: "info", Detail: "Why it is flagged, and how to fix it."));
+            options.Add(new("Explain legality", IconPath: "info"));
             options.AddRange(Menu(
-                Allowed(SaveAction.EditMon, new("Legalize this one", IconPath: "fix", Detail: "Rewrite it to its closest legal version.")),
-                Allowed(SaveAction.EditMon, new("Legalize all illegal", IconPath: "fix", Detail: "Each flagged Pokémon gets its closest legal version."))));
+                Allowed(SaveAction.EditMon, new("Legalize this one", IconPath: "fix", Detail: "PID, nature or IVs may change.")),
+                Allowed(SaveAction.EditMon, new("Legalize all illegal", IconPath: "fix", Detail: "PID, nature or IVs may change."))));
         }
         options.AddRange(Menu(
             new PadOption("Summary", IconPath: "info"),
             CompareFlow.Option(ComparePlace(slot)),
             new PadOption("Edit", IconPath: "editor"),
             Allowed(SaveAction.EditMon, new("Evolve…", IconPath: "evolve")),
-            new PadOption("Send to Poképark", IconPath: "park", Detail: "A visit only: the save is not changed."),
-            new PadOption("Set as widget partner", IconPath: "park", Detail: "It stays here; the home-screen widget shows it."),
-            new PadOption("Move", IconPath: "move", Detail: "Carry it to another slot."),
+            new PadOption("Send to Poképark", IconPath: "park", Detail: "It stays in this save too."),
+            new PadOption("Set as widget partner", IconPath: "park", Detail: "Shown by the home-screen widget."),
+            new PadOption("Move", IconPath: "move"),
             Allowed(SaveAction.Duplicate, new("Duplicate", IconPath: "copy", Detail: "Into the next empty slot.")),
             new PadOption("Send to Bank", IconPath: "bank", Detail: "It leaves this save."),
             Allowed(SaveAction.Duplicate, new("Copy to Bank", IconPath: "copy", Detail: "The original stays here.")),
             new PadOption("Send to another game…", IconPath: "send", Detail: "It leaves this save."),
             Allowed(SaveAction.Duplicate, new("Copy to another game…", IconPath: "copy", Detail: "The original stays here.")),
-            new PadOption("Export .pk file", IconPath: "export", Detail: "Share it as a file."),
-            new PadOption("Show as Showdown set", IconPath: "script", Detail: "Text you can copy."),
-            new PadOption("Show as QR code", IconPath: "qr", Detail: "Its Showdown set, to scan."),
-            new PadOption("Show as .pk QR", IconPath: "qr", Detail: "The whole Pokémon, for PKForge to scan into the Bank."),
-            new PadOption("RNG / IVs", IconPath: "dice", Detail: "PID and IVs; change its nature, keep its shininess."),
-            new PadOption("Lock / Unlock release", IconPath: "padlock", Detail: "A locked Pokémon cannot be released."),
+            new PadOption("Export .pk file", IconPath: "export"),
+            new PadOption("Show as Showdown set", IconPath: "script"),
+            new PadOption("Show as QR code", IconPath: "qr", Detail: "Its Showdown set."),
+            new PadOption("Show as .pk QR", IconPath: "qr", Detail: "To scan with PKForge."),
+            new PadOption("RNG / IVs", IconPath: "dice"),
+            new PadOption("Lock / Unlock release", IconPath: "padlock"),
             new PadOption("Release", IconPath: "release"),
-            new PadOption("Release to the Wilds", IconPath: "release", Detail: "It lives on near the Poképark, and may come back to visit.")));
+            new PadOption("Release to the Wilds", IconPath: "release", Detail: "It may visit your Poképark.")));
         var choice = await PadMenu.ShowAsync(_hostGrid, nickname,
             Note(verdict is { Valid: false } ? verdict.Problem : null), options.ToArray());
         switch (choice)
@@ -4097,7 +3756,7 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
             }
             case "Legalize this one":
             {
-                var overlay = LoadingOverlay.Show(_hostGrid, "Legalizing…", "Finding the closest real, legal version of this Pokémon.");
+                var overlay = LoadingOverlay.Show(_hostGrid, "Legalizing…");
                 try
                 {
                     await _viewModel.RunLegalizerAsync((service, s) => service.LegalizeSlot(s, _viewModel.BoxIndex, slot), slot, SaveAction.EditMon);
@@ -4107,7 +3766,7 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
                 return;
             }
             case "Send to Poképark":
-                _viewModel.Status = IPlatformApplication.Current!.Services.GetRequiredService<PokeparkService>().AddSaveVisitor(_viewModel.BoxIndex, slot);
+                await SendToParkAsync([(_viewModel.BoxIndex, slot)]);
                 return;
             case "Set as widget partner":
                 await SetWidgetPartnerAsync(slot);
@@ -4149,7 +3808,7 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
                 try
                 {
                     sweep = await _viewModel.GetLegalitySweepAsync(
-                        () => overlay = LoadingOverlay.Show(_hostGrid, "Checking legality…", "Scanning the party and every box."),
+                        () => overlay = LoadingOverlay.Show(_hostGrid, "Checking legality…"),
                         (done, total) => overlay?.Report(done, total));
                 }
                 finally
@@ -4256,6 +3915,7 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
             await PadMenu.ShowAsync(_hostGrid, "Duplicate", _viewModel.Status, "OK");
             return;
         }
+        using var scene = Duplicated([(box, slot)]);
         var ok = await _viewModel.RunMutationAsync(s =>
             s.DuplicateSlot(box, slot, box, destination)
                 ? new GenerationOutcome(true, $"{name} duplicated.")
@@ -4268,6 +3928,7 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
         _viewModel.RefreshAllSlots(includeEmptyPartySlots: box == -1);
         _viewModel.SelectSlot(destination);
         _canvas.InvalidateSurface();
+        await scene.PlayAsync(_hostGrid, $"{name} duplicated.");
     }
 
     /// <summary>
@@ -4305,7 +3966,7 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
 
         var confirmed = await PadMenu.ConfirmAsync(_hostGrid, "Apply to every matching Pokémon?",
             $"{op} · {(affected < 0 ? "party + every box" : $"{affected} slot(s)")}\n" +
-            "Nickname and OT changes are NOT legality-re-checked afterwards.", "Apply");
+            "Their legality is not checked again.", "Apply");
         if (!confirmed) return;
 
         var overlay = LoadingOverlay.Show(_hostGrid, "Applying…", "One write for the whole batch.");
@@ -4316,7 +3977,7 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
                 await _viewModel.RunMutationAsync(s =>
                 {
                     var touched = slots is null ? s.BatchApply(["IsNicknamed=false"]) : s.BatchApplySlots(slots, ["IsNicknamed=false"]);
-                    return new GenerationOutcome(touched > 0, $"Nicknames reset for {touched} Pokémon (legality not re-checked).");
+                    return new GenerationOutcome(touched > 0, $"Nicknames reset for {touched} Pokémon.");
                 }, Math.Max(0, _viewModel.SelectedSlot), refreshSlot: false, action: SaveAction.BatchEdit);
             }
             else
@@ -4331,7 +3992,7 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
                     var touched = 0;
                     foreach (var (box, monSlot) in targets)
                         if (s.ReadEntity(box, monSlot).Species > 0 && s.MakeMine(box, monSlot, profile).Success) touched++;
-                    return new GenerationOutcome(touched > 0, $"OT adopted for {touched} Pokémon (legality not re-checked).");
+                    return new GenerationOutcome(touched > 0, $"You are now the original trainer of {touched} Pokémon.");
                 }, Math.Max(0, _viewModel.SelectedSlot), refreshSlot: false, action: SaveAction.BatchEdit);
             }
             _viewModel.RefreshAllSlots();
@@ -4398,10 +4059,10 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
 
         var roster = string.Join(", ", team.Select(t => $"{data.SpeciesNames[t.Species]} Lv{t.Level}"));
         var placement = await PadMenu.ShowAsync(_hostGrid, "Roll this team?",
-            roster + "\nEach mon is generated legal for this game.", "Into the party", "Into first empty box slots", "Cancel");
+            roster, "Into the party", "Into first empty box slots", "Cancel");
         if (placement is null or "Cancel") return;
 
-        var overlay = LoadingOverlay.Show(_hostGrid, "Generating team…", "The offline legalizer is at work.");
+        var overlay = LoadingOverlay.Show(_hostGrid, "Generating team…");
         try
         {
             var generated = new List<(byte[] Data, int Level, string Name, string? Format)>();
@@ -4413,7 +4074,7 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
                 if (mon is not null) generated.Add((mon.Data, level, data.SpeciesNames[species], mon.Info.Format));
                 else missed.Add(data.SpeciesNames[species]);
             }
-            if (generated.Count == 0) { _viewModel.Status = "The legalizer could not build this team."; return; }
+            if (generated.Count == 0) { _viewModel.Status = "PKForge could not make this team legal."; return; }
             // Said after the write: the player rolled six and must know which ones are not there.
             var shortfall = missed.Count == 0 ? "" : $" Could not be built for this game: {string.Join(", ", missed)}.";
 
@@ -4496,25 +4157,27 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
         var export = session.ExportSlot(_viewModel.BoxIndex, slot);
         // Cross-generation conversions change things; the diff preview is the trust
         // step before the write. Same-generation sends show an empty diff.
-        var preview = await transfer.PreviewAsync(export.Data, nickname, target);
+        var preview = await transfer.PreviewAsync(export.Data, nickname, target, format: export.Format);
         if (!await Services.TransferPreviewPrompt.ConfirmAsync(_hostGrid, preview, nickname, target.GameLabel)) return;
-        var leaving = PortalSources([(_viewModel.BoxIndex, slot)]);
-        var outcome = await transfer.SendToGameAsync(export.Data, nickname, target);
+        using var scene = BetweenGames(copyInsteadOfMove, target, [(_viewModel.BoxIndex, slot)]);
+        var outcome = await transfer.SendToGameAsync(export.Data, nickname, target, format: export.Format);
         if (!outcome.Success) { _viewModel.Status = outcome.Message; return; }
-        if (copyInsteadOfMove) _viewModel.ReportWrite(outcome.Message);
         if (copyInsteadOfMove)
         {
-            PlayPortal(leaving);
+            _viewModel.ReportWrite(outcome.Message);
+            await scene.PlayAsync(_hostGrid, outcome.Message);
             return;
         }
 
-        await _viewModel.RunMutationAsync(s =>
-        {
-            s.ReleaseSlot(_viewModel.BoxIndex, slot);
-            return new GenerationOutcome(true, $"{nickname} moved to {target.GameLabel}.");
-        }, slot, action: SaveAction.Move);
-        // It is in the other game either way; the portal plays once this slot has had its say.
-        PlayPortal(leaving);
+        var moved = $"{nickname} moved to {target.GameLabel}.";
+        // Left in this save (the write was refused), it has not moved: the reason stays on screen, and nothing plays.
+        if (!await _viewModel.RunMutationAsync(s =>
+            {
+                s.ReleaseSlot(_viewModel.BoxIndex, slot);
+                return new GenerationOutcome(true, moved);
+            }, slot, action: SaveAction.Move)) return;
+        _canvas.InvalidateSurface();
+        await scene.PlayAsync(_hostGrid, moved);
     }
 
     /// <summary>
@@ -4684,7 +4347,7 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
             return;
         }
         var confirmed = await PadMenu.ConfirmAsync(_hostGrid, "Release?",
-            $"Release {nickname} back into the wild? Restore points can undo it.",
+            $"{nickname}. Restore points can undo it.",
             "Release");
         if (!confirmed) return;
         await Release();
@@ -4730,11 +4393,10 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
     protected override void OnDisappearing()
     {
         PerfTrace.Mark("home");
-        if (_boxManageMode) ExitBoxManageMode();
         if (_selectHeld) { _selectHeld = false; _viewModel.CommitRectangle(); }
         _ = HomeWidgets.CaptureOpenSaveAsync();
         PortalOverlay.Stop();
-        EvolutionOverlay.Stop();
+        StageOverlay.Stop();
         base.OnDisappearing();
         MusicMenu.Leave(MusicPlace.Boxes);
         IPlatformApplication.Current?.Services.GetService<GamepadRouter>()?.Remove(this);
@@ -4871,7 +4533,7 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
             if (!await SettlePendingEditsAsync()) return;
             var slot = _viewModel.SelectedSlot;
             if (slot < 0) return;
-            var overlay = LoadingOverlay.Show(_hostGrid, "Legalizing…", "Finding the closest real, legal version of this Pokémon.");
+            var overlay = LoadingOverlay.Show(_hostGrid, "Legalizing…");
             try
             {
                 await _viewModel.RunLegalizerAsync((service, s) => service.LegalizeSlot(s, _viewModel.BoxIndex, slot), slot, SaveAction.EditMon);
@@ -5116,31 +4778,31 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
 
         async Task ToggleAsync(RibbonAlbumEntry entry)
         {
-            if (entry.MaxValue == 1)
+            var value = entry.Value == 0 ? 1 : 0;
+            if (entry.MaxValue != 1)
             {
-                session.SetRibbon(box, slot, entry.Id, entry.Value == 0 ? 1 : 0);
-                dirty = true;
+                if (await StatsPopup.ShowSingleAsync(host, entry.Name, entry.Value, entry.MaxValue) is not { } count
+                    || count == entry.Value) return;
+                value = count;
             }
+            // A refused ribbon edit is said, never a crash.
+            if (AwardsEditor.TryEdit(() => { session.SetRibbon(box, slot, entry.Id, value); return 1; }, out _, out var refusal))
+                dirty = true;
             else
-            {
-                var value = await StatsPopup.ShowSingleAsync(host, entry.Name, entry.Value, entry.MaxValue);
-                if (value is not { } count || count == entry.Value) return;
-                session.SetRibbon(box, slot, entry.Id, count);
-                dirty = true;
-            }
-            Rebuild();
+                summary.Text = refusal;
+            Rebuild(keepSummary: !string.IsNullOrEmpty(refusal));
         }
 
-        void Rebuild()
+        void Rebuild(bool keepSummary = false)
         {
             var entries = RibbonAlbum.Build(session.GetRibbons(box, slot), maxima);
-            UpdateSummary(entries);
+            if (!keepSummary) UpdateSummary(entries);
             tiles.Children.Clear();
             foreach (var entry in entries)
             {
                 var current = entry;
                 var image = new Image { WidthRequest = 30, HeightRequest = 30, HorizontalOptions = LayoutOptions.Center };
-                var path = RibbonIconPath(entry.Id);
+                var path = AwardsEditor.RibbonIconPath(entry.Id, entry.MaxValue, entry.Value);
                 if (path is not null) image.Source = ImageSource.FromFile(path);
                 var name = new Label
                 {
@@ -5220,12 +4882,33 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
         var awardAll = Kit.Capsule("Award all obtainable", UiTokens.Green);
         awardAll.Clicked += (_, _) =>
         {
-            var changed = session.AwardAllObtainableRibbons(box, slot);
+            if (!AwardsEditor.TryEdit(() => session.AwardAllObtainableRibbons(box, slot), out var changed, out var refusal))
+            {
+                summary.Text = refusal;
+                return;
+            }
             if (changed > 0) dirty = true;
+            Rebuild();
             summary.Text = changed > 0
                 ? $"Awarded {changed} more ribbons."
                 : "Nothing more this Pokémon can legally earn.";
+        };
+        var removeAll = Kit.Capsule("Remove all", UiTokens.Ink1);
+        removeAll.Clicked += async (_, _) =>
+        {
+            if (!await PadMenu.ConfirmAsync(host, "Remove all ribbons?",
+                    "An event Pokémon keeps its own ribbon.", "Remove all"))
+                return;
+            if (!AwardsEditor.TryEdit(() => session.RemoveAllRibbons(box, slot), out var removed, out var refusal))
+            {
+                summary.Text = refusal;
+                return;
+            }
+            if (removed > 0) dirty = true;
             Rebuild();
+            summary.Text = removed > 0
+                ? $"Removed {removed} ribbons."
+                : "Nothing this Pokémon may lose.";
         };
         var close = Kit.Capsule("Done", UiTokens.Ink1);
 
@@ -5238,7 +4921,7 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
                 summary,
                 new ScrollView { Content = tiles, MaximumHeightRequest = 260 },
                 markings.Count > 0 ? markRow : new BoxView { HeightRequest = 0 },
-                new HorizontalStackLayout { Spacing = 8, HorizontalOptions = LayoutOptions.Center, Children = { awardAll, close } },
+                new HorizontalStackLayout { Spacing = 8, HorizontalOptions = LayoutOptions.Center, Children = { awardAll, removeAll, close } },
                 Kit.WindowHints(("TAP", "Toggle ribbon", null), ("B", "Back", Close)),
             },
         };
@@ -5256,24 +4939,6 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
         2 => UiTokens.GiftPinkLight,
         _ => UiTokens.Ink1,
     };
-
-    /// <summary>Bundled ribbon artwork copied to cache once so Image can load it by file path.</summary>
-    private static string? RibbonIconPath(string id)
-    {
-        var cache = System.IO.Path.Combine(FileSystem.CacheDirectory, $"ribbon-{id.ToLowerInvariant()}.png");
-        if (File.Exists(cache)) return cache;
-        try
-        {
-            using var asset = FileSystem.OpenAppPackageFileAsync($"ribbons/{id.ToLowerInvariant()}.png").GetAwaiter().GetResult();
-            using var output = File.Create(cache);
-            asset.CopyTo(output);
-            return cache;
-        }
-        catch
-        {
-            return null;
-        }
-    }
 
     private void FocusEntry(View row)
     {
@@ -5518,7 +5183,18 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
         var slot = _viewModel.SelectedSlot;
         var session = _sessionsFor();
         if (slot < 0 || session is null) return;
-        var changed = await editor(_hostGrid, session, _viewModel.BoxIndex, slot);
+        bool changed;
+        try
+        {
+            changed = await editor(_hostGrid, session, _viewModel.BoxIndex, slot);
+        }
+        catch (Exception error) when (error is InvalidOperationException or ArgumentException or NotSupportedException)
+        {
+            // A change the format refuses is said, never a crash (3.2.0 closed on a Gen 3 ribbon).
+            AppLog.Warn("editor", $"Sub-editor refused a change: {error.Message}");
+            await EditorMenu.ShowAsync(_hostGrid, "Not changed", $"This change can't be made. {Domain.ErrorText.Plain(error)}", "OK");
+            return;
+        }
         if (changed)
             await _viewModel.RunMutationAsync(_ => new GenerationOutcome(true, message), slot);
     }
@@ -5883,9 +5559,9 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
         // whole sheet - with the reason on screen instead of an empty menu.
         if (await DeniedAsync(SaveAction.CreateMon)) return;
         var choice = await PadMenu.ShowAsync(_hostGrid, $"Add a Pokémon · slot {slot + 1}", null,
-            new PadOption("Create a Pokémon", IconPath: "create", Detail: "Built legal for this game."),
-            new PadOption("Paste a Showdown set", IconPath: "script", Detail: "It becomes a legal Pokémon here."),
-            new PadOption("Import .pk file", IconPath: "import", Detail: "Into this slot."),
+            new PadOption("Create a Pokémon", IconPath: "create"),
+            new PadOption("Paste a Showdown set", IconPath: "script"),
+            new PadOption("Import .pk file", IconPath: "import"),
             new PadOption("From event database", IconPath: "events", Detail: "A Mystery Gift Pokémon."));
         switch (choice)
         {
@@ -5934,37 +5610,32 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
         var request = await GenerateWizard.RunAsync(_hostGrid, data, session);
         if (request is null) return;
 
-        var overlay = LoadingOverlay.Show(_hostGrid, "CREATING YOUR POKéMON…",
-            "The offline legalizer is finding a real, legal way for this Pokémon to exist.");
-        try
+        await CreateInLabAsync("Creating your Pokémon…", slot, (legalizer, s, box) => legalizer.Generate(s, box, slot, request));
+    }
+
+    /// <summary>Creates a Pokémon in a slot through the legalizer while the laboratory runs.</summary>
+    private async Task CreateInLabAsync(string waiting, int slot, Func<ILegalizerService, ISaveEngineSession, int, GenerationOutcome> create)
+    {
+        var box = _viewModel.BoxIndex;
+        var shown = await LabOverlay.RunAsync(_hostGrid, _sprites, waiting, async () =>
         {
-            await _viewModel.RunLegalizerAsync((legalizer, s) => legalizer.Generate(s, _viewModel.BoxIndex, slot, request), slot);
+            var ok = await _viewModel.RunLegalizerAsync((legalizer, s) => create(legalizer, s, box), slot);
             _canvas.InvalidateSurface();
-        }
-        finally
-        {
-            overlay.Close();
-        }
+            return ok && _viewModel.Selected is { IsEmpty: false } made
+                ? new LabOverlay.Creation(new SpriteLook(made.Species, made.Form, made.IsShiny, made.Traits), made.Nickname)
+                : null;
+        });
+        // The scene said it was created; anything more the write had to say comes after it.
+        if (shown && _viewModel.Status is { } said && said != "Generated - legal.") _toast.Show(said, _viewModel.StatusTone);
     }
 
     /// <summary>Paste a competitive set; the legalizer turns it into a legal mon in the slot.</summary>
     private async Task RunShowdownPasteAsync(int slot)
     {
         if (Denied(SaveAction.CreateMon)) return;
-        var text = await TextPopup.ShowAsync(_hostGrid, "Paste a Showdown set",
-            "Paste the set exactly as exported from Pokémon Showdown.");
+        var text = await TextPopup.ShowAsync(_hostGrid, "Paste a Showdown set");
         if (string.IsNullOrWhiteSpace(text)) return;
 
-        var overlay = LoadingOverlay.Show(_hostGrid, "Reading the set…",
-            "The offline legalizer is building a legal Pokémon from your set.");
-        try
-        {
-            await _viewModel.RunLegalizerAsync((legalizer, s) => legalizer.GenerateFromShowdown(s, _viewModel.BoxIndex, slot, text, Services.HaXMode.IsOn), slot);
-            _canvas.InvalidateSurface();
-        }
-        finally
-        {
-            overlay.Close();
-        }
+        await CreateInLabAsync("Reading the set…", slot, (legalizer, s, box) => legalizer.GenerateFromShowdown(s, box, slot, text, Services.HaXMode.IsOn));
     }
 }

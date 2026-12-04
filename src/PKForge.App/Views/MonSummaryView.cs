@@ -3,6 +3,7 @@ using PKForge.App.Services;
 using PKForge.App.Theme;
 using PKForge.Chrome;
 using PKForge.Domain;
+using PKForge.Domain.Strategy;
 using SkiaSharp;
 using SkiaSharp.Views.Maui;
 using SkiaSharp.Views.Maui.Controls;
@@ -45,9 +46,10 @@ public sealed class MonSummaryView : ContentView
     private static SKColor ValueInk => ColorTheme.Current.ValueInk;
     private static SKColor SubInk => ColorTheme.Current.SubInk;
     private static SKColor Cyan => ColorTheme.Current.Rim;
-    private static readonly SKColor Orange = new(0xFF, 0x9A, 0x5A);
-    private static readonly SKColor Gold = new(0xE2, 0xB6, 0x4A);
-    private static readonly SKColor ReasonInk = new(0xAA, 0x96, 0xA0); // legality reasons: muted rose, a signal
+    // Signals: their deep shades on a light theme's pale panels.
+    private static SKColor Orange => Pksm.Signal(new(0xFF, 0x9A, 0x5A), new(0xA8, 0x48, 0x0C));
+    private static SKColor Gold => Pksm.Signal(new(0xE2, 0xB6, 0x4A), Pksm.ShinyGold);
+    private static SKColor ReasonInk => Pksm.Signal(new(0xAA, 0x96, 0xA0), new(0x6E, 0x54, 0x62)); // legality reasons: muted rose, a signal
     private static SKColor CardFill => ColorTheme.Current.CardFill;
     private static SKColor CardRow => ColorTheme.Current.CardRow;
     private static SKColor CardEdge => ColorTheme.Current.LabelInk;
@@ -55,13 +57,20 @@ public sealed class MonSummaryView : ContentView
     private static SKColor SpeciesEdge => ColorTheme.Current.SpeciesEdge;
     private static SKColor SpeciesInk => ColorTheme.Current.SpeciesInk;
     private static SKColor NameFrame => ColorTheme.Current.NameFrame;
-    private static readonly SKColor Raised = new(0xFA, 0x8C, 0x96);
-    private static readonly SKColor Lowered = new(0x82, 0xB4, 0xFA);
+    private static SKColor Raised => Pksm.Signal(new(0xFA, 0x8C, 0x96), new(0xB0, 0x2E, 0x3C));
+    private static SKColor Lowered => Pksm.Signal(new(0x82, 0xB4, 0xFA), new(0x1E, 0x5A, 0xAA));
 
     private readonly ISpriteService _sprites;
     private readonly Grid _layout = new();
     private readonly Grid _right = new();
-    private readonly SKCanvasView _left = new() { InputTransparent = true };
+    // Touchable only for the cry chip; every other touch passes on.
+    private readonly SKCanvasView _left = new() { EnableTouchEvents = true };
+    // A cry that stayed silent says why, over the summary (it may be the lower screen's only notice).
+    private readonly StatusToast _toast = new(top: 8);
+    // The cry chip where it was last painted (design pixels; empty when none shows) and the end
+    // of its sound-waves frame (Environment.TickCount64).
+    private SKRect _cryChip;
+    private long _wavesUntil;
     private readonly SKCanvasView _tabs = new() { EnableTouchEvents = true };
     // The page body scrolls inside its own canvas: one viewport-sized surface painted at
     // _scrollY (design pixels) and driven by its own touch stream (drag, fling, sideways swipe to turn).
@@ -91,6 +100,7 @@ public sealed class MonSummaryView : ContentView
     {
         _sprites = sprites;
         _left.PaintSurface += PaintGuard.Wrap("MonSummaryView.PaintLeft", PaintLeft);
+        _left.Touch += OnLeftTouch;
         _tabs.PaintSurface += PaintGuard.Wrap("MonSummaryView.PaintTabs", PaintTabs);
         _tabs.Touch += OnTabTouch;
         _page.PaintSurface += PaintGuard.Wrap("MonSummaryView.PaintPage", PaintPage);
@@ -109,6 +119,8 @@ public sealed class MonSummaryView : ContentView
         Grid.SetColumn(_right, 1);
         _layout.Children.Add(_empty);
         Grid.SetColumnSpan(_empty, 2);
+        _layout.Children.Add(_toast);
+        Grid.SetColumnSpan(_toast, 2);
         Content = _layout;
 
         SizeChanged += (_, _) => ApplyScale();
@@ -127,6 +139,7 @@ public sealed class MonSummaryView : ContentView
     {
         var watch = Stopwatch.StartNew();
         var sameMon = SameMon(summary, _summary);
+        if (!sameMon) _wavesUntil = 0; // the waves belong to the cry of the Pokémon that was shown
         _summary = summary;
         _legalityPending = legalityPending;
         _caption = caption;
@@ -372,6 +385,49 @@ public sealed class MonSummaryView : ContentView
         SetPage((SummaryPage)index, raise: true);
     }
 
+    // ── The cry chip ─────────────────────────────────────────────────────────
+
+    private void OnLeftTouch(object? sender, SKTouchEventArgs args)
+    {
+        args.Handled = false;
+        if (args.ActionType != SKTouchAction.Pressed || _cryChip.IsEmpty || _left.CanvasSize.Width <= 0) return;
+        var designPerPx = (float)(_left.Width / _left.CanvasSize.Width) / _unit;
+        // A little slack around the chip: it is small for a finger on the lower screen.
+        if (!SKRect.Inflate(_cryChip, 14, 14).Contains(args.Location.X * designPerPx, args.Location.Y * designPerPx)) return;
+        args.Handled = true;
+        PlayCry();
+    }
+
+    /// <summary>
+    /// The cry button (its chip, or the host's pad key): the shown Pokémon's cry, restarted if one
+    /// is playing, with the chip's sound waves for a moment. False when no chip shows (cries off,
+    /// an egg, no Pokémon).
+    /// </summary>
+    public bool PlayCry()
+    {
+        if (_summary is not { } s || !CryButton.Shows(s.Species, s.Form, s.Generation, s.Traits.Gigantamax, s.IsEgg)) return false;
+        _ = PlayCryAsync(s);
+        return true;
+    }
+
+    private async Task PlayCryAsync(MonSummary s)
+    {
+        var waves = await CryButton.PlayAsync(s.Species, s.Form, s.Generation, s.Traits.Gigantamax, s.IsEgg,
+            notice =>
+            {
+                // A download that fails after the next Pokémon came up says nothing about it.
+                if (SameMon(_summary, s)) _toast.Show(notice, NoticeTone.Problem);
+            });
+        if (!waves || !SameMon(_summary, s)) return;
+        _wavesUntil = Environment.TickCount64 + CryButton.WavesMs;
+        _left.InvalidateSurface();
+        Dispatcher.StartTimer(TimeSpan.FromMilliseconds(CryButton.WavesMs + 16), () =>
+        {
+            _left.InvalidateSurface();
+            return false;
+        });
+    }
+
     // ── Left column: name banner, the Pokémon (or the hexagon), species card ──
 
     private void PaintLeft(object? sender, SKPaintSurfaceEventArgs args)
@@ -411,8 +467,20 @@ public sealed class MonSummaryView : ContentView
             using (var frame = new SKPaint { Color = NameFrame, IsAntialias = true }) c.DrawRoundRect(chip, 22, 22, frame);
             SummaryInk.Draw(c, level, 572, SummaryInk.Center(146, 30), 30, Pksm.Ink, bold: true, align: SKTextAlign.Right);
         }
+        // The cry chip starts the row under the ball, level with the level chip; the caption follows it.
+        var captionLeft = 24f;
+        _cryChip = SKRect.Empty;
+        if (CryButton.Shows(s.Species, s.Form, s.Generation, s.Traits.Gigantamax, s.IsEgg))
+        {
+            var font = CryButton.Font(CryButton.TextSize);
+            var chip = CryChipPaint.Layout(20, 124, 44, font);
+            var playing = Environment.TickCount64 < _wavesUntil;
+            CryChipPaint.Draw(c, chip, CryButton.Icon(playing), font, playing);
+            _cryChip = chip;
+            captionLeft = chip.Right + 16;
+        }
         if (!string.IsNullOrEmpty(_caption))
-            SummaryInk.Draw(c, SummaryInk.Fit(_caption, 24, level is null ? 560 : 400), 24, SummaryInk.Center(146, 24), 24, SubInk);
+            SummaryInk.Draw(c, SummaryInk.Fit(_caption, 24, (level is null ? 584 : 424) - captionLeft), captionLeft, SummaryInk.Center(146, 24), 24, SubInk);
 
         // The species card sits on the bottom edge; the Pokémon stands in the space above it.
         var cardTop = Math.Max(640, size.Height - 390);
@@ -423,7 +491,7 @@ public sealed class MonSummaryView : ContentView
     }
 
     // "Legal if it hatched from an egg": an amber between legal green and illegal red.
-    private static readonly SKColor PossiblyLegal = new(0xE8, 0xB0, 0x4A);
+    private static SKColor PossiblyLegal => Pksm.Signal(new(0xE8, 0xB0, 0x4A), new(0x8A, 0x5A, 0x00));
 
     private const float BannerSignSize = 44;
 
@@ -763,7 +831,7 @@ public sealed class MonSummaryView : ContentView
         if (s.IsEgg)
         {
             blocks.Add(Divider("Egg"));
-            blocks.Add(Text("This Pokémon is still an egg: its stats and moves appear once it hatches."));
+            blocks.Add(Text("Its stats and moves appear once it hatches."));
         }
 
         var f = s.Fields;
@@ -782,7 +850,7 @@ public sealed class MonSummaryView : ContentView
         blocks.Add(Divider("Character"));
         var character = blocks.Count;
         if (s.NatureName is not null && s.Nature is { } nature)
-            blocks.Add(Row("Nature", s.NatureName, NatureFacts.IsNeutral(nature) ? "Neutral: no stat is raised or lowered." : NatureFacts.EffectLabel(nature)));
+            blocks.Add(Row("Nature", s.NatureName, NatureFacts.IsNeutral(nature) ? "No stat raised or lowered." : NatureFacts.EffectLabel(nature)));
         if (f?.StatNature is { } mint)
             blocks.Add(Row("Mint", f.StatNatureName ?? $"#{mint}", $"Stats follow it: {(NatureFacts.IsNeutral(mint) ? "neutral" : NatureFacts.EffectLabel(mint))}"));
         if (f?.FormArgument is { } formArgument) blocks.Add(Row("Form", s.FormName.Length > 0 ? s.FormName : s.SpeciesName, formArgument));
@@ -889,6 +957,7 @@ public sealed class MonSummaryView : ContentView
             blocks.Add(Divider("Potential"));
             blocks.AddRange(potential);
         }
+        if (s.Battle is { } battle) blocks.AddRange(BattleBlocks(battle));
         return blocks;
     }
 
@@ -914,6 +983,7 @@ public sealed class MonSummaryView : ContentView
             blocks.Add(Divider("Technical Records"));
             blocks.Add(records > 0 ? Text(string.Join("\u00A0· ", s.Fields.TechRecordNames)) : Text("No records learned.", SubInk));
         }
+        if (s.Battle is { } battle) blocks.AddRange(CoverageBlocks(battle.Coverage));
         return blocks;
     }
 
@@ -948,6 +1018,86 @@ public sealed class MonSummaryView : ContentView
         return height;
     };
 
+    // ── Battle (STATS) and coverage (MOVES) ─────────────────────────────────
+
+    /// <summary>The battle helper on STATS: tier, what hits it hard and what it shrugs off, its speed.</summary>
+    private static List<Block> BattleBlocks(MonBattleInfo battle)
+    {
+        var blocks = new List<Block> { Divider("Battle") };
+        if (battle.Tier is { } tier)
+            blocks.Add(Row("Tier", tier, $"Smogon, {battle.GameKey switch { "7b" => "Let's Go", "8b" => "BDSP", var key => $"Gen {key}" }}"));
+        var card = battle.Defense;
+        List<(string, SKColor, IReadOnlyList<int>)> Groups(Func<double, bool> pick) =>
+            [.. card.Groups.Where(g => pick(g.Factor)).Select(g => (Matchup.FactorLabel(g.Factor), StrategyPaint.FactorColor(g.Factor), (IReadOnlyList<int>)[.. g.Types.Select(t => t.Type)]))];
+        var weak = Groups(f => f > 1);
+        var resist = Groups(f => f is > 0 and < 1);
+        var immune = Groups(f => f == 0);
+        blocks.Add(weak.Count > 0 ? PlateGroups("Weak to", weak) : Row("Weak to", "Nothing", tone: SubInk));
+        if (resist.Count > 0) blocks.Add(PlateGroups("Resists", resist));
+        if (immune.Count > 0) blocks.Add(PlateGroups("Immune", immune));
+        foreach (var note in card.Notes) blocks.Add(Text(note, SubInk));
+
+        if (battle.Speed is { } speed)
+        {
+            string List(IEnumerable<SpeedBenchmark> list) =>
+                string.Join(", ", list.Select(b => $"{battle.Names.GetValueOrDefault(b.Mon, "?")}{(b.Scarf ? " (Scarf)" : "")} {b.Speed}"));
+            var lines = new List<string>();
+            if (speed.Outspeeds.Count > 0) lines.Add("Outspeeds " + List(speed.Outspeeds));
+            if (speed.Ties.Count > 0) lines.Add("Ties " + List(speed.Ties));
+            if (speed.OutspedBy.Count > 0) lines.Add("Outsped by " + List(speed.OutspedBy));
+            lines.Add($"Faster than {speed.BeatenCount} of {speed.Total} common speeds in {battle.FormatLabel} · 31 IVs, no boosts.");
+            blocks.Add(Row("Speed", $"{speed.Speed} at Lv. {battle.SpeedLevel}", string.Join("\n", lines)));
+        }
+        if (battle.FormatLabel is not null) blocks.Add(Text($"Usage {battle.Month}", SubInk));
+        return blocks;
+    }
+
+    /// <summary>The battle helper on MOVES: which types its moves hit hard, and which none of them hurts.</summary>
+    private static List<Block> CoverageBlocks(CoverageReport coverage)
+    {
+        var blocks = new List<Block> { Divider("Coverage") };
+        if (!coverage.HasAttacks)
+        {
+            blocks.Add(Text("No attacking move: nothing to cover.", SubInk));
+            return blocks;
+        }
+        blocks.Add(coverage.SuperEffective.Count > 0
+            ? PlateGroups("Hits hard", [("×2", StrategyPaint.FactorColor(2), coverage.SuperEffective)])
+            : Row("Hits hard", "Nothing", tone: SubInk));
+        var walls = new List<(string, SKColor, IReadOnlyList<int>)>();
+        if (coverage.Resisted.Count > 0) walls.Add(("×½", StrategyPaint.FactorColor(0.5), coverage.Resisted));
+        if (coverage.Immune.Count > 0) walls.Add(("×0", StrategyPaint.FactorColor(0), coverage.Immune));
+        blocks.Add(walls.Count > 0 ? PlateGroups("Walled by", walls) : Row("Walled by", "Nothing", "It hits every type for normal damage or more.", tone: SubInk));
+        return blocks;
+    }
+
+    private const float PlateW = 150, PlateH = 46, PlateGap = 10, FactorTag = 92;
+
+    /// <summary>Type plates grouped by factor: the factor in its colour, then its plates, wrapping.</summary>
+    private static Block PlateGroups(string label, IReadOnlyList<(string Tag, SKColor Color, IReadOnlyList<int> Types)> groups) => (c, y, right) =>
+    {
+        var perRow = Math.Max(1, (int)((right - ValueX - FactorTag - 8 + PlateGap) / (PlateW + PlateGap)));
+        var lines = groups.Sum(g => (g.Types.Count + perRow - 1) / perRow);
+        var height = 24 + lines * (PlateH + PlateGap) + 14;
+        if (c is null) return height;
+        using (var column = new SKPaint { Color = LabelColumn }) c.DrawRect(new SKRect(4, y, LabelColumnRight, y + height - 6), column);
+        SummaryInk.Draw(c, label, LabelX, SummaryInk.Center(y + 24 + PlateH / 2, 38), 38, LabelInk);
+        var top = y + 24;
+        foreach (var (tag, color, types) in groups)
+        {
+            SummaryInk.Draw(c, tag, ValueX, SummaryInk.Center(top + PlateH / 2, 36), 36, color);
+            for (var i = 0; i < types.Count; i++)
+            {
+                if (i > 0 && i % perRow == 0) top += PlateH + PlateGap;
+                var x = ValueX + FactorTag + i % perRow * (PlateW + PlateGap);
+                TypePlates.Paint(c, new SKRect(x, top, x + PlateW, top + PlateH), types[i]);
+            }
+            top += PlateH + PlateGap;
+        }
+        GlowLine(c, PX0, right, y + height - 4);
+        return height;
+    };
+
     // ── Origin ───────────────────────────────────────────────────────────────
 
     // Pokémon History records read for this view, by identity: one disk read per Pokémon shown.
@@ -971,7 +1121,7 @@ public sealed class MonSummaryView : ContentView
         yield return Divider("History");
         foreach (var trip in history.Trips.OrderByDescending(t => t.At).Take(8))
             yield return Row(trip.At.LocalDateTime.ToString("yyyy-MM-dd"), $"{trip.FromGame} → {trip.ToGame}",
-                trip.Restored ? $"Came back to its {trip.ToGame} data, with its progress kept." : null,
+                trip.Restored ? $"Got its {trip.ToGame} data back." : null,
                 null);
         if (history.Trips.Count > 8) yield return Text($"And {history.Trips.Count - 8} earlier trip(s).", SubInk);
         var kept = history.Departures.Select(d => d.Game).Distinct(StringComparer.Ordinal).ToList();
@@ -1026,13 +1176,11 @@ public sealed class MonSummaryView : ContentView
 
     private List<Block> LegalityPage(MonSummary s)
     {
-        if (_legalityPending) return [Hero("Checking…", ValueInk, "The legality analysis is running.")];
+        if (_legalityPending) return [Hero("Checking…", ValueInk, "")];
         if (s.Legal is null)
             return
             [
-                Hero("Not checked", ValueInk, "No legality data for this game."),
-                Divider("Why"),
-                Text("Legality data only exists for the official games, so ROM hack Pokémon are neither legal nor illegal."),
+                Hero("Not checked", ValueInk, "Legality can't be checked on a ROM hack."),
             ];
 
         var checks = s.LegalityChecks;
@@ -1134,7 +1282,7 @@ public sealed class MonSummaryView : ContentView
 
     private static void Outline(SKCanvas c, SKPath path, SKColor color, float width)
     {
-        // Inside the shape only, as the mockup's inset outline.
+        // Inside the shape only, as an inset outline.
         c.Save();
         c.ClipPath(path, antialias: true);
         using var paint = new SKPaint { Color = color, IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = width * 2, StrokeJoin = SKStrokeJoin.Miter };

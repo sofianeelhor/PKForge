@@ -39,6 +39,9 @@ public sealed class WalkerScreen : IPadHandler
     private string _status = "";
     private string _lcd = "";
     private bool _busy;
+    private WalkerStepSource _source = WalkerSteps.Source;
+    // "Count steps with the app closed", read when the screen opens and when the Info page changes it.
+    private WalkerBackgroundSettings _background = new();
 
     // The search on the screen, if any.
     private WalkerRadarRound? _radar;
@@ -53,11 +56,29 @@ public sealed class WalkerScreen : IPadHandler
     private WalkerSprite? _art;
     private (int Species, int Form, bool Shiny) _artKey;
 
-    public static async Task ShowAsync(Grid host, IReadOnlyList<ParkPokemon> residents)
+    // The Pokéwalker on screen, if any: a "Come home" tapped in the walk notification goes to it.
+    private static WalkerScreen? _open;
+
+    /// <summary>Opens the Pokéwalker; <paramref name="comeHome"/> (the notification's "Come home")
+    /// turns to the finds and asks to bring the Pokémon home.</summary>
+    public static async Task ShowAsync(Grid host, IReadOnlyList<ParkPokemon> residents, bool comeHome = false)
     {
         if (IPlatformApplication.Current?.Services.GetService<PokewalkerStrolls>() is not { } strolls) return;
-        await new WalkerScreen(host, strolls, residents).RunAsync();
+        await new WalkerScreen(host, strolls, residents) { _comeHome = comeHome }.RunAsync();
     }
+
+    /// <summary>
+    /// A link for the Pokéwalker while it is already open: true when it is (nothing else to open);
+    /// with <paramref name="comeHome"/> it asks to bring the Pokémon home.
+    /// </summary>
+    public static bool Offer(bool comeHome)
+    {
+        if (_open is not { } open) return false;
+        if (comeHome) MainThread.BeginInvokeOnMainThread(open.AskHome);
+        return true;
+    }
+
+    private bool _comeHome;
 
     private WalkerScreen(Grid host, PokewalkerStrolls strolls, IReadOnlyList<ParkPokemon> residents)
     {
@@ -97,15 +118,18 @@ public sealed class WalkerScreen : IPadHandler
         var router = IPlatformApplication.Current?.Services.GetService<GamepadRouter>();
         router?.Push(this);
         _timer.Start();
+        _open = this;
         try
         {
             // Inside the try: a failed read (storage full, say) still closes the screen and hands
             // the pad back, instead of leaving the overlay and its timer up for good.
             _device = await Task.Run(LoadDevice);
             _state = await Task.Run(_strolls.Load);
+            _background = await Task.Run(() => WalkerClosedCounting.Settings);
             SetPages();
             Invalidate();
             await CountAsync();
+            if (_comeHome) AskHome();
             await _closed.Task;
         }
         catch (Exception error)
@@ -114,16 +138,20 @@ public sealed class WalkerScreen : IPadHandler
         }
         finally
         {
+            if (_open == this) _open = null;
             _timer.Stop();
+            _held?.Dispose();
             router?.Remove(this);
             _host.Remove(_overlay);
         }
     }
 
-    /// <summary>Adds the steps walked since the last look. A search, a sync or a walk home made
-    /// meanwhile wins: the count is dropped and taken again on the next tick, from the same
-    /// anchors, so no step is lost and no Radar or Dowsing result is overwritten.</summary>
+    /// <summary>Adds the steps walked since the last look, into the walk file. A search, a sync or a
+    /// walk home made meanwhile wins: the screen keeps its own state, whose save carries its own
+    /// anchor, and the steps are counted again from it on the next tick, so no step is lost or
+    /// counted twice and no Radar or Dowsing result is overwritten.</summary>
     private bool _resumed;
+    private IDisposable? _held;
 
     private async Task CountAsync()
     {
@@ -142,14 +170,25 @@ public sealed class WalkerScreen : IPadHandler
             catch (Exception error) when (error is IOException or InvalidOperationException or InvalidDataException or UnauthorizedAccessException)
             {
                 // Kept for the next look: every step already done is recorded, nothing is banked twice.
-                _status = $"The walk's homecoming could not finish yet. {Domain.ErrorText.Plain(error)}";
+                _status = $"The walk could not end yet. {Domain.ErrorText.Plain(error)}";
             }
         }
+        // The sensor and the permission are looked at anew each time: granted later, steps start counting.
+        var source = WalkerSteps.Source;
+        if (source != _source || _held is null)
+        {
+            _source = source;
+            _held?.Dispose();
+            _held = WalkerSteps.Hold();
+            Invalidate();
+        }
+        // Counted into the walk file under its lock, the same path as the step service's
+        // (PokewalkerStrolls.CountSaved), once the screen's own writes are in.
         var before = _state;
-        var counted = await PokewalkerStrolls.CountAsync(before);
-        if (_busy || !ReferenceEquals(_state, before) || ReferenceEquals(counted, before)) return;
+        await Written();
+        var (counted, changed) = await PokewalkerStrolls.CountSavedAsync();
+        if (_busy || !ReferenceEquals(_state, before) || !changed) return;
         _state = counted;
-        Persist();
         SetPages();
         Invalidate();
     }
@@ -206,20 +245,25 @@ public sealed class WalkerScreen : IPadHandler
             ],
             _status.Length > 0 ? _status : Hint(), _pressed, Headline(),
             [course?.Name ?? "NO WALK", $"WATTS {_state.Watts}", next is null ? "ALL COURSES OPEN" : $"NEXT {next.Name}",
-             (next is null ? "" : $"AT {next.Watts}W - ") + (PokewalkerStrolls.Pedometer(_state) ? "PEDOMETER" : "STROLLING")]);
+             (next is null ? "" : $"AT {next.Watts}W - ") + _source switch
+             {
+                 WalkerStepSource.NoSensor => "NO STEP COUNTER",
+                 WalkerStepSource.NeedsPermission => "STEPS NOT ALLOWED",
+                 _ => "PEDOMETER",
+             }]);
         _hits = WalkerPaint.Paint(c, args.Info, scene, _face, _device);
     }
 
     // The LCD's bottom line: what the centre button does here.
     private string LcdLine() => Current switch
     {
-        WalkerPage.Walk => _state.Walk is null ? "START A WALK" : "",
+        WalkerPage.Walk => _state.Walk is null ? "START A WALK" : _source == WalkerStepSource.NeedsPermission ? "ALLOW STEPS" : "",
         WalkerPage.Radar => _rustle >= 0 ? "WATCH THE GRASS" : _radar is not null ? "WHICH BUSH?" : $"SEARCH {WalkerRules.RadarCost}W",
         WalkerPage.Dowsing => _dowsing is { } d ? $"TRIES: {d.TriesLeft}" : $"SEARCH {WalkerRules.DowsingCost}W",
         WalkerPage.Bag => "COME HOME",
         WalkerPage.Sync => PokewalkerStrolls.CanSync(_saves?.CurrentSession) ? "SYNC" : "NO HG/SS SAVE",
         WalkerPage.Debug => "+1000 STEPS",
-        _ => "HELP",
+        _ => "OPTIONS",
     };
 
     private string Headline() => Current switch
@@ -235,22 +279,27 @@ public sealed class WalkerScreen : IPadHandler
 
     private string Hint()
     {
-        if (_radar is not null) return _rustle >= 0 ? "Watch which bush rustles…" : "Pick the bush that rustled: ◀ ▶ move, the centre button looks. B gives up.";
-        if (_dowsing is not null) return "Pick a patch of grass: ◀ ▶ move, the centre button digs. Close means the patch right next to it. B gives up.";
+        if (_radar is not null) return _rustle >= 0 ? "Watch which bush rustles…" : "Pick the bush that rustled.";
+        if (_dowsing is not null) return "Pick a patch of grass. Close means the next patch.";
         return Current switch
         {
-            WalkerPage.Walk when _state.Walk is null => "The centre button sends a Poképark resident on a walk. ◀ ▶ turn the pages.",
-            WalkerPage.Walk => PokewalkerStrolls.Pedometer(_state)
-                ? "Steps come from your phone's pedometer, even with PKForge closed. 20 steps make a watt. ◀ ▶ turn the pages."
-                : "Strolling: no pedometer here, so it walks 600 steps an hour, up to 3,000 a day. 20 steps make a watt. ◀ ▶ turn the pages.",
-            WalkerPage.Radar => $"Spend {WalkerRules.RadarCost} W to look in the grass for the course's Pokémon; rarer ones show after more steps. A walk holds three.",
-            WalkerPage.Dowsing => $"Spend {WalkerRules.DowsingCost} W to look for one of the course's items, in two tries. A walk holds three.",
-            WalkerPage.Bag => "What the walk holds. The centre button brings the Pokémon home: EXP, friendship, catches to the Bank, items to the Item Bank.",
+            WalkerPage.Walk when _state.Walk is null => "The centre button sends a Poképark resident on a walk.",
+            WalkerPage.Walk => _source switch
+            {
+                WalkerStepSource.NoSensor => "This device has no step counter, so the walk cannot gain steps.",
+                WalkerStepSource.NeedsPermission => "The centre button asks to count your steps.",
+                _ when _background.CountsClosed(_state) =>
+                    "Steps count even with PKForge closed. 20 steps make a watt.",
+                _ => "Steps count while PKForge is open. 20 steps make a watt.",
+            },
+            WalkerPage.Radar => $"{WalkerRules.RadarCost} W to look for a Pokémon. Rarer ones show after more steps. A walk holds three.",
+            WalkerPage.Dowsing => $"{WalkerRules.DowsingCost} W to look for an item, in two tries. A walk holds three.",
+            WalkerPage.Bag => "The centre button ends the walk. Catches go to the Bank, items to the Item Bank.",
             WalkerPage.Sync => PokewalkerStrolls.CanSync(_saves?.CurrentSession)
-                ? "Adds the walked steps to the game's Pokéwalker, writes the watts, and opens one course there, as the device does."
+                ? "Adds your steps and watts to the game's Pokéwalker and opens one course."
                 : "Open a HeartGold or SoulSilver save to sync its Pokéwalker.",
-            WalkerPage.Debug => "Adds 1,000 steps. Diagnostic builds only.",
-            _ => "The centre button explains how the Pokéwalker works.",
+            WalkerPage.Debug => "Adds 1,000 steps.",
+            _ => $"Counting with the app closed is {ClosedLabel()}. The centre button changes it.",
         };
     }
 
@@ -367,6 +416,7 @@ public sealed class WalkerScreen : IPadHandler
             {
                 case WalkerPage.Walk:
                     if (_state.Walk is null) await StartAsync();
+                    else if (_source == WalkerStepSource.NeedsPermission) await AskStepsAsync();
                     else _lcd = "TURN THE PAGES";
                     break;
                 case WalkerPage.Radar: await RadarAsync(); break;
@@ -388,10 +438,7 @@ public sealed class WalkerScreen : IPadHandler
                     _lcd = "+1000!";
                     break;
                 default:
-                    await PokeparkCardOverlay.ShowDialogueAsync(_host, "Pokéwalker",
-                        "Send a Poképark resident on a walk on a course. Every 20 steps make a watt. With a phone's pedometer your own steps count, even while PKForge is closed; a device without one (like the Thor) lets it stroll at its own pace, 600 steps an hour up to 3,000 a day. " +
-                        "Watts open new courses as on the real Pokéwalker (courses 9 to 20 also need the National Dex of a synced HeartGold/SoulSilver save). The Poké Radar (10 W) finds the course's Pokémon, rarer ones after more steps; Dowsing (3 W) finds its items. A walk holds three of each. " +
-                        "Coming home gives one EXP a step, at most one level, and friendship, written back like the Poképark daycare (same setting, never to a Pokémon changed since). Catches are legal Pokéwalker Pokémon and go to your Bank; items go to your Item Bank.");
+                    await InfoAsync();
                     break;
             }
         }
@@ -403,11 +450,66 @@ public sealed class WalkerScreen : IPadHandler
         }
     }
 
+    // "Off for this walk" when the notification's "Stop counting" was tapped.
+    private string ClosedLabel() =>
+        !_background.CountWhenClosed ? "off" : _background.StoppedForWalk(_state) ? "off for this walk" : "on";
+
+    /// <summary>The Info page's centre button: counting with the app closed, and how it works.</summary>
+    private async Task InfoAsync()
+    {
+        var start = 0;
+        while (true)
+        {
+            _background = await Task.Run(() => WalkerClosedCounting.Settings);
+            var on = _background.CountsClosed(_state);
+            var label = $"Count steps with the app closed: {(on ? "On" : "Off")}";
+            var detail = _source switch
+            {
+                WalkerStepSource.NoSensor => "This device has no step counter.",
+                WalkerStepSource.NeedsPermission => "Allow physical activity first (Walk page).",
+                _ when on => "Shows a silent notification.",
+                _ when _background.StoppedForWalk(_state) => "Stopped for this walk from its notification.",
+                _ => "Steps count only while PKForge is open.",
+            };
+            PadOption[] options =
+            [
+                new(label, IconPath: "settings", Detail: detail),
+                new("How the Pokéwalker works", IconPath: "info"),
+            ];
+            var choice = await PadMenu.ShowAtAsync(_host, "Pokéwalker", null, start, options);
+            start = Math.Max(0, Array.FindIndex(options, o => o.Label == choice));
+            if (choice is null) return;
+            if (choice == label)
+            {
+                await Task.Run(() => WalkerClosedCounting.Set(!on));
+                _status = "";
+                continue;
+            }
+            await PokeparkCardOverlay.ShowDialogueAsync(_host, "Pokéwalker",
+                        "Send a Poképark resident on a walk and take real steps: 20 make a watt. " +
+                        "Watts open new courses. Courses 9 to 20 also need a synced HeartGold or SoulSilver save with the National Dex. " +
+                        "The Pokémon gains one EXP a step, up to one level, when it comes home.");
+        }
+    }
+
+    /// <summary>The walk notification's "Come home": the finds page, and the usual question.</summary>
+    private void AskHome()
+    {
+        if (_busy || Searching || _state.Walk is null) return;
+        var bag = Array.IndexOf(_pages, WalkerPage.Bag);
+        if (bag < 0) return;
+        _page = bag;
+        _lcd = "";
+        _status = "";
+        Invalidate();
+        _ = ActAsync();
+    }
+
     private async Task StartAsync()
     {
         var free = _residents.ToArray();
         if (free.Length == 0) { _status = "The park is empty: invite a Pokémon first."; _lcd = "PARK IS EMPTY"; return; }
-        var pick = await PadMenu.ShowAsync(_host, "Who goes for a walk?", "Its real Pokémon stays where it is; the walk is written back when it comes home.",
+        var pick = await PadMenu.ShowAsync(_host, "Who goes for a walk?", null,
             free.Select((r, i) => new PadOption($"{i + 1}. {r.Name}",
                 Detail: string.Join(" · ", new[] { r.Origin.Length > 0 ? r.Origin : r.Source, r.TrainerName }.Where(t => !string.IsNullOrWhiteSpace(t))))).ToArray());
         if (pick is null || !int.TryParse(pick.Split('.')[0], out var number)) return;
@@ -418,22 +520,55 @@ public sealed class WalkerScreen : IPadHandler
             open.Select(c => new PadOption(c.Name, Detail: (WalkerRules.HasAdvantage(c, types) ? "Advantage! " : "") +
                 string.Join(", ", Enumerable.Range(0, 6).Select(s => WalkerService.SlotName(c.Index, s)).Distinct()))).ToArray());
         if (open.FirstOrDefault(c => c.Name == where) is not { } course) return;
-        var pedometer = false;
-        if (WalkerSteps.HasSensor)
-        {
-            pedometer = await WalkerSteps.IsAllowedAsync();
-            if (!pedometer && await PadMenu.ConfirmAsync(_host, "Count your steps?",
-                    "PKForge can read your phone's step counter so your own steps count, even while it is closed. It only reads the number of steps; nothing else is read and nothing leaves your phone. Without it, the Pokémon strolls at its own pace.",
-                    "Allow"))
-                pedometer = await WalkerSteps.RequestAsync();
-        }
-        _state = await _strolls.StartAsync(mon, course, pedometer);
+        if (WalkerSteps.Source == WalkerStepSource.NeedsPermission) await AskStepsAsync();
+        _state = await _strolls.StartAsync(mon, course);
+        _source = WalkerSteps.Source;
         _page = 0;
         _lcd = "";
         _status = $"{mon.Name} sets off on {course.Name}!";
         Invalidate();
+        await AskNotificationsAsync(mon.Name);
         await WidgetMenu.OfferOnceAsync(_host, HomeWidgetKind.Walker,
-            $"{mon.Name} can walk on your home screen: the Pocket Pokéwalker widget shows its steps and watts while PKForge is closed.");
+            $"The Pocket Pokéwalker widget shows {mon.Name}'s steps and watts on your home screen.");
+    }
+
+    /// <summary>
+    /// Android 13+: asks once, as the first walk counted with the app closed starts, to show its
+    /// notification. Denied, counting goes on; Android then shows only its own short notice.
+    /// </summary>
+    private async Task AskNotificationsAsync(string name)
+    {
+        _background = await Task.Run(() => WalkerClosedCounting.Settings);
+        if (!WalkerClosedCounting.ShouldAskNotifications || !_background.CountsClosed(_state) || _source != WalkerStepSource.Pedometer) return;
+        var yes = await PadMenu.ConfirmAsync(_host, "Show the walk in your notifications?",
+            $"A silent notification shows {name}'s steps and watts " +
+            "while PKForge is closed.",
+            "Allow");
+        if (yes) await WalkerClosedCounting.RequestNotificationsAsync();
+        else await Task.Run(() => WalkerClosedCounting.Save(WalkerClosedCounting.Settings with { NotificationsAsked = true }));
+        // The notification as it should look now that Android answered.
+        await Task.Run(WalkerClosedCounting.Sync);
+    }
+
+    /// <summary>Asks for the physical activity permission; granted, the walk counts from now on.</summary>
+    private async Task AskStepsAsync()
+    {
+        if (await PadMenu.ConfirmAsync(_host, "Count your steps?",
+                "PKForge reads the number of steps and nothing else. It stays on your device.",
+                "Allow"))
+            await WalkerSteps.RequestAsync();
+        _source = WalkerSteps.Source;
+        _status = WalkerRules.StepSourceProblem(_source) ?? "";
+        if (_state.Walk is not null && _source == WalkerStepSource.Pedometer)
+        {
+            _held?.Dispose();
+            _held = WalkerSteps.Hold();
+            _status = "";
+            _ = CountAsync();
+            // And with PKForge closed, when that is on.
+            _ = Task.Run(WalkerClosedCounting.Sync);
+        }
+        Invalidate();
     }
 
     private async Task RadarAsync()
@@ -485,7 +620,7 @@ public sealed class WalkerScreen : IPadHandler
             {
                 WalkerRadarOutcome.Caught => $"Caught {name}! It goes to your Bank when the walk ends.",
                 WalkerRadarOutcome.Fled => $"{name} got away.",
-                WalkerRadarOutcome.WrongBush => "Nothing in that bush: it was another one.",
+                WalkerRadarOutcome.WrongBush => "Nothing in that bush.",
                 _ => "",
             };
             _radar = null;

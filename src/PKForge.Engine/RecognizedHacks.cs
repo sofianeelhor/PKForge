@@ -31,6 +31,9 @@ internal static class RecognizedHacks
     {
         // A save the Origin HeartGold engine reads never gets here (HackRoute claims it first):
         // this is the hack's footers with no block copy whose CRC holds.
+        if (LuminescentReLumi(decoded))
+            return new("Luminescent Platinum 3.0 (Re:Lumi)", "Re:Lumi stores its save as JSON text instead of Brilliant Diamond's binary save, so it is not the Luminescent Platinum 1.x or 2.x save PKForge reads");
+
         if (OriginHeartGold(decoded) && !SaveParser.IsPokemonOriginHeartGold(decoded))
             return new("Origin HeartGold", "neither copy of its save blocks passes its checksum");
 
@@ -44,35 +47,34 @@ internal static class RecognizedHacks
         // An intact Elite Redux save has its own engine (SaveParser.IsPokemonEliteRedux); only
         // one it cannot prove (a torn sector, an unknown record) is named and refused here.
         if (SingleSlot(data, 20) && !EliteRedux.EliteReduxFormat.LooksLike(data))
-            return new("Elite Redux", "its save slot does not check out (a damaged sector, or Pokémon records PKForge's Elite Redux tables do not know)");
+            return new("Elite Redux", "it is damaged, or from a version PKForge doesn't know");
         if (BlackPearl2(data))
-            return new("Black Pearl Emerald", "it uses Black Pearl's own save format (version 2.1 and later), whose Pokémon PKForge cannot read yet");
+            return new("Black Pearl Emerald", "version 2.1 and later use their own format");
 
         if (TwoSlot(data) is not { } live)
             return null;
         if (Expansion.ExpansionFormat.LooksLike(data) is null && Expansion.ExpansionFormat.CarriesHeartAndSoulMagic(data))
-            return new("Heart and Soul", "this build lays its save out differently from the 14-box Heart and Soul saves PKForge reads");
+            return new("Heart and Soul", "this version stores its save differently");
         // Fire Red Extended and Crystal Advance Redux are no longer here: their own engine reads
         // them (FireRedHacks.FireRedHackFormat), and SaveParser.HackRoute claims them first.
         if (Rowe(data, live))
-            return new("R.O.W.E.", "it keeps 21 boxes and stores its Pokémon in a format of its own");
+            return new("R.O.W.E.", "it stores its Pokémon in its own format");
         if (Exceeded(data, live) && !PKForge.Engine.Exceeded.ExceededFormat.Matches(data))
-            return new("Emerald Exceeded", "it keeps 13 boxes and stores its Pokémon in a format of its own");
+            return new("Emerald Exceeded", "it stores its Pokémon in its own format");
         if (Expansion.ExpansionFormat.LooksLike(data) is null && FireEmerald(data, live))
-            return new("Fire Emerald", "its PC storage is laid out differently from every pokeemerald-expansion save PKForge reads");
+            return new("Fire Emerald", "it stores its boxes differently");
         if (Expansion.ExpansionFormat.LooksLikeGrownSaveBlock1(data))
-            return new("Black Pearl Emerald", "its SaveBlock1 is larger than standard pokeemerald-expansion's, so PKForge does not know where its fields moved");
+            return new("Black Pearl Emerald", "its save layout is not known yet");
         return null;
     }
 
     /// <summary>The message shown when the stock parser cannot open a recognized hack.</summary>
     internal static string RefusalMessage(Hack hack) =>
-        $"This is a Pokémon {hack.Name} save. PKForge recognizes {hack.Name} but cannot open or edit it yet: {hack.Why}. The file was not touched.";
+        $"PKForge can't open Pokémon {hack.Name} saves yet: {hack.Why}.";
 
     /// <summary>The layout-risk reason for a recognized hack the stock parser can show.</summary>
     internal static string ReadOnlyReason(Hack hack) =>
-        $"this is a Pokémon {hack.Name} save. PKForge recognizes {hack.Name} but cannot edit it yet: {hack.Why}. " +
-        "It opens read-only, and writing it with a retail layout would corrupt it.";
+        $"PKForge can't edit Pokémon {hack.Name} saves yet: {hack.Why}.";
 
     // ── Envelopes ──
 
@@ -128,6 +130,16 @@ internal static class RecognizedHacks
         }
         return true;
     }
+
+    /// <summary>
+    /// Luminescent Platinum 3.0 ("Re:Lumi"; TeamLumi/Luminescent_ExLaunch, src/mod/save/save_hooks.cpp,
+    /// SaveSystem$$Save) replaces BDSP's binary SaveData.bin with UTF-8 JSON written as
+    /// <c>{"playerWork":</c> + Unity's JsonUtility dump of PlayerWork + <c>,"lumi":{...}}</c>.
+    /// No binary save starts with that text, and the 1.x/2.x binary saves (0xFFFFxxxx revision)
+    /// never get here because SaveParser claims them first.
+    /// </summary>
+    internal static bool LuminescentReLumi(ReadOnlySpan<byte> data) =>
+        data.StartsWith("{\"playerWork\":{"u8) && data.LastIndexOf("},\"lumi\":{\""u8) > 0;
 
     /// <summary>Black Pearl Emerald 2.1+: "BPE2" at 0xFF8 and a sector kind (1 progress,
     /// 2 box) at 0xFF4 on at least one full progress copy's worth of sectors.</summary>
@@ -223,6 +235,93 @@ internal static class RecognizedHacks
                     return false;
         }
         return true;
+    }
+
+    /// <summary>Crystal Advance Redux's expanded version (seen in the 13-11-26-2 release): the
+    /// CFRU checksum windows Radical Red also uses, FireRed's game code, and records or blocks
+    /// only Crystal writes (<see cref="CrystalAdvanceReduxEvidence"/>). Unlike the first version,
+    /// the evidence does not need the party, so a save made before the starter is recognised too.</summary>
+    internal static bool CrystalAdvanceReduxExpanded(ReadOnlySpan<byte> data, int[] live)
+    {
+        if (!AllWindows(data, live, CfruWindows) || AllWindows(data, live, FrlgWindows))
+            return false;
+        if (BinaryPrimitives.ReadUInt32LittleEndian(data[(live[0] + 0xAC)..]) != 1)
+            return false;
+        var party = live[1];
+        var count = BinaryPrimitives.ReadUInt32LittleEndian(data[(party + 0x34)..]);
+        if (count > 6)
+            return false;
+        for (var i = 0; i < (int)count; i++)
+            if (!PlainPk3(data.Slice(party + 0x38 + i * 100, 80)))
+                return false;
+        return CrystalAdvanceReduxEvidence(data, live);
+    }
+
+    /// <summary>
+    /// What tells the expanded Crystal Advance Redux from Radical Red, which shares its signature,
+    /// windows and plaintext party:
+    /// <list type="bullet">
+    /// <item>With Pokémon in the PC, the records decide. Crystal keeps 80-byte PK3s whose checksum
+    /// field (+0x1C) is zero; Radical Red's 58-byte records hold the species at that offset.</item>
+    /// <item>With an empty PC: FireRed's Key Items pocket (SaveBlock1+0x3B8) is in use and holds
+    /// the hack's own item 121, or the box names are still FireRed's "BOX1", "BOX2"…; Radical Red
+    /// moved its bag elsewhere and names its boxes "Box1".</item>
+    /// </list>
+    /// </summary>
+    private static bool CrystalAdvanceReduxEvidence(ReadOnlySpan<byte> data, int[] live)
+    {
+        var storage = new byte[8 * 0xFF0 + 0x450];
+        for (var id = 5; id <= 13; id++)
+            data.Slice(live[id], CfruWindows[id]).CopyTo(storage.AsSpan((id - 5) * 0xFF0));
+        int stored = 0, plain = 0;
+        for (var index = 0; index < 14 * 30; index++)
+        {
+            var record = storage.AsSpan(4 + index * 80, 80);
+            if (record.IndexOfAnyExcept((byte)0) < 0) continue;
+            stored++;
+            if (PlainPk3(record)) plain++;
+        }
+        if (stored > 0)
+            return plain * 10 >= stored * 9; // one damaged slot must not hide a full PC
+        return HoldsCrystalKeyItems(data.Slice(live[1] + 0x3B8, 30 * 4)) || HasUpperCaseBoxNames(storage.AsSpan(0x8344, 14 * 9));
+    }
+
+    /// <summary>A Pokémon record stored in the clear with a zero checksum field: a species, a
+    /// first move, a Gen 3 nickname with its language, and EXP no growth rate exceeds.</summary>
+    private static bool PlainPk3(ReadOnlySpan<byte> record) =>
+        BinaryPrimitives.ReadUInt16LittleEndian(record[0x1C..]) == 0
+        && record[0x08] is not 0 and not 0xFF
+        && record[0x12] is >= 1 and <= 7
+        && BinaryPrimitives.ReadUInt16LittleEndian(record[0x20..]) is > 0 and < 0x800
+        && BinaryPrimitives.ReadUInt32LittleEndian(record[0x24..]) <= 1_640_000
+        && BinaryPrimitives.ReadUInt16LittleEndian(record[0x2C..]) is > 0 and < 0x400;
+
+    /// <summary>A Key Items pocket in FireRed's form: (item, 1) pairs without a gap, zeros after,
+    /// and among them item 121, which the hack gives at the start of the game.</summary>
+    private static bool HoldsCrystalKeyItems(ReadOnlySpan<byte> pocket)
+    {
+        var own = false;
+        for (var slot = 0; slot < pocket.Length; slot += 4)
+        {
+            var item = BinaryPrimitives.ReadUInt16LittleEndian(pocket[slot..]);
+            if (item == 0)
+                return own && pocket[slot..].IndexOfAnyExcept((byte)0) < 0;
+            if (item >= 0x400 || BinaryPrimitives.ReadUInt16LittleEndian(pocket[(slot + 2)..]) != 1)
+                return false;
+            own |= item == 121;
+        }
+        return own;
+    }
+
+    /// <summary>At least half of the 14 boxes still wear FireRed's default "BOXn".</summary>
+    private static bool HasUpperCaseBoxNames(ReadOnlySpan<byte> names)
+    {
+        ReadOnlySpan<byte> box = [0xBC, 0xC9, 0xD2];
+        var found = 0;
+        for (var i = 0; i < 14; i++)
+            if (names.Slice(i * 9, 3).SequenceEqual(box) && names[i * 9 + 3] is >= 0xA1 and <= 0xAA)
+                found++;
+        return found >= 7;
     }
 
     /// <summary>R.O.W.E.: 4084-byte windows with 0x130 on id 13 (21 boxes of 52-byte

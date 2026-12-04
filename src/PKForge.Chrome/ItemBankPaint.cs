@@ -220,12 +220,11 @@ public static class ItemBankPaint
             {
                 Centered(c, scene.Search.Length > 0 ? $"Nothing banked matches “{scene.Search}”." : $"Nothing banked in {tabTitle}.",
                     bankWell.MidX, bankWell.MidY - 20f, empty, T.Value);
-                Centered(c, "Send items here from a game, or make some with −.", bankWell.MidX, bankWell.MidY + 26f, small, T.SubInk);
+                Centered(c, "Send items from a game, or make some with −.", bankWell.MidX, bankWell.MidY + 26f, small, T.SubInk);
             }
             if (scene.Game is null)
             {
                 Centered(c, "Choose a game to trade items with.", bagWell.MidX, bagWell.MidY - 20f, empty, T.Value);
-                Centered(c, "X or a tap on the plate above: any game on the shelf.", bagWell.MidX, bagWell.MidY + 26f, small, T.SubInk);
             }
             else if (scene.Bag.Count == 0)
             {
@@ -402,9 +401,9 @@ public static class ItemBankPaint
         if (scene.Menu is not { } menu)
         {
             var hint = scene.Status.Length > 0 ? scene.Status
-                : !scene.CanEdit ? "Hardcore mode keeps the games' bags as they are."
+                : !scene.CanEdit ? "Hardcore mode: bags can't change."
                 : item.Dimmed ? item.Note ?? "It cannot move from here."
-                : scene.BankFocused ? "A: send it to the game or throw it away." : "A: send it to the Item Bank.";
+                : scene.BankFocused ? "" : "A: send it to the Item Bank.";
             foreach (var (text, i) in Wrap(hint, mid, r.Width - 56f).Take(3).Select((l, i) => (l, i)))
                 Text(c, text, r.Left + 28f, line + 44f + i * 36f, mid, scene.Status.Length > 0 ? T.Value : T.SubInk, r.Width - 56f);
             return ([], SKRect.Empty, SKRect.Empty);
@@ -496,7 +495,7 @@ public static class ItemBankPaint
             var row = new SKRect(r.Left + 20f, menuTop, r.Right - 20f, menuTop + ActionHeight - 6f);
             using var band = new SKPaint { Color = EditorPaint.RowBand(true), IsAntialias = true };
             c.DrawRoundRect(row, 10f, 10f, band);
-            Text(c, scene.CanEdit ? "A or a second tap on the item: how many" : "Hardcore mode makes no items.",
+            Text(c, scene.CanEdit ? "" : "Hardcore mode makes no items.",
                 row.Left + 26f, row.MidY, mid, T.SubInk, row.Width - 52f);
             return ([], SKRect.Empty, SKRect.Empty);
         }

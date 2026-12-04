@@ -4,7 +4,7 @@ namespace PKForge.Engine.SoulGold;
 
 /// <summary>
 /// Pokémon Soul Gold (rahtak; Eemeliri/soulgold, pokeemerald-expansion 1.15.2)
-/// save layout. Ground truth: the owner's save — every offset here was probed
+/// save layout. Ground truth: a real save: every offset here was probed
 /// against it unless noted — and the engine source at release 1.2.1 (`e738033`).
 ///
 /// The flash envelope is a stock-expansion 14-sector rotation: two slots of 14
@@ -57,6 +57,21 @@ internal static class SoulGoldFormat
     public const int DexCapacity = 1025; // NATIONAL_DEX_PECHARUNT
     public const int StorageExtensionTailOffset = 0x349A; // storage bytes 39680..41623
 
+    /// <summary>SaveBlock1 event flags (NUM_FLAG_BYTES 0x2A9). Probed: 50 of the 53
+    /// flags data/scripts/new_game.inc @e738033 sets below 0x1548 are set there on the
+    /// sample, against 38 at the next-best offset.</summary>
+    public const int FlagsOffset = 0x1898;
+
+    /// <summary>FLAG_RELEASE_SHINY_ODDS (include/constants/flags.h @e738033), set by
+    /// every new game since the release build; older (alpha) saves lack it.</summary>
+    public const int FlagReleaseShinyOdds = 0x95E;
+
+    /// <summary>GetCurrentShinyOdds() (src/pokemon.c @e738033): the PID half of the
+    /// shiny rule compares against RELEASE_SHINY_ODDS when the flag is set, else
+    /// against the playtest SHINY_ODDS (include/constants/pokemon.h).</summary>
+    public const int ReleaseShinyOdds = 256;
+    public const int LegacyShinyOdds = 512;
+
     // SaveBlock2 fields.
     public const int TrainerNameOffset = 0x00;
     public const int TrainerGenderOffset = 0x08;
@@ -100,8 +115,11 @@ internal static class SoulGoldFormat
     public const int LegacyBox18Base = StorageAuxTailBase; // 41624, via the aux sector
     public const int LegacyBox18NameOffset = 43_904;
 
-    // BX21 storage offsets (static asserts, include/pokemon_storage_system.h @e738033).
-    public const int Bx21BoxesBase = 16 + 4 * PartyMonSize; // 404, after header + fusions
+    // BX21 storage offsets (static asserts, include/pokemon_storage_system.h): the 16-byte
+    // header, currentBox and three reserved bytes, the four fusions, then the boxes at 404.
+    // Probed on a real 1.2 save (soulgold-1.2.srm).
+    public const int Bx21FusionsBase = 20;
+    public const int Bx21BoxesBase = Bx21FusionsBase + 4 * PartyMonSize;
     public const int Bx21BoxStride = 30 * BoxMonSizeBx21; // 2040
     public const int Bx21BoxNamesBase = 43_244;
     public const uint Bx21Magic = 0x3132_5842; // "BX2!"
@@ -119,9 +137,8 @@ internal static class SoulGoldFormat
         /// <summary>76-byte BoxPokemonV19 records, BX16..BX19 magic words,
         /// 15-19 boxes. The sample's generation.</summary>
         LegacyV19,
-        /// <summary>68-byte records under a "BX2!" header, 21 boxes
-        /// (offsets from the source's static asserts, not yet probed on a
-        /// real 1.2.1 save).</summary>
+        /// <summary>68-byte records under a "BX21" header, 21 boxes: every save
+        /// the game writes from 1.2 on, party records included.</summary>
         Bx21,
     }
 

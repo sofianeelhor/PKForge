@@ -56,7 +56,7 @@ public sealed class PokeparkService(IBankService bank, ISaveSessionService saves
                 string.IsNullOrWhiteSpace(slot.Nickname) ? SpeciesName(species) : slot.Nickname,
                 $"{document.DisplayName} · {(slot.Box < 0 ? "Party" : $"Box {slot.Box + 1}")} · Slot {slot.Slot + 1}",
                 GameName: gameName, TrainerName: trainer, Origin: document.DisplayName,
-                Soul: SoulOf(() => session.ExportSlot(slot.Box, slot.Slot))));
+                Soul: SoulOf(() => PKForge.Engine.ParkSourceReader.Soul(session, slot.Box, slot.Slot))));
         }
         return result;
     }
@@ -67,35 +67,31 @@ public sealed class PokeparkService(IBankService bank, ISaveSessionService saves
     private string BankSoul(BankEntry entry)
     {
         lock (_bankSouls) if (_bankSouls.TryGetValue(entry.Id, out var known)) return known;
-        var soul = SoulOf(() => new SlotExport(bank.GetData(entry.Id), "", entry.Info.Format));
+        var soul = SoulOf(() => PKForge.Engine.ParkSourceReader.Soul(bank.GetData(entry.Id), entry.Info.Format));
         lock (_bankSouls) _bankSouls[entry.Id] = soul;
         return soul;
     }
 
     /// <summary>The Pokémon's identity from its own data, empty when it cannot be read.</summary>
-    private static string SoulOf(Func<SlotExport> read)
+    private static string SoulOf(Func<string> read)
     {
-        try
-        {
-            var data = read();
-            return PKForge.Engine.EntityBytes.Parse(data.Data, string.IsNullOrEmpty(data.Format) ? null : data.Format) is { Species: > 0 } pk
-                ? ParkIdentity.Soul(pk.PID, pk.Format >= 6 ? pk.EncryptionConstant : null, pk.OriginalTrainerName, pk.TID16)
-                : "";
-        }
-        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or IndexOutOfRangeException or IOException or FormatException)
-        {
-            return "";
-        }
+        try { return read(); }
+        catch (Exception ex) when (Unreadable(ex)) { return ""; }
     }
+
+    /// <summary>What reading a Pokémon can fail with; NotSupportedException is what a ROM hack's engine
+    /// answers for something it does not read.</summary>
+    private static bool Unreadable(Exception ex) => ex is InvalidOperationException or NotSupportedException or ArgumentException
+        or IndexOutOfRangeException or IOException or FormatException;
 
     /// <summary>A resident saved before identities were kept, given its identity when its source can be read.</summary>
     private ParkPokemon WithSoul(ParkPokemon mon)
     {
-        if (mon.Soul.Length > 0) return mon;
+        if (mon.Soul.Length > 0 && !ParkIdentity.IsSharedGameBoyLegacy(mon.Soul)) return mon;
         var parts = mon.Id.Split(':');
         if (parts is ["bank", var guid, ..] && Guid.TryParse(guid, out var id) && bank.GetAll().FirstOrDefault(e => e.Id == id) is { } entry)
             return mon with { Soul = BankSoul(entry) };
-        return SourceOf(mon) is { BankId: null } source ? mon with { Soul = SoulOf(() => new SlotExport(source.Data, "", source.Format)) } : mon;
+        return SourceOf(mon) is { BankId: null } source ? mon with { Soul = SoulOf(() => PKForge.Engine.ParkSourceReader.Soul(source.Data, source.Format)) } : mon;
     }
 
     /// <summary>The species name, the same table every picker shows.</summary>
@@ -212,8 +208,10 @@ public sealed class PokeparkService(IBankService bank, ISaveSessionService saves
         roster = roster.Select(p =>
         {
             var named = IsLegacyFallbackName(p.Name, p.Species) ? p with { Name = SpeciesName(p.Species) } : p;
-            var known = named.Soul.Length > 0 ? named : WithSoul(named);
-            if (!ReferenceEquals(known, p)) healed = true;
+            // A Gen 1/2 resident kept under the PID identity every Gen 1/2 Pokémon shared is
+            // given its own (ParkIdentity.GameBoySoul) when its source can be read.
+            var known = named.Soul.Length > 0 && !ParkIdentity.IsSharedGameBoyLegacy(named.Soul) ? named : WithSoul(named);
+            if (known != p) healed = true;
             return known;
         }).ToArray();
         var unique = roster.Where(p => p.Species > 0).DistinctBy(p => p.Id).DistinctBy(p => p.Identity).Take(MaximumResidents).ToArray();
@@ -229,33 +227,49 @@ public sealed class PokeparkService(IBankService bank, ISaveSessionService saves
 
     public IReadOnlyList<ParkPokemon> GetLastRoster() => LoadRoster();
 
-    public string AddBankVisitor(Guid id)
+    /// <summary>What a send to the park did: who moved in, and the one sentence that says it.</summary>
+    /// <param name="Arrival">Who moved in; null when nobody did.</param>
+    /// <param name="Left">Who did not and why; null when everybody sent moved in.</param>
+    public sealed record ParkSend(IReadOnlyList<ParkPokemon> Joined, string? Arrival, string? Left)
     {
-        var entry = bank.GetAll().FirstOrDefault(e => e.Id == id);
-        if (entry is null || entry.Info.Species <= 0) return "This Pokémon is no longer in the bank.";
-        return AddVisitor(new ParkPokemon($"bank:{entry.Id:N}", entry.Info.Species, entry.Info.Form,
-            entry.Info.Shiny, Name(entry.Info.Nickname, entry.Info.Species),
-            $"Bank · Box {entry.Box + 1} · Slot {entry.Slot + 1}",
-            GameName: $"Gen {entry.Info.Generation}", TrainerName: "", Origin: entry.Info.SourceName, Soul: BankSoul(entry)));
+        public string Message => string.Join(' ', new[] { Arrival, Left }.Where(line => line is not null));
     }
 
-    public string AddSaveVisitor(int box, int slot)
+    /// <summary>Sends Bank Pokémon to the park, as many as there is room for, in one write. They stay in the Bank too.</summary>
+    public ParkSend AddBankVisitors(IReadOnlyList<Guid> ids)
+    {
+        var entries = bank.GetAll().ToDictionary(e => e.Id);
+        return AddVisitors(ids, _ => false, id => entries.TryGetValue(id, out var entry) && entry.Info.Species > 0
+            ? new ParkPokemon($"bank:{entry.Id:N}", entry.Info.Species, entry.Info.Form,
+                entry.Info.Shiny, Name(entry.Info.Nickname, entry.Info.Species),
+                $"Bank · Box {entry.Box + 1} · Slot {entry.Slot + 1}",
+                GameName: $"Gen {entry.Info.Generation}", TrainerName: "", Origin: entry.Info.SourceName, Soul: BankSoul(entry))
+            : null, "This Pokémon is no longer in the Bank.");
+    }
+
+    /// <summary>Sends Pokémon of the open save to the park, as many as there is room for, in one write. They stay in the save too.</summary>
+    public ParkSend AddSaveVisitors(IReadOnlyList<(int Box, int Slot)> slots)
     {
         var session = saves.CurrentSession;
         var document = saves.Current?.Document;
-        if (session is null || document is null) return "Open a save to send a Pokémon to Poképark.";
-        if (!session.Snapshot.Slots.Any(s => s.Box == box && s.Slot == slot && s.Species is > 0))
-            return "Select a Pokémon first.";
-        if (session.GetMetInfo(box, slot).IsEgg) return "Eggs can visit Poképark after they hatch.";
-        var detail = session.ReadEntity(box, slot);
+        if (session is null || document is null) return new([], null, "Open a save to send a Pokémon to the Poképark.");
         var documentId = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(document.DocumentId)))[..16];
-        var export = session.ExportSlot(box, slot);
-        var fingerprint = Convert.ToHexString(SHA256.HashData(export.Data));
-        return AddVisitor(new ParkPokemon($"save:{documentId}:{box}:{slot}:{fingerprint}", detail.Species,
-            detail.Form, detail.IsShiny, string.IsNullOrWhiteSpace(detail.Nickname) ? detail.SpeciesName : detail.Nickname,
-            $"{document.DisplayName} · {(box < 0 ? "Party" : $"Box {box + 1}")} · Slot {slot + 1}",
-            GameName: $"Gen {session.Generation}", TrainerName: session.GetTrainer().Name, Origin: document.DisplayName,
-            Soul: SoulOf(() => export)));
+        var trainer = session.GetTrainer().Name;
+        var eggs = PKForge.Engine.ParkSourceReader.Eggs(session);
+        return AddVisitors(slots, eggs.Contains, at =>
+        {
+            var (box, slot) = at;
+            var detail = session.ReadEntity(box, slot);
+            if (detail.IsEmpty || detail.Species <= 0) return null;
+            var soul = SoulOf(() => PKForge.Engine.ParkSourceReader.Soul(session, box, slot));
+            var fingerprint = Convert.ToHexString(SHA256.HashData(PKForge.Engine.ParkSourceReader.Export(session, box, slot)?.Data
+                ?? Encoding.UTF8.GetBytes(soul.Length > 0 ? soul : $"{detail.OriginalTrainer}:{detail.Nickname}:{string.Join('.', detail.IVs)}")));
+            return new ParkPokemon($"save:{documentId}:{box}:{slot}:{fingerprint}", detail.Species,
+                detail.Form, detail.IsShiny, string.IsNullOrWhiteSpace(detail.Nickname) ? detail.SpeciesName : detail.Nickname,
+                $"{document.DisplayName} · {(box < 0 ? "Party" : $"Box {box + 1}")} · Slot {slot + 1}",
+                GameName: $"Gen {session.Generation}", TrainerName: trainer, Origin: document.DisplayName,
+                Soul: soul);
+        }, "This Pokémon could not be read.");
     }
 
     private readonly Dictionary<string, int> _natures = new();
@@ -280,7 +294,7 @@ public sealed class PokeparkService(IBankService bank, ISaveSessionService saves
                      DateOnly.TryParse(info.MetDate, System.Globalization.CultureInfo.InvariantCulture, out var parsed))
                 met = parsed;
         }
-        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or IndexOutOfRangeException or IOException or FormatException)
+        catch (Exception ex) when (Unreadable(ex))
         {
             // No date to celebrate.
         }
@@ -309,7 +323,7 @@ public sealed class PokeparkService(IBankService bank, ISaveSessionService saves
                      session.ReadEntity(box, slot) is { } detail && detail.Species == mon.Species)
                 nature = detail.Nature;
         }
-        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or IndexOutOfRangeException or IOException or FormatException)
+        catch (Exception ex) when (Unreadable(ex))
         {
             // An unreadable entry keeps the taste the park gives it from its id.
         }
@@ -338,7 +352,7 @@ public sealed class PokeparkService(IBankService bank, ISaveSessionService saves
                 return new(export.Data, export.Format, null, box, slot, open.DisplayName);
             }
         }
-        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or IndexOutOfRangeException or IOException or FormatException)
+        catch (Exception ex) when (Unreadable(ex))
         {
             // Unreadable: the park keeps it as it is.
         }
@@ -362,15 +376,29 @@ public sealed class PokeparkService(IBankService bank, ISaveSessionService saves
         return count;
     }
 
-    private string AddVisitor(ParkPokemon pokemon)
+    private ParkSend AddVisitors<T>(IReadOnlyList<T> sent, Func<T, bool> isEgg, Func<T, ParkPokemon?> read, string gone)
     {
         var roster = LoadRoster();
-        if (roster.Any(p => p.Id == pokemon.Id || p.Identity == pokemon.Identity)) return $"{pokemon.Name} already lives in Poképark.";
-        if (roster.Count >= MaximumResidents)
-            return $"Poképark has {MaximumResidents} residents. Open the park and remove a resident before adding another.";
-        Write(AutoFillSuppressedKey, false);
-        SaveRoster(roster.Append(pokemon).ToArray());
-        return $"{pokemon.Name} now lives in Poképark! Your original Pokémon stays in its save or bank.";
+        ParkPokemon? last = null;
+        // A resident kept without an identity is told by its visit id.
+        var here = roster.Select(p => p.Id).ToHashSet(StringComparer.Ordinal);
+        var outcome = ParkInvitations.Invite(roster, sent, isEgg, one =>
+        {
+            last = read(one);
+            return last is { } mon && here.Contains(mon.Id) ? roster.First(p => p.Id == mon.Id) : last;
+        }, p => p.Identity, MaximumResidents);
+        if (outcome.Joined.Count > 0)
+        {
+            Write(AutoFillSuppressedKey, false);
+            SaveRoster([.. roster, .. outcome.Joined]);
+        }
+        // One sent alone is answered by name.
+        var left = sent.Count != 1 || outcome.Joined.Count == 1 ? ParkInvitations.Left(outcome)
+            : outcome.Eggs == 1 ? "Eggs can visit the Poképark after they hatch."
+            : outcome.AlreadyThere == 1 ? $"{last!.Name} already lives in the Poképark."
+            : outcome.NoRoom == 1 ? "The Poképark is full. Remove a resident first."
+            : gone;
+        return new ParkSend(outcome.Joined, ParkInvitations.Arrival(outcome, p => p.Name), left);
     }
 
     private static void SaveRoster(IReadOnlyList<ParkPokemon> roster)

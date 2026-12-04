@@ -20,14 +20,14 @@ public static class StartSlotPicker
         var boxes = slots.Where(s => s.Box >= 0).GroupBy(s => s.Box).OrderBy(g => g.Key).ToList();
         var options = new List<PadOption>();
         if (offerFirstFree)
-            options.Add(new PadOption(FirstFree, IconPath: "fill", Detail: "Wherever there is room, box by box."));
+            options.Add(new PadOption(FirstFree, IconPath: "fill"));
         foreach (var box in boxes)
         {
             var free = box.Count(s => s.Species is null);
             options.Add(new PadOption($"Box {box.Key + 1:00}", IconPath: "box", Detail: free == 0 ? "Full" : $"{free} free"));
         }
 
-        var boxChoice = await PadMenu.ShowAsync(host, title, $"{count} Pokémon. Pick where they start.", [.. options]);
+        var boxChoice = await PadMenu.ShowAsync(host, title, $"{count} Pokémon", [.. options]);
         if (boxChoice is null) return null;
         if (boxChoice == FirstFree) return new Choice(null);
         var boxIndex = boxes[options.FindIndex(o => o.Label == boxChoice) - (offerFirstFree ? 1 : 0)].Key;
@@ -37,7 +37,7 @@ public static class StartSlotPicker
             .Select(s => new PadOption($"Slot {s.Slot + 1:00}", Detail: s.Species is null ? "Free" : "Taken, skipped"))
             .ToArray();
         var slotChoice = await PadMenu.ShowAsync(host, $"Box {boxIndex + 1:00}: start at which slot?",
-            "They fill the free slots from here on, then the next boxes. Taken slots are skipped.", slotOptions);
+            "Taken slots are skipped.", slotOptions);
         if (slotChoice is null) return null;
         var slot = boxSlots[Array.FindIndex(slotOptions, o => o.Label == slotChoice)].Slot;
         return new Choice(new SlotRef(boxIndex, slot));

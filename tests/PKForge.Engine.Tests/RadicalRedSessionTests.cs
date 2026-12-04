@@ -7,7 +7,7 @@ using Xunit;
 namespace PKForge.Engine.Tests;
 
 /// <summary>
-/// The Radical Red session against the owner's real champion save: party decode, the
+/// The Radical Red session against a real champion save: party decode, the
 /// 58-byte PC stream across sections 5-13, the raw sector-30/31 boxes, dex bitmaps,
 /// checksum policies, and byte-identical serialization, all verified on ground truth
 /// rather than fixtures.

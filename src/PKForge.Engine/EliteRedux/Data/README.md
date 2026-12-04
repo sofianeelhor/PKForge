@@ -33,15 +33,17 @@ The game has no growth-rate table: every species uses the "slow" curve (`5n³/4`
 
 ## Regenerating
 
+From the root of this repository, with the two commits pinned above:
+
 ```
-git clone https://github.com/Elite-Redux/er-config proto && git -C proto checkout <rev>
-python3 -I tools/generate.py proto eliteredux.json <eliteredux-source commit>
+git clone https://github.com/Elite-Redux/er-config
+git -C er-config checkout <er-config commit>
+python3 -I tools/EliteReduxTables/generate.py er-config <eliteredux-source commit>
 ```
 
 ## Verified on bytes
 
-The batch sample `Pokemon - Elite Redux.sav` (save version 1049) checks out against this pack in
-three ways:
+A real save (save version 1049) checks out against this pack in three ways:
 
 - Every party and box species id matches the Pokémon's nickname.
 - Five of the six party members' stored stats are reproduced exactly by the game's formula with these

@@ -65,6 +65,10 @@ public sealed class SaveEngineSession : ISaveEngineSession
     /// be written out (SAV3.WriteSectors throws), and a standalone entity session is never
     /// written back to a save file - only its single mon is exported via ExportSlot.
     /// </summary>
+    /// <summary>The generation a blank session was opened for (the Bank's "create for which era"),
+    /// null for a real save or a blank of one exact game.</summary>
+    internal int? BlankGeneration { get; init; }
+
     internal SaveEngineSession(SaveFile save, string? displayName, byte[]? ranchRecord = null)
     {
         _save = save;
@@ -99,10 +103,10 @@ public sealed class SaveEngineSession : ISaveEngineSession
     private PKM GetEntityCore(int box, int slot)
         => box == -1 ? _save.GetPartySlotAtIndex(slot) : _save.GetBoxSlotAtIndex(box, slot);
 
-    private void SetEntityCore(int box, int slot, PKM pk)
+    private void SetEntityCore(int box, int slot, PKM pk, EntityImportSettings? settings = null)
     {
-        if (box == -1) _save.SetPartySlotAtIndex(pk, slot, ImportNone);
-        else _save.SetBoxSlotAtIndex(pk, box, slot, ImportNone);
+        if (box == -1) _save.SetPartySlotAtIndex(pk, slot, settings ?? ImportNone);
+        else _save.SetBoxSlotAtIndex(pk, box, slot, settings ?? ImportNone);
     }
 
     /// <summary>PKHeX's slot setters are import pipelines in disguise: with their
@@ -152,7 +156,8 @@ public sealed class SaveEngineSession : ISaveEngineSession
             ComputeStats(entity),
             entity.Stat_HPCurrent,
             (int)entity.Status_Condition,
-            EntitySprite.Traits(entity));
+            EntitySprite.Traits(entity),
+            StatusFormat: entity.Format);
     }
 
     /// <summary>The mon's final battle stats (HP/Atk/Def/SpA/SpD/Spe) at its current level.</summary>
@@ -192,11 +197,20 @@ public sealed class SaveEngineSession : ISaveEngineSession
             edit = edit with { OriginalTrainer = NameCharset.FitTrainerName(entity, typedOt) };
 
         var changed = false;
+        var speciesChanged = false;
         if (edit.Species is { } species && entity.Species != species)
         {
+            // A Pokémon without a nickname takes the new species' name, as it does when it
+            // evolves; the editor's echo of the old name is not a nickname being typed.
+            var defaultName = !entity.IsNicknamed ? entity.Nickname : null;
             entity.Species = (ushort)species;
             entity.Form = 0;
-            changed = true;
+            if (defaultName is not null && (edit.Nickname is null || string.Equals(edit.Nickname, defaultName, StringComparison.Ordinal)))
+            {
+                entity.ClearNickname();
+                edit = edit with { Nickname = null };
+            }
+            changed = speciesChanged = true;
         }
         if (edit.Nickname is { } nickname && !string.Equals(entity.Nickname, nickname, StringComparison.Ordinal))
         {
@@ -336,8 +350,39 @@ public sealed class SaveEngineSession : ISaveEngineSession
         if (!changed)
             return;
 
+        FollowStatInputs(entity, box);
         entity.RefreshChecksum();
-        SetEntityCore(box, slot, entity);
+        // A new species is registered in the Pokédex, as PKHeX does when a Pokémon is set
+        // into a save (SetUpdateDex) and as the game does for what the player obtains.
+        SetEntityCore(box, slot, entity, speciesChanged ? NewcomerImport.For(_save, entity) : ImportNone);
+    }
+
+    /// <summary>Whether the record at <paramref name="box"/> carries the battle stats the game
+    /// shows: the party, and every box slot of the formats whose boxes hold party records
+    /// (BDSP, Sword/Shield, Let's Go, Legends Z-A), where the summary reads them as stored.</summary>
+    internal bool CarriesStats(int box) => box == -1 || _save.SIZE_BOXSLOT >= _save.SIZE_PARTY;
+
+    /// <summary>
+    /// After an edit, the stored stats follow what they are computed from (species, form,
+    /// level, nature, IVs, EVs) on a record that carries them; otherwise the game keeps showing
+    /// and battling with the old stats (BDSP: "the IVs do not apply"). Like a level-up in the
+    /// games, the HP gained is added to the current HP, damage stays taken, a fainted Pokémon
+    /// stays fainted, and the status condition is kept. Stats that already agree are untouched;
+    /// stale ones left by an older build are repaired by the next edit, as PKHeX's editor does.
+    /// </summary>
+    internal void FollowStatInputs(PKM entity, int box)
+    {
+        if (!CarriesStats(box)) return;
+        var stats = ComputeStats(entity);
+        int[] stored = [entity.Stat_HPMax, entity.Stat_ATK, entity.Stat_DEF, entity.Stat_SPA, entity.Stat_SPD, entity.Stat_SPE];
+        if (stats.SequenceEqual(stored) && entity.Stat_Level == entity.CurrentLevel) return;
+        var oldMax = entity.Stat_HPMax;
+        var oldHp = entity.Stat_HPCurrent;
+        var status = entity.Status_Condition;
+        entity.ResetPartyStats();
+        if (oldMax != 0)
+            entity.Stat_HPCurrent = oldHp == 0 ? 0 : Math.Clamp(oldHp + (entity.Stat_HPMax - oldMax), 1, entity.Stat_HPMax);
+        entity.Status_Condition = status;
     }
 
     // ── Awards: Pokérus, ribbons, and marks ──
@@ -415,13 +460,15 @@ public sealed class SaveEngineSession : ISaveEngineSession
             throw new InvalidOperationException("Cannot inspect an empty slot.");
 
         var strings = GameInfo.Strings.Ribbons;
+        var type = entity.GetType();
         return RibbonInfo.GetRibbonInfo(entity)
             .Select(r => new RibbonEntry(
                 r.Name,
                 strings.GetNameSafe(r.Name, out var name) ? name : HumanizeRibbonName(r.Name),
                 r.Type == RibbonValueType.Boolean ? (r.HasRibbon ? 1 : 0) : r.RibbonCount,
                 r.Type == RibbonValueType.Boolean ? 1 : r.MaxCount,
-                r.Name.StartsWith("RibbonMark", StringComparison.Ordinal)))
+                r.Name.StartsWith("RibbonMark", StringComparison.Ordinal),
+                !IsWritableRibbon(type, r.Name)))
             .OrderBy(r => r.IsMark)
             .ThenBy(r => r.Name, StringComparer.OrdinalIgnoreCase)
             .ToList();
@@ -440,6 +487,10 @@ public sealed class SaveEngineSession : ISaveEngineSession
 
         var ribbon = RibbonInfo.GetRibbonInfo(entity).SingleOrDefault(r => r.Name == id)
             ?? throw new ArgumentException($"Ribbon '{id}' is not stored by this Pokémon format.", nameof(id));
+        // Gen 3's memory ribbon counts are totals of its contest and battle ribbons, not
+        // stored values: refused before anything is touched (GetRibbons marks them read-only).
+        if (!IsWritableRibbon(entity.GetType(), id))
+            throw new InvalidOperationException($"{GetRibbonName(id)} is worked out from other ribbons in this game; change those instead.");
         var max = ribbon.Type == RibbonValueType.Boolean ? 1 : ribbon.MaxCount;
         value = Math.Clamp(value, 0, max);
         if (!ReflectUtil.SetValue(entity, id, ribbon.Type == RibbonValueType.Boolean ? value != 0 : (byte)value))
@@ -497,7 +548,48 @@ public sealed class SaveEngineSession : ISaveEngineSession
         return changed;
     }
 
+    [UnconditionalSuppressMessage("Trimming", "IL2026",
+        Justification = "PKHeX.Core is preserve=all in the Android linker descriptor; ribbon properties are retained.")]
+    public int RemoveAllRibbons(int box, int slot)
+    {
+        ThrowIfDisposed();
+        ValidateCoordinates(box, slot);
+        var entity = GetEntityCore(box, slot);
+        if (entity.Species == 0)
+            throw new InvalidOperationException("Cannot edit an empty slot.");
+
+        var before = RibbonValues(entity);
+        StripRibbons(entity);
+        var after = RibbonValues(entity);
+        var changed = after.Count(pair => before.TryGetValue(pair.Key, out var prior) && prior != pair.Value);
+        if (changed > 0)
+            StoreEntity(box, slot, entity);
+        return changed;
+    }
+
+    /// <summary>Every ribbon and mark off, then back on only those the encounter requires
+    /// (PKHeX's own RemoveAllValidRibbons). Only real ribbon properties are written, never
+    /// the derived Gen 3 totals; a title whose ribbon is gone is cleared.</summary>
+    internal static void StripRibbons(PKM entity)
+    {
+        RibbonApplicator.RemoveAllValidRibbons(entity);
+        if (entity is IRibbonSetAffixed affixed and IRibbonIndex owned
+            && affixed.AffixedRibbon is >= 0 and <= AffixedRibbon.Max && !owned.GetRibbon(affixed.AffixedRibbon))
+            affixed.AffixedRibbon = AffixedRibbon.None;
+        entity.RefreshChecksum();
+    }
+
+    [UnconditionalSuppressMessage("Trimming", "IL2075",
+        Justification = "PKHeX.Core is preserve=all in the Android linker descriptor; ribbon properties are retained.")]
+    private static bool IsWritableRibbon(Type type, string id) =>
+        type.GetProperties().Any(p => p.Name == id && p.SetMethod is { IsPublic: true });
+
+    private static string GetRibbonName(string id) =>
+        GameInfo.Strings.Ribbons.GetNameSafe(id, out var name) ? name : HumanizeRibbonName(id);
+
+    // Stored ribbons only: Gen 3's derived memory totals would count every change twice.
     private static Dictionary<string, int> RibbonValues(PKM entity) => RibbonInfo.GetRibbonInfo(entity)
+        .Where(r => IsWritableRibbon(entity.GetType(), r.Name))
         .ToDictionary(
             r => r.Name,
             r => r.Type == RibbonValueType.Boolean ? (r.HasRibbon ? 1 : 0) : r.RibbonCount);
@@ -837,6 +929,8 @@ public sealed class SaveEngineSession : ISaveEngineSession
         // decrypted copy, so every touched mon must be written back (re-encrypted)
         // or the batch edit lands raw plaintext into the save's storage bytes.
         if (!ApplyInstructions(entity, instructions)) return false;
+        FollowStatInputs(entity, box);
+        entity.RefreshChecksum();
         SetEntityCore(box, slot, entity);
         return true;
     }
@@ -1298,7 +1392,7 @@ public sealed class SaveEngineSession : ISaveEngineSession
         switch (_save)
         {
             case SAV8BSLuminescent lumi:
-                lumi.LumiZukan.SetEntry(species, seen, caught);
+                lumi.SetDexEntry(species, seen, caught); // 2.x packed national dex, or 1.x's BDSP dex
                 return;
             case SAV5 { Zukan: { } z5 }:
                 if (seen)
@@ -1559,16 +1653,27 @@ public sealed class SaveEngineSession : ISaveEngineSession
         refusal = null;
         // Same-size formats (PK6/PK7, PK8/PB8, PK9/PA9) are ambiguous from bytes alone. A
         // recorded format is authoritative; without one, prefer the target save's context.
-        var imported = EntityBytes.Parse(fileBytes, format, _save.Context);
+        // A ROM hack's record is read for this very save.
+        RadicalRed.CfruTraveler.Reading? traveler = null;
+        if (RadicalRed.CfruEntity.Recognize(format, fileBytes) is { } hackFormat)
+            traveler = RadicalRed.CfruTraveler.For(fileBytes, hackFormat, _save, out refusal);
+        var imported = traveler is not null ? traveler.Entity : refusal is null ? EntityBytes.Parse(fileBytes, format, _save.Context) : null;
         if (imported is null || imported.Species == 0)
         {
-            refusal = "This is not a readable Pokémon file.";
+            refusal ??= "This is not a readable Pokémon file.";
             return null;
         }
-        var conversion = CrossFormatConverter.Convert(imported, _save, out refusal);
+        var conversion = CrossFormatConverter.Convert(imported, _save, out refusal, traveler?.Hack);
         if (conversion is null) return null;
+        // Whatever the route, a slot never takes another species, or none, for the one that was sent.
+        if (conversion.Entity.Species != imported.Species)
+        {
+            refusal = "PKForge can't convert this Pokémon for this game.";
+            return null;
+        }
         HistoryTripPlan? trip = null;
-        if (HistorySource?.Invoke() is { } history)
+        // What a hack's record was read into is no copy it ever was: history has nothing to keep of it.
+        if (traveler?.Hack is null && HistorySource?.Invoke() is { } history)
             (conversion, trip) = PokemonHistoryService.Apply(history, imported, conversion, _save);
         if (conversion.Backwards && !allowBackwards)
         {

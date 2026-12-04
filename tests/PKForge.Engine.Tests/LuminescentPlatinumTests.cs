@@ -196,6 +196,114 @@ public sealed class LuminescentPlatinumTests
             Assert.Equal(PersonalTable.BDSPLUMI[(ushort)species].FormCount, session.GetFormChoices((int)species).Count);
     }
 
+    // ── 1.x versus 2.x ──
+    // Luminescent's own exefs (github.com/z80rotom/Luminescent, src/patches/save_ser.cpp and
+    // save_de.cpp) stamps 0xFFFF0000 in 1.x and 0xFFFF0000 | 0x0100 | 0x34 from 2.0 on; its loader
+    // reads the packed national Pokédex only when bit 0x0100 is set, BDSP's 493-entry one otherwise.
+
+    private const uint Revision1x = 0xFFFF0000;
+    private const int Dex = 0x7A328;
+
+    /// <summary>A Lumi save at a BDSP size (1.1 = 0xEDC20, 1.3 = 0xEF0A4) stamped with a revision.</summary>
+    private static byte[] LumiSave(uint revision, int size = SaveUtil.SIZE_G8BDSP_3)
+    {
+        var bytes = LuminescentSave().AsSpan(0, size).ToArray();
+        BinaryPrimitives.WriteUInt32LittleEndian(bytes, revision);
+        return bytes;
+    }
+
+    [Fact]
+    public void TheTwoPointXStampSelectsThePackedNationalDex()
+    {
+        Assert.True(SaveUtil.TryGetSaveFile(LumiSave(Revision13Rev1), out var save));
+        Assert.True(Assert.IsType<SAV8BSLuminescent>(save).HasNationalDex);
+    }
+
+    [Theory]
+    [InlineData(SaveUtil.SIZE_G8BDSP_1)]
+    [InlineData(SaveUtil.SIZE_G8BDSP_3)]
+    public void AOnePointXSaveOpensAsLuminescentAndRoundTripsUntouched(int size)
+    {
+        var bytes = LumiSave(Revision1x, size);
+        Assert.True(SaveUtil.TryGetSaveFile(bytes, out var save));
+        Assert.False(Assert.IsType<SAV8BSLuminescent>(save).HasNationalDex);
+        Assert.Equal("Luminescent Platinum", new SaveEngine().TryDescribe(bytes)!.GameName);
+
+        using var session = new SaveEngine().OpenSession(bytes);
+        Assert.True(session.Serialize().Span.SequenceEqual(bytes));
+    }
+
+    /// <summary>
+    /// A 1.x save keeps BDSP's u32-per-species Pokédex. Written as the 2.x packed layout,
+    /// species 2's state landed in the high nibble of species 1's entry (an invalid state).
+    /// </summary>
+    [Fact]
+    public void AOnePointXDexEntryIsWrittenInBdspLayout()
+    {
+        using var session = new SaveEngine().OpenSession(LumiSave(Revision1x));
+        session.SetDexEntry(2, seen: true, caught: true);
+        var saved = session.Serialize().ToArray();
+
+        Assert.Equal(0u, BinaryPrimitives.ReadUInt32LittleEndian(saved.AsSpan(Dex)));       // species 1 untouched
+        Assert.Equal(3u, BinaryPrimitives.ReadUInt32LittleEndian(saved.AsSpan(Dex + 4)));   // species 2 caught
+        using var reloaded = new SaveEngine().OpenSession(saved);
+        Assert.True(reloaded.GetDexEntry(2).Caught);
+        Assert.False(reloaded.GetDexEntry(1).Seen);
+    }
+
+    [Fact]
+    public void AOnePointXSaveHasNoDexEntryPast493()
+    {
+        var bytes = LumiSave(Revision1x);
+        using var session = new SaveEngine().OpenSession(bytes);
+        Assert.False(session.GetDexEntry(494).Seen);
+        session.SetDexEntry(494, seen: true, caught: true);
+        Assert.True(session.Serialize().Span.SequenceEqual(bytes));
+    }
+
+    [Fact]
+    public void ImportingIntoAOnePointXSaveRegistersItInBdspLayout()
+    {
+        using var session = new SaveEngine().OpenSession(LumiSave(Revision1x));
+        var mon = new PB8LUMI
+        {
+            Species = 2, CurrentLevel = 20, PID = 0x12345678, EncryptionConstant = 0x87654321,
+            Version = GameVersion.BD, MetLevel = 5, Ball = 4, Gender = 0,
+            OriginalTrainerName = "PKForge", TID16 = 12345, SID16 = 54321, Language = (int)LanguageID.English,
+            Move1 = 33, Nickname = "IVYSAUR",
+        };
+        mon.RefreshChecksum();
+        var stored = new byte[mon.SIZE_STORED];
+        mon.WriteDecryptedDataStored(stored);
+        Assert.True(session.ImportSlot(0, 0, stored, nameof(PB8LUMI)));
+        var saved = session.Serialize().ToArray();
+
+        Assert.Equal(0u, BinaryPrimitives.ReadUInt32LittleEndian(saved.AsSpan(Dex)));
+        Assert.Equal(3u, BinaryPrimitives.ReadUInt32LittleEndian(saved.AsSpan(Dex + 4)));
+    }
+
+    // ── 3.0 (Re:Lumi) ──
+
+    [Fact]
+    public void AReLumiJsonSaveIsNamedAndRefused()
+    {
+        // The shape TeamLumi/Luminescent_ExLaunch writes (save_hooks.cpp, SaveSystem$$Save).
+        var bytes = "{\"playerWork\":{\"_saveData\":{\"version\":52}},\"lumi\":{\"main\":{\"version\":1}}}"u8.ToArray();
+        var refusal = Assert.Throws<InvalidDataException>(() => new SaveEngine().OpenSession(bytes));
+        Assert.Contains("Pokémon Luminescent Platinum 3.0 (Re:Lumi) save", refusal.Message);
+        Assert.Contains("can't open", refusal.Message);
+    }
+
+    [Theory]
+    [InlineData("{\"playerWork\":{\"_saveData\":{}}}")]           // no Lumi block
+    [InlineData("{\"lumi\":{\"main\":{}},\"playerWork\":{}}")]   // not the order Re:Lumi writes
+    public void OtherJsonIsNotTakenForReLumi(string json)
+    {
+        Assert.False(RecognizedHacks.LuminescentReLumi(System.Text.Encoding.UTF8.GetBytes(json)));
+        var refusal = Assert.Throws<InvalidDataException>(() => new SaveEngine().OpenSession(System.Text.Encoding.UTF8.GetBytes(json)));
+        Assert.DoesNotContain("Re:Lumi", refusal.Message);
+    }
+
     [Fact]
     public void ItemsLumiBringsBackCanBeHeld()
     {

@@ -12,7 +12,7 @@ namespace PKForge.App.Views;
 public static class EventResetEditor
 {
     private const string Warning =
-        "Resetting lets you meet or receive it again. Each copy is legal on its own; having two of a one-time Pokémon is the only tell.";
+        "You can meet or receive it again.";
 
     public static async Task ShowAsync(Grid host, ISaveEngineSession session, BoxBrowserViewModel viewModel)
     {

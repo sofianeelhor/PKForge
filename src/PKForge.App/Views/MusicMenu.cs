@@ -11,12 +11,12 @@ public static class MusicMenu
 {
     private static readonly (MusicPlace Place, string Name, string Detail)[] Places =
     [
-        (MusicPlace.Menus, "Menus", "Plays everywhere in PKForge that has no music of its own."),
-        (MusicPlace.Home, "Home", "Plays on the Home screen."),
-        (MusicPlace.Boxes, "Boxes", "Plays in the box browser."),
+        (MusicPlace.Menus, "Menus", "Everywhere without its own music."),
+        (MusicPlace.Home, "Home", ""),
+        (MusicPlace.Boxes, "Boxes", ""),
         (MusicPlace.Bank, "Bank", "Plays in the Bank."),
-        (MusicPlace.ParkDay, "Park by day", "Plays in the Poképark in the morning and the afternoon."),
-        (MusicPlace.ParkNight, "Park by night", "Plays in the Poképark in the evening and at night."),
+        (MusicPlace.ParkDay, "Park by day", "Morning and afternoon."),
+        (MusicPlace.ParkNight, "Park by night", "Evening and night."),
     ];
 
     public static async Task ShowAsync(Grid host, Action<string> status)
@@ -39,7 +39,7 @@ public static class MusicMenu
             [
                 new(music.IsOn ? "Pause" : "Play", IconPath: music.IsOn ? "pause" : "play"),
                 new("Skip to next track", IconPath: "skip"),
-                new($"Volume: {music.Volume}%", IconPath: "music", Detail: "How loud the music plays. Heard at once."),
+                new($"Volume: {music.Volume}%", IconPath: "music"),
                 .. Places.Select(p => new PadOption($"{p.Name}: {MusicPlaces.Describe(p.Place, music.SourceFor(p.Place), music.Library)}",
                     IconPath: p.Place switch
                     {
@@ -48,11 +48,11 @@ public static class MusicMenu
                         MusicPlace.Bank => "bank",
                         _ => "music",
                     }, Detail: p.Detail)),
-                new($"Add music files ({music.Library.Count})", IconPath: "folder", Detail: "Pick audio files on your device to add to the library."),
+                new($"Add music files ({music.Library.Count})", IconPath: "folder"),
                 new(music.Library.Count > 0 ? "Clear library" : "-", IconPath: "delete",
-                    Detail: music.Library.Count > 0 ? "Empties the list. Your audio files stay on the device." : null),
-                new($"Order: {order}", IconPath: "shuffle", Detail: "Play the tracks in order or shuffled."),
-                new($"Autostart: {auto}", IconPath: "settings", Detail: "ON starts the music when PKForge opens."),
+                    Detail: music.Library.Count > 0 ? "Your audio files stay on the device." : null),
+                new($"Order: {order}", IconPath: "shuffle"),
+                new($"Autostart: {auto}", IconPath: "settings", Detail: "When PKForge opens."),
             ];
             var choice = await PadMenu.ShowAtAsync(host, "Background music", message, start, options);
             start = Math.Max(0, Array.FindIndex(options, o => o.Label == choice));
@@ -81,7 +81,7 @@ public static class MusicMenu
                 }
                 case "Clear library":
                     var confirmed = await PadMenu.ConfirmAsync(host, "Clear music library?",
-                        "Removes every track. Your audio files on storage are untouched.", "Clear");
+                        "Your audio files stay on the device.", "Clear");
                     if (confirmed) music.Clear();
                     break;
                 case var o when o?.StartsWith("Order: ", StringComparison.Ordinal) == true:
@@ -121,8 +121,8 @@ public static class MusicMenu
         {
             var current = MusicPlaces.StepVolume(music.Volume, 0);
             var options = steps.Select(v => new PadOption($"{v}%", IconPath: v == current ? "check" : "music",
-                Detail: v == 0 ? "Muted: the music keeps its place, silently." : null)).ToArray();
-            var choice = await PadMenu.ShowAtAsync(host, "Music volume", "Pick a volume; it is heard at once. B goes back.",
+                Detail: v == 0 ? "Muted." : null)).ToArray();
+            var choice = await PadMenu.ShowAtAsync(host, "Music volume", "",
                 Array.IndexOf(steps, current), options);
             if (choice is null || !int.TryParse(choice.TrimEnd('%'), out var volume)) return;
             music.SetVolume(volume);
@@ -150,11 +150,11 @@ public static class MusicMenu
             var options = new List<PadOption>
             {
                 Option(fallback, source.Kind == MusicSourceKind.Default || (source.Kind == MusicSourceKind.AllTracks && place == MusicPlace.Menus), "music",
-                    place == MusicPlace.Menus ? "The whole library." : "Keeps the menus' music playing, without a cut."),
+                    place == MusicPlace.Menus ? "The whole library." : ""),
             };
             if (place != MusicPlace.Menus)
                 options.Add(Option("All tracks", source.Kind == MusicSourceKind.AllTracks, "music", "The whole library."));
-            options.Add(Option("Shuffle", source.Kind == MusicSourceKind.Shuffle, "shuffle", "The whole library, shuffled, whatever the play order."));
+            options.Add(Option("Shuffle", source.Kind == MusicSourceKind.Shuffle, "shuffle", ""));
             options.Add(Option("Silence", source.Kind == MusicSourceKind.Silence, "close", "No music here."));
             for (var i = 0; i < library.Count; i++)
                 options.Add(Option(titles[i], ticked.Contains(library[i].DocumentId), "music"));

@@ -17,6 +17,8 @@ namespace PKForge.App.Views;
 /// the open save. A missing species can jump straight into "How to get" to plan the
 /// catch. The forms view lists every collectible form (Unown letters, Vivillon patterns,
 /// regional forms...) of the species that have several, missing ones as silhouettes.
+/// Beside it, one button away (− or the Scope menu): the National Pokédex, every species seen or
+/// caught in any of your games, ever, which a Pokémon evolved or traded away does not leave.
 /// Read-only: nothing here writes a save or the bank.
 /// </summary>
 public sealed class CollectionDexPage : IPadPagingHandler
@@ -91,6 +93,12 @@ public sealed class CollectionDexPage : IPadPagingHandler
         {
             RefreshCursorInfo();
             if (_secondState is not null && index < _viewIds.Count) _secondState.PreviewSpecies = SpeciesOf(_viewIds[index]);
+            // The species' cry once the cursor rests on it, as HOME's Pokédex does.
+            if (index < _viewIds.Count && _viewIds[index] != _criedFor)
+            {
+                _criedFor = _viewIds[index];
+                IPlatformApplication.Current?.Services.GetService<CryService>()?.PlaySettled(SpeciesOf(_criedFor), FormOf(_criedFor), _session?.Generation ?? 0);
+            }
         };
 
         _chips = new HorizontalStackLayout { Spacing = 5 };
@@ -101,6 +109,7 @@ public sealed class CollectionDexPage : IPadPagingHandler
             ("LR", "Generation", () => OnPadButton(PadButton.R)),
             ("X", "Scope", () => _ = ShowScopeMenuAsync()),
             ("Y", "Missing only", ToggleMissingOnly),
+            ("-", "National dex", () => _ = OpenDexModesAsync(national: true)),
             ("+", "Autopilot", () => _ = OpenAutopilotAsync()));
 
         var content = new Grid
@@ -222,6 +231,8 @@ public sealed class CollectionDexPage : IPadPagingHandler
             }
         }
     }
+
+    private int _criedFor = -1;
 
     private static int Key(int species, int form) => species | (form << 16);
     private static int SpeciesOf(int key) => key & 0xFFFF;
@@ -393,26 +404,29 @@ public sealed class CollectionDexPage : IPadPagingHandler
             case PadButton.X: _ = ShowScopeMenuAsync(); return true;
             case PadButton.Y: ToggleMissingOnly(); return true;
             case PadButton.Start: _ = OpenAutopilotAsync(); return true;
+            case PadButton.Select: _ = OpenDexModesAsync(national: true); return true;
             default: return true; // the tracker owns the pad while open
         }
     }
 
     private async Task ShowScopeMenuAsync()
     {
-        var options = new List<PadOption> { new("All generations") };
-        if (_session is not null) options.Add(new PadOption("This game", Detail: "Only the species in the open save's game."));
+        var options = new List<PadOption>
+        {
+            new(NationalChoice, Detail: "All your games ever saw or caught."),
+            new("All generations"),
+        };
+        if (_session is not null) options.Add(new PadOption("This game"));
         options.AddRange(_progressData!.Segments.Select(s => (s.Generation, Counts: _formsDex ? Tally(s.Generation) : (_shinyDex ? s.Shiny : s.Owned, s.Total)))
             .Where(s => s.Counts.Item2 > 0)
             .Select(s => new PadOption($"Gen {Roman(s.Generation)} · {s.Counts.Item1}/{s.Counts.Item2}")));
-        options.Add(new PadOption(_shinyDex ? "View: normal living dex" : "View: SHINY living dex",
-            Detail: _shinyDex ? null : "Only shiny Pokémon count toward each species."));
-        options.Add(new PadOption(_formsDex ? "View: one per species" : "View: every form",
-            Detail: _formsDex ? "Back to one entry per species." : "Lists each form on its own, like Unown letters and Vivillon patterns."));
-        options.Add(new PadOption(DexModesChoice,
-            Detail: "Origin dex (each species from its own generation), every form with switches, and a box planner for the Bank."));
+        options.Add(new PadOption(_shinyDex ? "View: normal living dex" : "View: SHINY living dex"));
+        options.Add(new PadOption(_formsDex ? "View: one per species" : "View: every form"));
+        options.Add(new PadOption(DexModesChoice));
         var choice = await PadMenu.ShowAsync(_host, "Scope", null, options.ToArray());
         if (choice is null) return;
         if (choice == DexModesChoice) { await OpenDexModesAsync(); return; }
+        if (choice == NationalChoice) { await OpenDexModesAsync(national: true); return; }
         if (choice == "All generations") SetScope(null);
         else if (choice == "This game") SetScope(0);
         else if (choice.StartsWith("View: every form", StringComparison.Ordinal) || choice.StartsWith("View: one per", StringComparison.Ordinal))
@@ -449,15 +463,17 @@ public sealed class CollectionDexPage : IPadPagingHandler
     }
 
     private const string DexModesChoice = "Origin dex, all forms and box planner";
+    private const string NationalChoice = "National Pokédex";
 
-    /// <summary>The Origin Dex, the Extended Living Dex and the box planner; the count follows a Bank arrangement.</summary>
-    private async Task OpenDexModesAsync()
+    /// <summary>The Origin Dex, the Extended Living Dex and the box planner (or, with <paramref name="national"/>,
+    /// the National Pokédex); the count follows a Bank arrangement.</summary>
+    private async Task OpenDexModesAsync(bool national = false)
     {
         if (!_loaded) return;
         _router?.Remove(this);
         try
         {
-            await DexModesPage.ShowAsync(_host, _viewModel, _data, _sprites);
+            await DexModesPage.ShowAsync(_host, _viewModel, _data, _sprites, national);
         }
         finally
         {

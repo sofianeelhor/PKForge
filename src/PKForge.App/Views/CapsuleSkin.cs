@@ -139,7 +139,7 @@ public static class CapsuleSkin
 
             var shadow = new GradientDrawable();
             shadow.SetCornerRadius(radius);
-            shadow.SetColor(Native(UiTokens.PanelShadow.WithAlpha(enabled ? 0.9f : 0.45f)));
+            shadow.SetColor(Native((PKForge.Chrome.ColorTheme.Current.Light ? UiTokens.DropShadow : UiTokens.PanelShadow).WithAlpha(enabled ? 0.9f : 0.45f)));
 
             var fill = new GradientDrawable(GradientDrawable.Orientation.TopBottom!, [Native(top), Native(bottom)]);
             fill.SetCornerRadius(radius);
@@ -200,14 +200,14 @@ public static class CapsuleSkin
 
         var ink = button.TextColor ?? UiTokens.Ink0;
         native.SetTextColor(Native(enabled ? ink : ink.WithAlpha(0.45f)));
-        native.SetShadowLayer(0.01f, 0, hair, Native(UiTokens.PanelShadow.WithAlpha(enabled ? 0.8f : 0f)));
+        native.SetShadowLayer(0.01f, 0, hair, Native(UiTokens.TextShadow(ink).WithAlpha(enabled ? 0.8f : 0f)));
 
         if (state.Icon is { } icon)
         {
             try
             {
                 var neutral = button.BackgroundColor is null || Near(button.BackgroundColor, UiTokens.ButtonTop);
-                var tint = neutral && !state.Focused ? PksmIcons.Cyan : PksmIcons.White;
+                var tint = neutral && !state.Focused ? PksmIcons.Cyan : PksmIcons.Ink;
                 var px = (int)Dp(native, Math.Round(button.FontSize + 3));
                 var key = $"{icon}|{tint}|{px}|{ColorTheme.Version}";
                 if (!Bitmaps.TryGetValue(key, out var bmp))

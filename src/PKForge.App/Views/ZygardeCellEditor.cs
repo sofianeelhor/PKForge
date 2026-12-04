@@ -30,14 +30,14 @@ public static class ZygardeCellEditor
         {
             var cells = ZygardeCellService.Get(session);
             var summary = $"Picked up {cells.PickedUp}/{cells.Spots.Count} · in the Cube {cells.Collected} · collected in all {cells.Total}";
-            var options = new List<PadOption> { new(Browse, Detail: "Where each Cell or Core is, and whether it was picked up.") };
+            var options = new List<PadOption> { new(Browse) };
             var blocked = HardcoreMode.Blocks(Action, out var status);
             if (blocked)
                 summary += Environment.NewLine + status;
             else
             {
-                options.Add(new PadOption(CollectAll, Detail: "Every spot picked up; the counters follow, as in the game."));
-                options.Add(new PadOption(PutBack, Detail: "Picked-up Cells return to the world, ready to collect again."));
+                options.Add(new PadOption(CollectAll));
+                options.Add(new PadOption(PutBack));
             }
 
             var choice = await EditorMenu.ShowAsync(host, "Zygarde Cells", summary, options.ToArray());

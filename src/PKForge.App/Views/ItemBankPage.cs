@@ -337,7 +337,7 @@ public sealed class ItemBankPage : ContentPage, IPadHandler
             facts.Add($"Up to {chosen.Recipe.StackCap} in one stack in this game");
             facts.Add(banked > 0 ? $"×{banked} already in the Item Bank" : "None in the Item Bank yet");
             facts.Add(ItemBankKeys.IsMachineKey(chosen.Recipe.Key)
-                ? "A machine: only for these games"
+                ? "Only for these games"
                 : "Any game that has it can take it");
         }
         return new ItemMakerScene(_makeFamily?.Label ?? "", tabs, _makeTab, rows, _makeCursor, _makeScroll, _makeQuery, facts,
@@ -528,7 +528,7 @@ public sealed class ItemBankPage : ContentPage, IPadHandler
             Accent: SaveColors.For(save.Identity?.ColorKey, save.Generation),
             Detail: SaveTargets.Detail(save))).ToArray();
         var start = _target is { } now ? Math.Max(0, shelf.ToList().FindIndex(s => s.DocumentId == now.DocumentId)) : 0;
-        var choice = await PadMenu.ShowAtAsync(_hostGrid, "Trade items with", "The game's bag shows on the right. It is read fresh from its file.", start, options);
+        var choice = await PadMenu.ShowAtAsync(_hostGrid, "Trade items with", null, start, options);
         var index = Array.FindIndex(options, o => o.Label == choice);
         if (index < 0) return;
         await ChooseAsync(shelf[index]);
@@ -581,7 +581,7 @@ public sealed class ItemBankPage : ContentPage, IPadHandler
             // was written: edits made there and not written yet would be dropped without a word.
             var isOpen = _sessions?.Current?.Document.DocumentId == target.DocumentId;
             if (isOpen && _sessions?.CurrentSession is { } live && !live.Serialize().Span.SequenceEqual(session.Serialize().Span))
-                _status = $"{target.FileName} is open in the boxes with changes not written yet. Write or undo them there first; nothing was moved.";
+                _status = $"{target.FileName} has unsaved changes. Save or undo them first.";
             else
             {
                 var result = await move(session, () => _transfer.WriteGameAsync(target, snapshot, session, description));
@@ -608,7 +608,7 @@ public sealed class ItemBankPage : ContentPage, IPadHandler
         if (_store is null) return;
         var amount = Math.Min(_amount, row.Entry.Count);
         if (!await PadMenu.ConfirmAsync(_hostGrid, $"Throw away {row.Name} ×{amount}?",
-            "They leave the Item Bank for good. No game is touched.", "Throw away")) return;
+            "Can't be undone.", "Throw away")) return;
         try
         {
             var result = ItemBankTransfer.Discard(_store, row.Entry.Key, amount, row.Name);
@@ -651,7 +651,7 @@ public sealed class ItemBankPage : ContentPage, IPadHandler
         var family = _makeFamily
             ?? (_view is { } game ? ItemBankCatalog.FamilyOf(game) : null)
             ?? (_sessions?.CurrentSession is { } open ? ItemBankCatalog.FamilyOf(open) : null)
-            ?? await PickFamilyAsync("No game chosen: the items are made for the family you pick. They go to a game later, through the bank.");
+            ?? await PickFamilyAsync("They go into the Item Bank.");
         if (family is null) return;
         _menu = false;
         _status = "";
@@ -762,7 +762,7 @@ public sealed class ItemBankPage : ContentPage, IPadHandler
 
     private async Task ChangeFamilyAsync()
     {
-        var family = await PickFamilyAsync("The catalogue and the stack size are that family's. A machine made for it only goes back there.");
+        var family = await PickFamilyAsync("A TM made for one family only goes to its games.");
         if (family is null || family.Id == _makeFamily?.Id) return;
         await LoadFamilyAsync(family);
     }
@@ -780,7 +780,7 @@ public sealed class ItemBankPage : ContentPage, IPadHandler
             _store.Save(made);
             _bank = made;
             _lastMade = item.Recipe.Key;
-            _status = $"Made {item.Recipe.Name} ×{_makeAmount} for {item.Recipe.Game}: it is in the Item Bank.";
+            _status = $"{item.Recipe.Name} ×{_makeAmount} added to the Item Bank.";
             _makeMenu = false;
         }
         catch (InvalidOperationException refused) { _status = refused.Message; }

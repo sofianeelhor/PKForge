@@ -805,6 +805,7 @@ internal sealed class EliteReduxEngineSession : ISaveEngineSession
     public int PlaceLivingDex(byte[] compressedBundle) => throw NotYet("The living dex");
     public int BatchApply(IReadOnlyList<string> instructions, IReadOnlyList<int>? boxes = null) => throw NotYet("The batch editor");
     public int BatchApplySlots(IReadOnlyList<(int Box, int Slot)> slots, IReadOnlyList<string> instructions) => throw NotYet("The batch editor");
+    public bool CanArrangeBoxes => false;
     public void SwapBoxes(int a, int b) => throw NotYet("Box swapping");
     public void DeleteBox(int box) => throw NotYet("Box management");
     public SlotExport ExportSlot(int box, int slot) => throw NotYet("Pokémon export");

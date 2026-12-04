@@ -20,7 +20,7 @@ public static class KeyItemEventsEditor
         if (!KeyItemEventService.IsSupported(session))
         {
             await EditorMenu.ShowAsync(host, Title,
-                "Key-item events are mapped for Crystal, Ruby/Sapphire, Emerald, FireRed/LeafGreen, Diamond/Pearl, Platinum, HeartGold/SoulSilver, Black/White and Omega Ruby/Alpha Sapphire.", "OK");
+                "This game has no ticket events.", "OK");
             return;
         }
 
@@ -35,7 +35,7 @@ public static class KeyItemEventsEditor
                     KeyItemEventState.Partial => UiTokens.GiftRed,
                     _ => null,
                 })).ToArray();
-            var choice = await EditorMenu.ShowAsync(host, Title, "Item + event flags, as the real distribution writes them", options);
+            var choice = await EditorMenu.ShowAsync(host, Title, null, options);
             if (choice is null) return;
 
             var selected = events.FirstOrDefault(e => choice.StartsWith($"{e.Title} ·", StringComparison.Ordinal));
@@ -80,10 +80,10 @@ public static class KeyItemEventsEditor
         var confirmed = await PadMenu.ConfirmAsync(host, enabling ? "Enable event?" : "Disable event?",
             (enabling, status.NeedsItem) switch
             {
-                (true, true) => $"Adds the {status.ItemName} and sets the event flags. Restore points can undo it.",
-                (true, false) => "Sets the event flags. Restore points can undo it.",
-                (false, true) => $"Removes the {status.ItemName} and clears the event flags. Shown/caught history is kept. Restore points can undo it.",
-                (false, false) => "Clears the event flags. Received/caught history is kept. Restore points can undo it.",
+                (true, true) => $"Adds the {status.ItemName} and sets the event flags.",
+                (true, false) => "Sets the event flags.",
+                (false, true) => $"Removes the {status.ItemName} and clears the event flags.",
+                (false, false) => "Clears the event flags.",
             },
             enabling ? "Enable" : "Disable");
         if (!confirmed) return true;

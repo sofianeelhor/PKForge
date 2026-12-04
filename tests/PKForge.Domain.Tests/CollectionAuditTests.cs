@@ -151,4 +151,20 @@ public sealed class CollectionAuditTests
         Assert.True(mark.IsMark);
         Assert.False(mark.Obtainable);
     }
+
+    [Fact]
+    public void ReadOnlyRibbonTotalsGetNoAlbumTile()
+    {
+        // Gen 3's memory count is the sum of its contest ribbons: a tile would offer an edit
+        // the format cannot store (the 3.2.0 crash).
+        var ribbons = new List<RibbonEntry>
+        {
+            new("RibbonCountG3Cool", "Cool", 2, 4, false),
+            new("RibbonCountMemoryContest", "Contest Memory", 2, 40, false, IsReadOnly: true),
+        };
+
+        var album = RibbonAlbum.Build(ribbons, new Dictionary<string, int> { ["RibbonCountG3Cool"] = 4, ["RibbonCountMemoryContest"] = 20 });
+
+        Assert.Equal("RibbonCountG3Cool", Assert.Single(album).Id);
+    }
 }

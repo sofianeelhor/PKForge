@@ -57,6 +57,9 @@ public sealed class DetectionMatrixTests
         { "romhacks/recharged-yellow.sav", SaveFormat.RechargedYellow, "Recharged Yellow", "YELLOW", "0:25:16" },
         { "romhacks/quetzal-9.1.sav", SaveFormat.Quetzal, "Quetzal", "Camron", "15:03:24" },
         { "romhacks/quetzal-bills.sav", SaveFormat.Quetzal, "Quetzal", "Mia", "35:07:46" },
+        // 3.2.0 report (RetroArch, Galaxy Note 10+): Quetzal English Alpha 9 v1 with a single
+        // Pokémon in the PC, whose box stayed hidden because every record stride read it.
+        { "issues/quetzal-pc/PokemonQuetzalEnglishAlpha9v1.srm", SaveFormat.Quetzal, "Quetzal", "Gaster", "0:11:44" },
         { "romhacks/soulgold.sav", SaveFormat.SoulGold, "Soul Gold", "Mia", "0:54:23" },
         { "romhacks/heart-and-soul.sav", SaveFormat.Expansion, "Heart and Soul 2.0", "Mia", "0:12:14" },
         { "romhacks/lazarus.sav", SaveFormat.Expansion, "Lazarus", "Mia", "0:30:43" },
@@ -120,6 +123,10 @@ public sealed class DetectionMatrixTests
         // flat 0xF80 window, plain G-A-E-M records with a zero checksum).
         { Batch + "loose/Pokemon Fire Red Extended 3.5.3.sav", SaveFormat.FireRedExtended, "Fire Red Extended", null },
         { Batch + "romhack/romhack saves/Pokemon - Crystal Advance - Redux.sav", SaveFormat.CrystalAdvanceRedux, "Crystal Advance Redux", null },
+        // 3.2.0 report, "my boxes are empty": Crystal's later version moved to the CFRU windows and
+        // was claimed by Radical Red; Soul Gold 1.2 keeps its boxes 4 bytes further.
+        { "boxes-empty/crystal-advance-redux.sav", SaveFormat.CrystalAdvanceRedux, "Crystal Advance Redux", null },
+        { "boxes-empty/soulgold-1.2.srm", SaveFormat.SoulGold, "Soul Gold", null },
         // Recognized hacks with no editor: opened read-only under their own name (CorruptingLayout:
         // no confirmation lifts it), or refused naming them when no parser reads them (null game).
         { Batch + "saves/saves/Pokemon - R.O.W.E.sav", null, "R.O.W.E.", LayoutRiskKind.CorruptingLayout },
@@ -153,13 +160,13 @@ public sealed class DetectionMatrixTests
                 // No parser reads it: the refusal names the hack and says it is not editable yet.
                 var refusal = Assert.Throws<InvalidDataException>(() => engine.OpenSession(bytes, file));
                 Assert.Contains($"Pokémon {expected} save", refusal.Message);
-                Assert.Contains("cannot open or edit it yet", refusal.Message);
+                Assert.Contains("can't open", refusal.Message);
                 continue;
             }
             var risk = engine.AssessLayoutRisk(bytes);
             Assert.Equal(LayoutRiskKind.CorruptingLayout, risk?.Kind);
             Assert.Contains($"Pokémon {expected} save", risk!.Reason);
-            Assert.Contains("cannot edit it yet", risk.Reason);
+            Assert.Contains("can't edit", risk.Reason);
         }
     }
 

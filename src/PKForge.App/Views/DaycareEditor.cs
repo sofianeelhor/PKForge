@@ -167,7 +167,7 @@ public sealed class DaycareEditor : IPadHandler
         try
         {
             var confirmed = await PadMenu.ConfirmAsync(_host, "WITHDRAW POKéMON?",
-                $"{FullName(slot)} moves to the first empty PC box slot. Restore points can undo it.", "Withdraw");
+                $"{FullName(slot)} moves to the first empty box slot.", "Withdraw");
             if (!confirmed) return;
             var facilityIndex = _facility;
             var message = "";

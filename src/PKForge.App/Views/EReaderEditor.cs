@@ -45,14 +45,14 @@ public static class EReaderEditor
             {
                 options.Add(new(ExportBerry, IconPath: "export", Detail: $"{berry.Name} as a .bin file, to bring to another save."));
                 if (berry.EnigmaBerriesInBag == 0)
-                    options.Add(new(GiveBerry, IconPath: "item", Detail: $"One berry to plant or hold: it is the {berry.Name}."));
+                    options.Add(new(GiveBerry, IconPath: "item", Detail: $"It is the {berry.Name}."));
                 options.Add(new(ClearBerry, IconPath: "clear", Accent: UiTokens.GiftRed, Detail: "Enigma Berries become plain Enigma Berries again."));
             }
             options.Add(new(ImportTrainer, IconPath: "trainer", Detail: "A Battle e-Reader card trainer file (188 bytes)."));
             if (trainer.Present)
             {
                 options.Add(new(ExportTrainer, IconPath: "export", Detail: $"{trainer.Name} as a .bin file."));
-                options.Add(new(ClearTrainer, IconPath: "clear", Accent: UiTokens.GiftRed, Detail: "The game's own reset: the card trainer leaves."));
+                options.Add(new(ClearTrainer, IconPath: "clear", Accent: UiTokens.GiftRed));
             }
 
             var choice = await EditorMenu.ShowAsync(host, $"{Title} · {info.Game}", Summary(info), options.ToArray());
@@ -66,11 +66,11 @@ public static class EReaderEditor
                 case GiveBerry: await WriteAsync(host, viewModel, EReaderService.GiveEnigmaBerry, SaveAction.EditInventory); break;
                 case ClearBerry:
                     var held = berry.EnigmaBerriesInBag > 0 ? $"\nThe {berry.EnigmaBerriesInBag} Enigma Berr{(berry.EnigmaBerriesInBag == 1 ? "y" : "ies")} in the bag stay, as plain Enigma Berries." : "";
-                    if (await PadMenu.ConfirmAsync(host, "Clear the e-Reader berry?", $"{berry.Name} leaves this save.{held}\nRestore points can undo it.", "Clear"))
+                    if (await PadMenu.ConfirmAsync(host, "Clear the e-Reader berry?", $"{berry.Name}.{held}\nRestore points can undo it.", "Clear"))
                         await WriteAsync(host, viewModel, s => Refreshed(s, EReaderService.ClearBerry(s)), SaveAction.InjectEvent);
                     break;
                 case ClearTrainer:
-                    if (await PadMenu.ConfirmAsync(host, "Clear the e-Reader trainer?", $"{trainer.Name} leaves this save.\nRestore points can undo it.", "Clear"))
+                    if (await PadMenu.ConfirmAsync(host, "Clear the e-Reader trainer?", $"{trainer.Name}. Restore points can undo it.", "Clear"))
                         await WriteAsync(host, viewModel, EReaderService.ClearTrainer, SaveAction.InjectEvent);
                     break;
             }

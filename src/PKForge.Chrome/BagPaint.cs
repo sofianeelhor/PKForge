@@ -165,11 +165,10 @@ public static class BagPaint
             if (scene.Search is { } query)
             {
                 Centered(c, query.Length > 0 ? $"No item matches \u201c{query}\u201d." : $"Nothing can go in {pouch} in this game.", well.MidX, well.MidY - 24f, name, T.Value);
-                Centered(c, "Y changes the search, B goes back to the bag.", well.MidX, well.MidY + 28f, small, T.SubInk);
                 return hits;
             }
             Centered(c, $"Nothing in {pouch} yet.", well.MidX, well.MidY - 24f, name, T.Value);
-            Centered(c, scene.CanEdit ? "Y adds an item." : "Hardcore mode keeps the bag as it is.", well.MidX, well.MidY + 28f, small, T.SubInk);
+            Centered(c, scene.CanEdit ? "Y adds an item." : "Hardcore mode: no edits.", well.MidX, well.MidY + 28f, small, T.SubInk);
             return hits;
         }
 
@@ -304,7 +303,6 @@ public static class BagPaint
         else
         {
             Centered(c, "This pouch is empty.", r.MidX, y + 160f, mid, T.Value);
-            if (scene.CanEdit) Centered(c, "Y adds an item, X fills it from a preset.", r.MidX, y + 210f, small, T.SubInk);
             y += 260f;
         }
 

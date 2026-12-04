@@ -331,9 +331,9 @@ public static class EvolutionMenuPaint
         var note = readiness switch
         {
             EvolutionReadiness.Ready => "The requirement is met.",
-            EvolutionReadiness.Trade => "No second console needed: PKForge performs the link trade.",
-            EvolutionReadiness.MeetFirst => $"Meet & evolve does it first: {option.MeetCondition}.",
-            EvolutionReadiness.Hax => "HaX: the game's requirement is not met; it evolves anyway.",
+            EvolutionReadiness.Trade => "PKForge does the trade.",
+            EvolutionReadiness.MeetFirst => $"Meet & evolve: {option.MeetCondition}.",
+            EvolutionReadiness.Hax => "HaX: the requirement is not met.",
             _ => option.BlockedReason ?? "Not possible right now.",
         };
         var lines = Wrap(note.Replace("..", "."), body, r.Width - 48f).Take(2).ToList();

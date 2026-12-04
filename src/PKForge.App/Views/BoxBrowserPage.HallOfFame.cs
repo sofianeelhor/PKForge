@@ -36,6 +36,7 @@ public sealed partial class BoxBrowserPage
         private int _cursor;
         private int _scroll;
         private bool _busy;
+        private readonly RowTouchScroller _touchScroll;
 
         public HallOfFameScreen(BoxBrowserPage page, ISaveEngineSession session, bool readOnly)
         {
@@ -45,6 +46,11 @@ public sealed partial class BoxBrowserPage
             _info = HallOfFameService.Get(session);
             _canvas.PaintSurface += PaintGuard.Wrap("The Hall of Fame", OnPaint);
             _canvas.Touch += OnTouch;
+            // A long Hall of Fame drags and flings a team at a time; a tap still picks one.
+            _touchScroll = new RowTouchScroller(_canvas.Dispatcher, () => _scroll, row => { _scroll = row; _canvas.InvalidateSurface(); },
+                () => _info.Teams.Count - (_hits?.VisibleTeams ?? _info.Teams.Count),
+                () => RowPitch(_hits?.Teams ?? []), at => _hits is { } h && RowBounds(h.Teams).Contains(at),
+                slop: 10 * (float)Math.Max(1, DeviceDisplay.Current.MainDisplayInfo.Density));
             var caps = _info.Capabilities;
             var hints = new List<(string, string, Action?)>();
             if (!readOnly && caps.CanRecordParty) hints.Add(("Y", "Add the party", () => OnPadButton(PadButton.Y)));
@@ -103,7 +109,7 @@ public sealed partial class BoxBrowserPage
                     m.Level is { } level ? $"{m.SpeciesName} · Lv. {level}" : m.SpeciesName,
                     Sprite(m), m.IsShiny ?? false)).ToList()
                 : [];
-            var hint = _readOnly ? "Hardcore mode: the Hall of Fame can be read, not changed."
+            var hint = _readOnly ? "Hardcore mode: no edits."
                 : _info.ClearCount is { } count ? $"Champion {count} time{(count == 1 ? "" : "s")}."
                 : "";
             var name = string.IsNullOrEmpty(_page._viewModel.ConnectedName) ? "" : _page._viewModel.ConnectedName;
@@ -116,6 +122,7 @@ public sealed partial class BoxBrowserPage
         {
             if (_info.Teams.Count == 0) return;
             _cursor = Math.Clamp(index, 0, _info.Teams.Count - 1);
+            _touchScroll.Stop();
             var visible = HallOfFamePaint.VisibleTeams(new SKSizeI((int)_canvas.CanvasSize.Width, (int)_canvas.CanvasSize.Height));
             if (_cursor < _scroll) _scroll = _cursor;
             else if (_cursor >= _scroll + visible) _scroll = _cursor - visible + 1;
@@ -157,10 +164,23 @@ public sealed partial class BoxBrowserPage
         private void OnTouch(object? sender, SKTouchEventArgs args)
         {
             args.Handled = true;
-            if (args.ActionType != SKTouchAction.Released || _hits is not { } hits) return;
+            if (_hits is not { } hits || _touchScroll.Handle(args.ActionType, args.Location) is not { } at) return;
             foreach (var (index, rect) in hits.Teams)
-                if (rect.Contains(args.Location)) { Move(index); return; }
+                if (rect.Contains(at)) { Move(index); return; }
         }
+
+        /// <summary>The rows' area on screen, where a drag scrolls them.</summary>
+        private static SKRect RowBounds(IReadOnlyList<(int Index, SKRect Rect)> rows)
+        {
+            if (rows.Count == 0) return SKRect.Empty;
+            var bounds = rows[0].Rect;
+            foreach (var (_, rect) in rows) bounds.Union(rect);
+            return bounds;
+        }
+
+        /// <summary>One row's pitch on screen, from two painted rows (one row's height when only one shows).</summary>
+        private static float RowPitch(IReadOnlyList<(int Index, SKRect Rect)> rows) =>
+            rows.Count == 0 ? 1 : rows.Count == 1 ? rows[0].Rect.Height : (rows[^1].Rect.Top - rows[0].Rect.Top) / (rows[^1].Index - rows[0].Index);
 
         public bool OnPadButton(PadButton button)
         {
@@ -170,16 +190,16 @@ public sealed partial class BoxBrowserPage
                 case PadButton.Up: Move(_cursor - 1); return true;
                 case PadButton.Down: Move(_cursor + 1); return true;
                 case PadButton.Y when caps.CanRecordParty:
-                    _ = ChangeAsync("Add the party?", "The party as it is now enters the Hall of Fame, dated today. Restore points can undo it.", "Add",
+                    _ = ChangeAsync("Add the party?", "Your current party enters with today's date.", "Add",
                         s => HallOfFameService.RecordParty(s, DateOnly.FromDateTime(DateTime.Today)), "Party added to the Hall of Fame.");
                     return true;
                 case PadButton.A when caps.CanDeleteTeams && _cursor < _info.Teams.Count:
                     var team = _info.Teams[_cursor];
-                    _ = ChangeAsync($"Remove {team.Label}?", "This team leaves the Hall of Fame. Restore points can undo it.", "Remove",
+                    _ = ChangeAsync($"Remove {team.Label}?", "Restore points can undo it.", "Remove",
                         s => HallOfFameService.DeleteTeam(s, team.Index), $"{team.Label} removed.");
                     return true;
                 case PadButton.X when _info.Teams.Count > 0:
-                    _ = ChangeAsync("Empty the Hall of Fame?", "Every team leaves it. Restore points can undo it.", "Empty",
+                    _ = ChangeAsync("Empty the Hall of Fame?", "Restore points can undo it.", "Empty",
                         HallOfFameService.ClearAll, "Hall of Fame emptied.");
                     return true;
                 case PadButton.B: _closed.TrySetResult(); return true;

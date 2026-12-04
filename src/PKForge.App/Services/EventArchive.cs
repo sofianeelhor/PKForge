@@ -30,7 +30,7 @@ public static class EventArchive
             }
             catch (Exception error)
             {
-                Console.WriteLine($"PKForge EventArchive: {error}");
+                AppLog.Error("events", $"The Generation {generation} event archive could not be read", error);
                 // A missing or corrupt archive must never break the wonder card menu;
                 // the embedded database still works.
                 _loadedGeneration = -1;

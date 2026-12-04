@@ -57,6 +57,20 @@ public sealed record BankBoxRemap(IReadOnlyList<int> NewIndexOf, int NewCount)
     }
 
     /// <summary>
+    /// Boxes leave the order of a storage whose box count is fixed (a save's): they go to the
+    /// end and the others close up, keeping their order.
+    /// </summary>
+    public static BankBoxRemap ToEnd(int count, IReadOnlyCollection<int> boxes)
+    {
+        foreach (var box in boxes) Check(count, box);
+        var map = new int[count];
+        var next = 0;
+        for (var box = 0; box < count; box++) if (!boxes.Contains(box)) map[box] = next++;
+        for (var box = 0; box < count; box++) if (boxes.Contains(box)) map[box] = next++;
+        return new BankBoxRemap(map, count);
+    }
+
+    /// <summary>
     /// Throws unless this is a valid remap of <paramref name="count"/> boxes: every surviving
     /// box lands on a distinct index inside the new count.
     /// </summary>

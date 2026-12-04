@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The notification's LCD plate: the screen's lightest tone (WalkerPaint.LcdTones[0]). Its shape
+     rounds the plate; the colour itself comes from walker_notice_fill over it, a picture of the same
+     kind as the LCD, so both go through the same conversion and meet without a seam. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <solid android:color="#C6D0A2" />
+    <corners android:radius="6dp" />
+</shape>

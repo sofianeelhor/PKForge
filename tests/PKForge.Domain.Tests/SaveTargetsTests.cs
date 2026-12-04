@@ -4,7 +4,7 @@ using Xunit;
 namespace PKForge.Domain.Tests;
 
 /// <summary>
-/// QA 2026-11-12 issue 4: a backup copy of Platinum put back on Home was listed under the same
+/// A backup copy of Platinum put back on Home was listed under the same
 /// name as the live save, first, and a Bank send landed in it. Live saves come first, and a copy
 /// is named as one before any truncation point.
 /// </summary>
@@ -70,7 +70,7 @@ public sealed class SaveTargetsTests
     }
 }
 
-/// <summary>QA 2026-11-12: the Gen 1 edition picker ignored the file's own name.</summary>
+/// <summary>The Gen 1 edition picker reads the file's own name.</summary>
 public sealed class EditionFromFileNameTests
 {
     private static IReadOnlyList<SaveGameChoice> RedBlue => SaveIdentityRules.ChoicesFor(SaveLayoutFamily.RedBlue, "Red / Blue");

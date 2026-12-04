@@ -64,7 +64,7 @@ Not affiliated with Nintendo, Game Freak, or The Pokémon Company.
 - **Breed and hatch.** The egg factory and Day Care / Nursery tools generate eggs and
   hatch Pokémon, including one egg of every species.
 - **Complete the Pokédex.** Mark everything seen, generate a living dex, and track
-  what is missing.
+  what is missing. The National Pokédex gathers what all your games have seen and caught.
 - **Play with your Pokémon.** The Poképark is a living world where up to 30 of your
   Pokémon live by their tempers, friendships and rivalries, act out scenes together and
   have rare events. Feed them, play with them, take photos. The Nuzlocke report tracks
@@ -72,6 +72,10 @@ Not affiliated with Nintendo, Game Freak, or The Pokémon Company.
   catch a species in each game.
 - **Pokéwalker.** Take a Poképark resident on walks counted by your phone's step
   counter, with the Poké Radar, Dowsing, catches and HeartGold / SoulSilver sync.
+- **Battle tools.** Matchups, tiers, a team check, speed tiers and common sets.
+- **Achievements.** 94 of them, stamped in a Trainer Passport and earned from your
+  collection, your saves, the Poképark and the Pokéwalker. Many unlock a color scheme.
+- **Color schemes.** More than 50, with pixel art scenes behind the main screens.
 - **Home-screen widgets.** A living Poképark, the Pokéwalker, your partner Pokémon and
   the Day Care egg, set up from Settings.
 - **Every save in one place.** The Saves section lists every save with named snapshots,
@@ -216,7 +220,7 @@ src/PKForge.Infrastructure  bank, backups, atomic save writer
 src/PKForge.App             MAUI app, SkiaSharp UI, gamepad and second screen
 src/PKForge.Chrome          the design system: tokens and painters, pure Skia
 tools/ChromePreview         renders the design system off-device
-docs/                       architecture, bank model, development, art direction
+docs/                       this page's images
 ```
 
 ## Credits
@@ -224,7 +228,8 @@ docs/                       architecture, bank model, development, art direction
 - [PKHeX](https://github.com/kwsch/PKHeX) by Kaphotics and every contributor over the
   years, the engine everything runs on
 - [spritedmistery](https://www.instagram.com/spritedmistery/), the PKForge logo, the app's
-  look, its color schemes and logos, its buttons, and the Poképark's map
+  look, its color schemes and logos (the Gengar, Delta and shiny achievement themes included),
+  its buttons, and the Poképark's map
 - AlchemyBats, the tileset the Poképark's map is built on (tiles by AlchemyBats)
 - [PKHeX-Plugins / Auto Legality Mod](https://github.com/santacrab2/PKHeX-Plugins), the
   offline legalizer built into the app
@@ -234,12 +239,16 @@ docs/                       architecture, bank model, development, art direction
   hero banners for the game library (community submissions; see
   [game art attribution](src/PKForge.App/Resources/GameArt/ATTRIBUTION.md))
 - [Pokémon Showdown](https://pokemonshowdown.com) by [Smogon](https://www.smogon.com) and
-  the artists of its sprite projects, front sprites and box icons
+  the artists of its sprite projects, front sprites and box icons; its tiers and random
+  battle sets (MIT, see [battle data attribution](src/PKForge.Domain/Resources/ATTRIBUTION.md))
+- [Smogon usage statistics](https://www.smogon.com/stats/), through
+  [data.pkmn.cc](https://data.pkmn.cc), the numbers of the battle helper
 - [PMDCollab SpriteCollab](https://sprites.pmdcollab.org) and its artists, the Poképark's
   animated sprites and portraits (CC BY-NC 4.0), fetched at runtime and credited by name in
   the park
-- [PokeAPI](https://pokeapi.co), item art fetched at runtime and cached on device, and the
-  evolution data of the Poképark (BSD-3)
+- [PokeAPI](https://pokeapi.co), item art and cries fetched at runtime and cached on device,
+  and the evolution data of the Poképark (BSD-3)
+- [Open-Meteo](https://open-meteo.com), the Poképark's real weather (CC BY 4.0)
 - [game-icons.net](https://game-icons.net) (CC-BY 3.0, © Lorc, Delapouite, Guard13007,
   Carl Olsen and other contributing artists), UI symbols
 - [Bulbagarden Archives](https://archives.bulbagarden.net), Pokérus status sprites

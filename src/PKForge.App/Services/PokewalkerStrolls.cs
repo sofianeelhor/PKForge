@@ -9,7 +9,7 @@ namespace PKForge.App.Services;
 
 /// <summary>
 /// The PKForge Pokéwalker: one Poképark resident at a time on a stroll, its steps from the phone's
-/// pedometer (or stroll mode), the watts, the Poké Radar and Dowsing (<see cref="WalkerRules"/>),
+/// pedometer (<see cref="WalkerSteps"/>), the watts, the Poké Radar and Dowsing (<see cref="WalkerRules"/>),
 /// and coming home: legal EXP and friendship written back as the Poképark daycare does (same
 /// write-back setting, fingerprint check, restore point), catches to the Bank, finds to the Item
 /// Bank. Kept in <c>walker/walk.json</c>, mirrored as <c>Walker/walk.json</c> in the PKForge folder.
@@ -21,70 +21,116 @@ public sealed class PokewalkerStrolls(PokeparkService park, IBankService bank, I
     public static string FilePath => Path.Combine(Folder, "walk.json");
 
     private static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
-    private readonly Lock _gate = new();
 
-    public WalkerState Load()
+    // One lock for the whole process: the Pokéwalker screen and the step service
+    // (WalkerStepService) write the same file.
+    private static readonly Lock Gate = new();
+
+    public WalkerState Load() => Read();
+
+    public void Save(WalkerState state) => Write(state);
+
+    /// <summary>The walk file as it is now (a fresh state when there is none or it is unreadable).</summary>
+    public static WalkerState Read()
     {
-        lock (_gate)
-        {
-            try { return File.Exists(FilePath) ? JsonSerializer.Deserialize<WalkerState>(File.ReadAllText(FilePath)) ?? new() : new(); }
-            catch (Exception ex) when (ex is JsonException or IOException or NotSupportedException) { return new(); }
-        }
+        lock (Gate) return ReadLocked();
     }
 
-    public void Save(WalkerState state)
+    private static WalkerState ReadLocked()
     {
-        lock (_gate)
-        {
-            AtomicFile.WriteText(FilePath, JsonSerializer.Serialize(state, Json));
-        }
+        try { return File.Exists(FilePath) ? JsonSerializer.Deserialize<WalkerState>(File.ReadAllText(FilePath)) ?? new() : new(); }
+        catch (Exception ex) when (ex is JsonException or IOException or NotSupportedException or UnauthorizedAccessException) { return new(); }
+    }
+
+    /// <summary>Writes the walk file atomically, and mirrors it to the PKForge folder a moment later.</summary>
+    public static void Write(WalkerState state)
+    {
+        lock (Gate) AtomicFile.WriteText(FilePath, JsonSerializer.Serialize(state, Json));
         IPlatformApplication.Current?.Services.GetService<PkforgeFolder>()?.RequestSync(TimeSpan.FromSeconds(3));
     }
 
-    /// <summary>Whether steps come from the pedometer (true) or stroll mode.</summary>
-    public static bool Pedometer(WalkerState state) => state.SensorLast is not null;
+    /// <summary>
+    /// Reads, changes and writes the walk file in one go, under the lock every write takes: a
+    /// search or a homecoming saved meanwhile is never overwritten by an older copy. Nothing is
+    /// written when <paramref name="change"/> returns the same instance. Returns the state now.
+    /// </summary>
+    public static WalkerState Update(Func<WalkerState, WalkerState> change)
+    {
+        WalkerState after;
+        lock (Gate)
+        {
+            var before = ReadLocked();
+            after = change(before);
+            if (ReferenceEquals(after, before)) return before;
+            AtomicFile.WriteText(FilePath, JsonSerializer.Serialize(after, Json));
+        }
+        IPlatformApplication.Current?.Services.GetService<PkforgeFolder>()?.RequestSync(TimeSpan.FromSeconds(3));
+        return after;
+    }
 
     /// <summary>
-    /// <paramref name="state"/> with the steps since its last look, from the pedometer or the stroll
-    /// clock; the same instance when there is nothing new. Nothing is saved: the caller saves it
-    /// with its own writes, in order. Steps are counted from the anchors the state keeps (the last
-    /// pedometer reading, the last stroll), so a count the caller drops is counted again next time.
+    /// <paramref name="state"/> counted up to a step counter <paramref name="reading"/> taken in this
+    /// boot (<see cref="WalkerSteps.Boot"/>): the one rule every walk count goes through, the screen,
+    /// the step service and the widget alike (<see cref="WalkerRules.Count"/>). A lower reading in
+    /// the same boot is stale and adds nothing; only another boot is a restart.
     /// </summary>
-    public static async Task<WalkerState> CountAsync(WalkerState state)
+    public static WalkerState Count(WalkerState state, long? reading) => WalkerRules.Count(state, reading, WalkerSteps.Boot);
+
+    /// <summary>
+    /// Counts <paramref name="reading"/> into the walk file and saves it, read, counted and written
+    /// under the walk file's lock (<see cref="Update"/>), so no other writer's count is undone or
+    /// counted twice. Returns the walk now, and whether it changed.
+    /// </summary>
+    public static (WalkerState State, bool Changed) CountSaved(long? reading)
     {
-        if (state.Walk is null) return state;
-        if (Pedometer(state))
+        var changed = false;
+        long steps = 0;
+        var state = Update(s =>
         {
-            if (!await WalkerSteps.IsAllowedAsync().ConfigureAwait(false)
-                || await WalkerSteps.ReadAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false) is not { } now)
-                return state;
-            var delta = WalkerRules.SensorDelta(state.SensorLast, now);
-            return WalkerRules.AddSteps(state, (int)Math.Min(int.MaxValue, delta)) with { SensorLast = now };
-        }
-        return WalkerRules.Stroll(state, DateTimeOffset.Now);
+            var counted = Count(s, reading);
+            changed = !ReferenceEquals(counted, s);
+            steps = counted.LifetimeSteps - s.LifetimeSteps;
+            return counted;
+        });
+        // The achievements credit the real steps this count added (capped, see StepCredit).
+        if (changed) AchievementService.Current?.CreditSteps(steps);
+        return (state, changed);
     }
+
+    /// <summary>
+    /// Reads the step counter (when a walk counts from it: the sensor and the permission are checked
+    /// anew each time, so a permission granted mid-walk starts counting) and counts it into the walk
+    /// file (<see cref="CountSaved"/>).
+    /// </summary>
+    public static async Task<(WalkerState State, bool Changed)> CountSavedAsync()
+    {
+        var reading = await ReadIfWalkingAsync(await Task.Run(Read).ConfigureAwait(false)).ConfigureAwait(false);
+        return await Task.Run(() => CountSaved(reading)).ConfigureAwait(false);
+    }
+
+    private static async Task<long?> ReadIfWalkingAsync(WalkerState state) =>
+        state.Walk is null || WalkerSteps.Source != WalkerStepSource.Pedometer ? null
+            : await WalkerSteps.ReadAsync(WalkerSteps.ReadTimeout).ConfigureAwait(false);
 
     /// <summary>The walk file with its steps counted, saved: what coming home and a sync start from.</summary>
-    private async Task<WalkerState> CountAndSaveAsync()
-    {
-        var state = await CountAsync(await Task.Run(Load).ConfigureAwait(false)).ConfigureAwait(false);
-        await Task.Run(() => Save(state)).ConfigureAwait(false);
-        return state;
-    }
+    private static async Task<WalkerState> CountAndSaveAsync() => (await CountSavedAsync().ConfigureAwait(false)).State;
 
-    /// <summary>Sends a resident on a walk on a course. The pedometer is used when the phone has
-    /// one and the player allowed it; otherwise stroll mode.</summary>
-    public async Task<WalkerState> StartAsync(ParkPokemon mon, WalkerCourse course, bool pedometer)
+    /// <summary>Sends a resident on a walk on a course, anchored at the step counter's reading
+    /// when it answers (otherwise at the first reading that comes).</summary>
+    public async Task<WalkerState> StartAsync(ParkPokemon mon, WalkerCourse course)
     {
         await ResumeAsync();
-        var (state, source) = await Task.Run(() => (Load(), park.SourceOf(mon))).ConfigureAwait(false);
+        var source = await Task.Run(() => park.SourceOf(mon)).ConfigureAwait(false);
         var types = HabitatCatalog.TypesFor(mon.Species, mon.Form);
-        var reading = pedometer ? await WalkerSteps.ReadAsync(TimeSpan.FromSeconds(2)) : null;
-        state = WalkerRules.Start(state, course, mon.Id, mon.Name, mon.Species, mon.Form, mon.Shiny,
-            source is null ? null : Fingerprint(source.Data), types, (uint)RandomNumberGenerator.GetInt32(1, int.MaxValue), DateTimeOffset.Now)
-            with { SensorLast = reading, StrollLast = DateTimeOffset.Now };
-        var started = state;
-        await Task.Run(() => Save(started)).ConfigureAwait(false);
+        var fingerprint = source is null ? null : Fingerprint(source.Data);
+        var seed = (uint)RandomNumberGenerator.GetInt32(1, int.MaxValue);
+        var now = DateTimeOffset.Now;
+        // The first reading anchors the new walk; started and anchored in one write under the lock.
+        long? reading = WalkerSteps.Source == WalkerStepSource.Pedometer ? await WalkerSteps.ReadAsync(WalkerSteps.ReadTimeout).ConfigureAwait(false) : null;
+        var state = await Task.Run(() => Update(s =>
+            Count(WalkerRules.Start(s, course, mon.Id, mon.Name, mon.Species, mon.Form, mon.Shiny, fingerprint, types, seed, now), reading))).ConfigureAwait(false);
+        // Started from the player's tap, with PKForge in front: Android lets the step service start.
+        WalkerClosedCounting.Sync();
         return state;
     }
 
@@ -103,6 +149,8 @@ public sealed class PokewalkerStrolls(PokeparkService park, IBankService bank, I
             counted = await Task.Run(() => WalkerHomecomings.Begin(counted, trainer));
             var begun = counted;
             await Task.Run(() => Save(begun));
+            // The walk ended: the step service and its notification go.
+            WalkerClosedCounting.Sync();
         }
         return await FinishAsync(counted, mon);
     }
@@ -124,7 +172,9 @@ public sealed class PokewalkerStrolls(PokeparkService park, IBankService bank, I
         var pending = banked.Homecoming!;
         // Growing is applied once by itself: the Pokémon's fingerprint changes when it grows.
         lines.Insert(0, await GrowAsync(mon, pending.Walk, pending.Home));
-        await Task.Run(() => Save(banked with { Homecoming = null })).ConfigureAwait(false);
+        var home = banked with { Homecoming = null };
+        await Task.Run(() => Save(home)).ConfigureAwait(false);
+        AchievementService.Current?.RecordWalk(pending);
         return string.Join(" ", lines);
     }
 

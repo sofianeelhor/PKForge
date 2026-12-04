@@ -29,6 +29,11 @@ public sealed class BankWallpaperPicker : IPadPagingHandler
     private readonly List<Section> _sections;
     private readonly List<(int Section, int Index)> _flat = [];
     private readonly Spring _scroll = new(0);
+    // A finger drags and flings the grid; the pad (and a tap) bring the cursor's tile into view.
+    private readonly TouchScroller _touchScroll;
+    private bool _follow = true;
+    private float _maxScroll;
+    private float _viewHeight = 1;
     private int _cursor;
     private int _columns = 6;
     private float _density = 1;
@@ -60,6 +65,9 @@ public sealed class BankWallpaperPicker : IPadPagingHandler
         _canvas.Touch += Touch;
         _frame = new FrameInvalidator(_canvas);
         _pacer = new FramePacer(_frame);
+        _touchScroll = new TouchScroller(_canvas.Dispatcher, () => _scroll.Value, offset => { _scroll.Snap(offset); _pacer.Kick(); },
+            () => _maxScroll, () => _viewHeight, () => new SKRect(float.MaxValue, 0, float.MaxValue, 1),
+            slop: 10 * (float)Math.Max(1, DeviceDisplay.Current.MainDisplayInfo.Density), grabWidth: 0);
         var window = new Border { Content = _canvas, StrokeThickness = 0, BackgroundColor = Colors.Transparent, Margin = new Thickness(40, 16) };
         _overlay = Kit.AttachOverlay(host, window, () => Close(null));
         _router?.Push(this);
@@ -98,6 +106,8 @@ public sealed class BankWallpaperPicker : IPadPagingHandler
     private void Move(int flat)
     {
         _cursor = Math.Clamp(flat, 0, _flat.Count - 1);
+        _touchScroll.Stop();
+        _follow = true;
         _pacer.Kick();
     }
 
@@ -111,9 +121,9 @@ public sealed class BankWallpaperPicker : IPadPagingHandler
     private void Touch(object? sender, SKTouchEventArgs args)
     {
         args.Handled = true;
-        if (args.ActionType != SKTouchAction.Released) return;
         // Touch locations arrive in canvas pixels, like the tile rects.
-        var point = args.Location;
+        if (args.ActionType == SKTouchAction.Pressed) _follow = false;
+        if (_touchScroll.Handle(args.ActionType, args.Location) is not { } point) return;
         foreach (var (rect, button) in _hintHits)
         {
             if (!rect.Contains(point)) continue;
@@ -168,9 +178,11 @@ public sealed class BankWallpaperPicker : IPadPagingHandler
         }
         var cursorRect = layout[_cursor].Rect;
         var top = _scroll.Target;
-        if (cursorRect.Top - heading < top) top = cursorRect.Top - heading - gap;
-        else if (cursorRect.Bottom > top + area.Height) top = cursorRect.Bottom - area.Height + gap;
-        _scroll.Target = Math.Clamp(top, 0, Math.Max(0, y - area.Height));
+        if (_follow && cursorRect.Top - heading < top) top = cursorRect.Top - heading - gap;
+        else if (_follow && cursorRect.Bottom > top + area.Height) top = cursorRect.Bottom - area.Height + gap;
+        _maxScroll = Math.Max(0, y - area.Height);
+        _viewHeight = area.Height;
+        _scroll.Target = Math.Clamp(top, 0, _maxScroll);
         var offset = area.Top - _scroll.Value;
 
         canvas.Save();
@@ -190,7 +202,7 @@ public sealed class BankWallpaperPicker : IPadPagingHandler
             canvas.Restore();
             using var border = new SKPaint
             {
-                Color = flat == _cursor ? Pksm.ShinyGold : SKColors.White.WithAlpha(0x50),
+                Color = flat == _cursor ? Pksm.ShinyGold : Pksm.PanelWhite.WithAlpha(0x50),
                 Style = SKPaintStyle.Stroke,
                 StrokeWidth = (flat == _cursor ? 4 : 1.5f) * _density,
                 IsAntialias = true,

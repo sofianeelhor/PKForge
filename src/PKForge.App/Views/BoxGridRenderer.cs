@@ -19,8 +19,17 @@ public static class BoxGridRenderer
     // Nearest keeps the pixel-art crisp when scaling up ("a little pixel, not a lot").
     // Shared with the Bank grid; UI-thread only, never mutated.
     internal static readonly SKSamplingOptions SpriteSampling = new(SKFilterMode.Nearest, SKMipmapMode.None);
-    internal static readonly SKPaint SparklePaint = new() { Color = UiTokens.SkShinyGold, IsAntialias = true };
     internal static readonly SKPaint GhostPaint = new() { Color = SKColors.White.WithAlpha(0x60) };
+
+    // UI-thread only; recoloured on every use, so a theme change reaches it.
+    private static readonly SKPaint Sparkle = new() { IsAntialias = true };
+
+    /// <summary>The shiny sparkle's paint on <paramref name="wallpaper"/>: the current theme's gold, bright on a dark wallpaper.</summary>
+    internal static SKPaint SparklePaint(SKColor wallpaper)
+    {
+        Sparkle.Color = Pksm.ShinyGoldOn(wallpaper);
+        return Sparkle;
+    }
 
     /// <summary>The box's wallpaper flat, cycling through the storage palette.</summary>
     public static SKColor WallpaperAt(int boxIndex) =>
@@ -61,7 +70,7 @@ public static class BoxGridRenderer
 
     /// <summary>
     /// The save box's layout: the canvas is the well, and the cells fill it inside a side
-    /// margin, wider than tall like the designer's box. Unit 1 is the 1920×1080 mockup.
+    /// margin, wider than tall like the designer's box. Unit 1 is the 1920×1080 design.
     /// </summary>
     public readonly record struct StorageLayout(SKRect Area, float CellWidth, float CellHeight, float Unit)
     {
@@ -74,7 +83,7 @@ public static class BoxGridRenderer
         }
     }
 
-    // The mockup's well is 1072×702 design pixels; its insets scale with the canvas.
+    // The well is 1072×702 design pixels; its insets scale with the canvas.
     private const float DesignWellWidth = 1072f;
     private const float DesignWellHeight = 702f;
 
@@ -284,8 +293,16 @@ public static class BoxGridRenderer
         {
             var holdingOne = scene.Carried is not null;
             var origin = scene.CarryOrigin is { } from && (uint)from < (uint)(Columns * Rows) ? layout.Cell(from) : cursor;
-            hand.Sync(holdingOne, origin, cursor, scene.Selected, scene.Box);
             var held = scene.Carried;
+            if (held is not null) hand.Hold(held, scene.Box, scene.CarryOrigin);
+            var (landing, landingSlot) = (cursor, scene.Selected);
+            if (held is null && hand is { Holding: true, Held: { } last } && !Shows(slots, scene.Selected, last))
+            {
+                // Cancelled, not dropped: it goes back where it was, never onto the cursor's slot.
+                if (hand.From is { } back && back.Box == scene.Box) (landing, landingSlot) = (layout.Cell(back.Slot), back.Slot);
+                else hand.Reset();
+            }
+            hand.Sync(holdingOne, origin, landing, landingSlot, scene.Box);
             if (hand.Draw(canvas, layout.CellHeight,
                     (c, r) => { if (held is not null) DrawStanding(c, r, unit, 0f, held, sprites, invalidate, ink, bdspStyle); },
                     (c, r) => StoragePaint.Pointer(c, r, unit, marking)))
@@ -306,6 +323,9 @@ public static class BoxGridRenderer
         StoragePaint.Pointer(canvas, cursor, unit, marking);
         if (carrying) StoragePaint.CarryCount(canvas, cursor, unit, scene.CarriedGroup, BoxBrowserPage.PixelTypeface());
     }
+
+    private static bool Shows(IReadOnlyList<Domain.SlotSummary> slots, int slot, Domain.SlotSummary mon) =>
+        (uint)slot < (uint)slots.Count && (slots[slot].Species, slots[slot].Form, slots[slot].IsShiny) == (mon.Species, mon.Form, mon.IsShiny);
 
     /// <summary>How many Pokémon of a carried group are drawn under the pointer; the count says the rest.</summary>
     public const int CarriedGroupShown = 3;
@@ -396,6 +416,14 @@ public static class BoxGridRenderer
     // to it. Found once per icon; UI thread only.
     private static readonly Dictionary<SKRectI, SKRectI> IconFootprints = [];
 
+    /// <summary>The drawn part of an icon on the sheet, where the shiny art takes its size from.</summary>
+    internal static SKRectI FootprintOf(SKBitmap sheet, SKRectI source)
+    {
+        if (!IconFootprints.TryGetValue(source, out var visible))
+            IconFootprints[source] = visible = StoragePaint.OpaqueBounds(sheet, source);
+        return visible;
+    }
+
     /// <summary>
     /// Draws one Pokémon standing on the cell's ground line, <paramref name="lift"/> pixels up.
     /// Order: the BDSP add-on icon (BDSP saves), the Showdown icon (a shiny wears PKHeX's shiny
@@ -433,8 +461,7 @@ public static class BoxGridRenderer
                     if (!sprites.TryGetShinySprite(look, invalidate, out var shiny)) return;
                     if (shiny is not null)
                     {
-                        if (!IconFootprints.TryGetValue(source, out var visible))
-                            IconFootprints[source] = visible = StoragePaint.OpaqueBounds(sheet, source);
+                        var visible = FootprintOf(sheet, source);
                         var scale = StoragePaint.IconScale * unit;
                         var footprint = new SKSize(visible.Width * scale, visible.Height * scale);
                         var shinyImage = Services.SpriteImages.Of(shiny);

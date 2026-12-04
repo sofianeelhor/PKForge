@@ -12,8 +12,7 @@ namespace PKForge.Engine.RadicalRed;
 /// it is the hack's own, so no PKHeX format can carry it: the old .pk3 export reset the
 /// ball, friendship, met data, markings, language and hidden ability, and could not hold
 /// any species past Deoxys at all. The game it came from takes these bytes back as they
-/// are; every other game gets the PK3 conversion its session has always made
-/// (<see cref="ToPk3"/>).
+/// are; an official game reads them through <see cref="CfruTraveler"/>.
 /// </summary>
 internal static class CfruEntity
 {
@@ -27,13 +26,26 @@ internal static class CfruEntity
     public static string? Recognize(string? format) =>
         EntityBytes.Normalize(format) is { } name && Formats.Contains(name) ? name : null;
 
+    /// <summary>The CFRU format of <paramref name="bytes"/>, null when they are not such a record
+    /// whatever their label says: the Poképark daycare and the Pokéwalker used to bring a hack's
+    /// Pokémon back into the Bank as a PK3 that kept the hack's label.</summary>
+    public static string? Recognize(string? format, byte[] bytes) =>
+        bytes.Length == RadicalRedFormat.PcMonSize ? Recognize(format) : null;
+
     /// <summary>The game whose tables read <paramref name="format"/>, for refusals.</summary>
-    public static string GameName(string format) => format switch
+    public static string GameName(string format) => CfruHack.ByFormat(format)!.Name;
+
+    /// <summary>The record the game of <paramref name="target"/> boxes for a Pokémon of
+    /// <paramref name="format"/>'s: the same bytes in its own game, crossed into another
+    /// (<see cref="CfruCrossing"/>). Null with the reason when that game cannot hold it.</summary>
+    public static byte[]? Arrive(byte[] bytes, string format, string target, out string? refusal, List<string>? adjustments = null)
     {
-        RadicalRed => "Radical Red",
-        GsChronicles => "GS Chronicles",
-        _ => "Unbound",
-    };
+        refusal = null;
+        return format == target ? bytes : CfruCrossing.Cross(bytes, CfruHack.ByFormat(format)!, CfruHack.ByFormat(target)!, out refusal, adjustments);
+    }
+
+    /// <summary>The CFRU format of the game whose snapshot reports <paramref name="snapshotTag"/>, else null.</summary>
+    public static string? FormatOfSnapshot(string snapshotTag) => CfruHack.BySnapshot(snapshotTag)?.Format;
 
     /// <summary>
     /// The compact record of a 100-byte party mon, byte for byte what the game stores
@@ -98,7 +110,7 @@ internal static class CfruEntity
 
     /// <summary>The PK3 every other game imports, or null when the bytes are not a mon of that
     /// game or one of its ids has no Generation 3 counterpart (<see cref="Pk3Refusal"/> says which).</summary>
-    public static PK3? ToPk3(byte[] bytes, string format) => ToPk3(bytes, format, out _);
+    public static PK3? ToPk3(byte[] bytes, string format, List<string>? adjustments = null) => ToPk3(bytes, format, out _, adjustments);
 
     /// <summary>What changed for these bytes to fit Generation 3 on their way to another game
     /// (a ball or ability it lacks); empty when nothing did or they do not convert.</summary>
@@ -150,16 +162,43 @@ internal static class CfruEntity
     private static bool Land(PKM entity, string snapshotTag, out string? refusal, List<string>? adjustments)
     {
         refusal = null;
-        var unbound = snapshotTag == UnboundEngineSession.SnapshotTag;
-        var profile = Array.Find(Profiles, p => p.SnapshotTag == snapshotTag);
-        if (!unbound && profile is null) return false;
+        if (CfruHack.BySnapshot(snapshotTag) is not { } hack) return false;
         if (CfruPk3.Source(entity) is not { } source) return false;
-        return unbound
+        return hack == CfruHack.Unbound
             ? UnboundEngineSession.Landing(source, out refusal, adjustments) is not null
-            : CfruEngineSession.Landing(source, profile!.Data, profile.GameName, out refusal, adjustments) is not null;
+            : CfruEngineSession.Landing(source, hack, out refusal, adjustments) is not null;
     }
 
-    private static readonly CfruGameProfile[] Profiles = [RadicalRedEngineSession.Profile, GsChroniclesEngineSession.Profile];
+    /// <summary>
+    /// Adds EXP and friendship to a record, in its own two fields: every species, form, item and
+    /// move stays the hack's. Null when the bytes are not a Pokémon of that game. The level is
+    /// the hack's growth curve's, capped at <paramref name="maxLevel"/>; an egg does not grow.
+    /// </summary>
+    public static (byte[] Data, int LevelBefore, int LevelAfter, uint Exp, int Friendship)? Grow(byte[] bytes, string format,
+        uint exp, int friendship, Func<int, int>? maxLevel = null)
+    {
+        if (bytes.Length != RadicalRedFormat.PcMonSize || CfruHack.ByFormat(format) is not { } hack) return null;
+        var mon = new RadicalRedMon(bytes.ToArray(), 0, false); // the raw fields only: the level comes from the hack's curve
+        if (!mon.LooksValid) return null;
+        var before = hack.LevelForExperience(mon.Species, mon.Experience);
+        if (mon.IsEgg) return (mon.Buffer, before, before, 0, 0);
+        var cap = hack.ExperienceAtLevel(mon.Species, Math.Min(Experience.MaxLevel, maxLevel?.Invoke(before) ?? Experience.MaxLevel));
+        var after = (uint)Math.Min(cap, (ulong)mon.Experience + exp);
+        var gained = after > mon.Experience ? after - mon.Experience : 0;
+        mon.Experience += gained;
+        var closer = Math.Clamp(friendship, 0, 255 - mon.Friendship);
+        mon.Friendship += closer;
+        return (mon.Buffer, before, hack.LevelForExperience(mon.Species, mon.Experience), gained, closer);
+    }
+
+    /// <summary>Who the record's Pokémon is (<see cref="ParkIdentity.Soul"/>), from the fields every
+    /// CFRU game keeps in the same place; null when the bytes are not a mon.</summary>
+    public static string? Soul(byte[] bytes)
+    {
+        if (bytes.Length != RadicalRedFormat.PcMonSize) return null;
+        var mon = new RadicalRedMon(bytes.ToArray(), 0, false);
+        return mon.LooksValid ? ParkIdentity.Soul(mon.Pid, null, mon.OriginalTrainerName, (int)(mon.Otid & 0xFFFF)) : null;
+    }
 
     /// <summary>Egg flag, gender (0/1/2), PKHeX ball and held item for the Bank's sorts and
     /// filters, read through the hack's tables; null when the bytes are not a mon.</summary>

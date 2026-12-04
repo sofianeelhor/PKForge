@@ -9,6 +9,8 @@ public enum NoticeTone
     Success,
     /// <summary>Something the player asked for did not happen.</summary>
     Problem,
+    /// <summary>An achievement was earned: the plate wears its tier's colour.</summary>
+    Achievement,
 }
 
 /// <summary>
@@ -73,8 +75,12 @@ public static class StatusNotice
     {
         var length = status?.Trim().Length ?? 0;
         var read = 900 + 45 * length;
-        return tone == NoticeTone.Problem
-            ? Math.Clamp(read + 1200, 2800, 6000)
-            : Math.Clamp(read, 1400, 4000);
+        return tone switch
+        {
+            NoticeTone.Problem => Math.Clamp(read + 1200, 2800, 6000),
+            // Good news the player did not ask for: it stays a moment longer, to be noticed.
+            NoticeTone.Achievement => Math.Clamp(read + 600, 2600, 4500),
+            _ => Math.Clamp(read, 1400, 4000),
+        };
     }
 }

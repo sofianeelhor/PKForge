@@ -51,7 +51,8 @@ public sealed record DetectedSave(
     ResolvedSaveIdentity? Identity = null,
     string? Language = null,
     bool IsCopy = false,
-    int? TrainerId = null)
+    int? TrainerId = null,
+    SaveDexDigest? Dex = null)
 {
     // IsCopy: found in a backup or hidden folder, or named as a backup (see SaveNoise). It
     // starts in Hidden saves rather than on the shelf, until the player shows it.

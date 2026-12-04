@@ -131,7 +131,7 @@ public sealed class BadAppleEgg : IPadHandler
     {
         var canvas = args.Surface.Canvas;
         var theme = ColorTheme.Current;
-        canvas.Clear(theme.Void);
+        canvas.Clear(theme.Light ? theme.Deck : theme.Void); // the glyphs are the theme's Bright: dark on a light theme
         if (_closed || !_clock.IsRunning) return;
         var ms = _song is { } song ? song.CurrentPosition : _clock.ElapsedMilliseconds;
         if (!_frames.SeekForward((int)(ms * _frames.Fps / 1000)))

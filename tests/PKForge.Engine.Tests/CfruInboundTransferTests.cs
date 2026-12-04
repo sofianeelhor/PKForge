@@ -183,9 +183,9 @@ public sealed class CfruInboundTransferTests
     [Fact]
     public void AFormTheHackCannotStoreIsRefusedNotChanged()
     {
-        var pk = Named(new PK8 { Species = (ushort)Species.Raichu, Form = 1 }); // Alolan Raichu
+        var pk = Named(new PK8 { Species = (ushort)Species.Genesect, Form = 1 }); // Shock Drive: Radical Red gave its id to Ting-Lu
         pk.Ability = pk.PersonalInfo.GetAbilityAtIndex(0);
-        pk.SetMoves([(ushort)Move.Thunderbolt, 0, 0, 0]);
+        pk.SetMoves([(ushort)Move.TechnoBlast, 0, 0, 0]);
         pk.RefreshChecksum();
 
         using var session = RadicalRed();

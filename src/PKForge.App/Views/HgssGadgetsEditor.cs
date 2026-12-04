@@ -19,7 +19,7 @@ public static class HgssGadgetsEditor
         while (true)
         {
             var apricorns = ApricornService.GetApricorns(session);
-            var detail = "Give Apricorns to Kurt in Azalea Town and he makes one Poké Ball from each, ready the next day.";
+            var detail = "Give them to Kurt in Azalea Town.";
             if (await WorldEventsMenu.BlockedAsync(host, "Apricorn Box",
                     detail + Environment.NewLine + string.Join(Environment.NewLine, apricorns.Select(a => $"{a.Name}: {a.Count}")),
                     SaveAction.EditInventory))

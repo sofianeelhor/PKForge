@@ -492,7 +492,7 @@ public static class BankEntryEditor
             try
             {
                 var choice = await EditorMenu.ShowAsync(_host, "Save your changes?",
-                    "This Pokémon has edits that are not in the bank yet.", save, discard, keep);
+                    "This Pokémon has unsaved changes.", save, discard, keep);
                 if (choice == save) Run(SaveAsync);
                 else if (choice == discard) Close(false);
             }
@@ -765,14 +765,20 @@ public static class BankEntryEditor
             if (await PotentialEditor.ShowAsync(_host, _session, 0, 0)) _dirty = true;
         }
 
-        private async Task EditAwardsAsync()
-        {
-            if (await AwardsEditor.ShowAsync(_host, _session, 0, 0)) _dirty = true;
-        }
+        private Task EditAwardsAsync() => SubEditorAsync(AwardsEditor.ShowAsync);
 
         private async Task SubEditorAsync(Func<Grid, ISaveEngineSession, int, int, Task<bool>> editor)
         {
-            if (await editor(_host, _session, 0, 0)) _dirty = true;
+            try
+            {
+                if (await editor(_host, _session, 0, 0)) _dirty = true;
+            }
+            catch (Exception error) when (error is InvalidOperationException or ArgumentException or NotSupportedException)
+            {
+                // A change the format refuses is said, never a crash.
+                AppLog.Warn("editor", $"Bank sub-editor refused a change: {error.Message}");
+                await EditorMenu.ShowAsync(_host, "Not changed", $"This change can't be made. {ErrorText.Plain(error)}", "OK");
+            }
         }
 
         private async Task LegalizeAsync()
@@ -815,8 +821,8 @@ public static class BankEntryEditor
         private async Task QrAsync()
         {
             var choice = await EditorMenu.ShowAsync(_host, "QR transfer", null,
-                new PadOption("Show as .pk QR", IconPath: "qr", Detail: "Shows this Pokémon as a QR code to scan on another device."),
-                new PadOption("Scan a .pk QR", IconPath: "scan", Detail: "Pick a picture of a QR code; its Pokémon replaces this one."));
+                new PadOption("Show as .pk QR", IconPath: "qr"),
+                new PadOption("Scan a .pk QR", IconPath: "scan", Detail: "It replaces this Pokémon."));
             if (choice == "Show as .pk QR") await ShowEntityQrAsync();
             else if (choice == "Scan a .pk QR") await ScanEntityQrAsync();
         }

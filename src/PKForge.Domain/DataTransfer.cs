@@ -45,15 +45,23 @@ public static class DataTransfer
     public const string RelinkKey = "relink_emulator_roots";
     public const string WatchedRootsKey = "watched_emulator_roots";
 
+    /// <summary>This device's id in the achievement ledger. Another device keeps its own.</summary>
+    public const string AchievementDeviceKey = "pkforge.achievements.device";
+
+    /// <summary>Every preference of the achievements' own bookkeeping: all of it describes this device.</summary>
+    public const string AchievementDevicePrefix = "pkforge.achievements.";
+
     /// <summary>
     /// Preferences that describe this device rather than the player: folder grants and the
     /// scan cache built from them, the PKForge folder's grant (its tree, name and last report),
     /// the Living Dex destination (a document of this device), music picked from this device's
-    /// storage, and the Poképark renderer chosen for this GPU. They are exported (the grants as
-    /// names to relink) but never applied on import.
+    /// storage, the Poképark renderer chosen for this GPU, and the achievements' device id and
+    /// bookkeeping (<see cref="AchievementDeviceKey"/>: steps and befriends are counted per device).
+    /// They are exported (the grants as names to relink) but never applied on import.
     /// </summary>
     public static bool IsDeviceBound(string key) =>
         key is WatchedRootsKey or RelinkKey or "music_library" or "pkforge.pokepark.renderer.v1" or "livingdex_destination"
+        || key.StartsWith(AchievementDevicePrefix, StringComparison.Ordinal)
         || key.StartsWith("scan_cache", StringComparison.Ordinal)
         || key.StartsWith("pkforge-folder.", StringComparison.Ordinal)
         || key.StartsWith("music_place_", StringComparison.Ordinal);

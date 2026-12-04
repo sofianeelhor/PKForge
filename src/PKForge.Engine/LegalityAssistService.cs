@@ -114,7 +114,7 @@ public sealed class LegalityAssistService : ILegalityAssistService
     public LegalityFixPreview Preview(ISaveEngineSession session, int box, int slot, LegalityFix fix)
     {
         if (!TryGet(session, box, slot, out var engine, out var pk))
-            return Unavailable(fix, box, slot, "Legality suggestions need a game with offline legality tables.");
+            return Unavailable(fix, box, slot, "PKForge can't check legality in this game.");
         if (pk.Species == 0)
             return Unavailable(fix, box, slot, "Empty slot.");
         var save = engine.SaveFile;

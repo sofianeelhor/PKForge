@@ -32,6 +32,43 @@ public static class PksmPaint
             c.DrawLine(r.Left, MathF.Round(y), r.Right, MathF.Round(y), line);
     }
 
+    /// <summary>
+    /// A theme's pixel scene in place of the grid (<see cref="ColorTheme.Backdrop"/>), fitted to the
+    /// page area it is given (the body, under the title bar and status strip): scaled without
+    /// smoothing by whole steps to cover it, centred both ways, so the scene shows as the artist
+    /// composed it and any crop is shared between opposite edges. When the step under the cover
+    /// scale already fills all but a sliver (<see cref="BackdropScale"/>), that step is used and the
+    /// sliver shows <paramref name="sky"/>, the art's ground, rather than cropping the subject.
+    /// </summary>
+    public static void Backdrop(SKCanvas c, SKRect r, SKImage art, SKColor sky)
+    {
+        using (var fill = Paint(sky)) c.DrawRect(r, fill);
+        var scale = BackdropScale(r.Width, r.Height, art.Width, art.Height);
+        var w = art.Width * scale;
+        var h = art.Height * scale;
+        var left = MathF.Round(r.MidX - w / 2f);
+        var dest = SKRect.Create(left, MathF.Round(r.MidY - h / 2f), w, h);
+        c.Save();
+        c.ClipRect(r);
+        c.DrawImage(art, dest, new SKSamplingOptions(SKFilterMode.Nearest, SKMipmapMode.None));
+        c.Restore();
+    }
+
+    /// <summary>
+    /// The whole-step scale of a backdrop of <paramref name="artWidth"/>×<paramref name="artHeight"/>
+    /// on a page of <paramref name="width"/>×<paramref name="height"/>: the smallest step that covers
+    /// it, unless the step under it leaves at most 4% of either side uncovered (then that one, the
+    /// sliver filled with sky). Never under 1.
+    /// </summary>
+    public static int BackdropScale(float width, float height, int artWidth, int artHeight)
+    {
+        var cover = Math.Max(width / artWidth, height / artHeight);
+        var under = Math.Max(1, (int)MathF.Floor(cover));
+        return artWidth * under >= width * 0.96f && artHeight * under >= height * 0.96f
+            ? under
+            : Math.Max(1, (int)MathF.Ceiling(cover));
+    }
+
     // ---------- Colour math (shared by every drawn surface) ----------
 
     public static SKColor Mix(SKColor a, SKColor b, float t) => new(
@@ -42,6 +79,9 @@ public static class PksmPaint
 
     public static SKColor Lighter(SKColor c, float t) => Mix(c, SKColors.White, t);
     public static SKColor Darker(SKColor c, float t) => Mix(c, SKColors.Black, t);
+
+    /// <summary>A colour moved toward the theme's ink: lighter on a dark theme, darker on a light one.</summary>
+    public static SKColor TowardInk(SKColor c, float t) => Mix(c, ColorTheme.Current.Light ? SKColors.Black : SKColors.White, t);
 
     /// <summary>A signal colour toned into the navy world (the summary's band accents).</summary>
     public static SKColor Tone(SKColor signal) => Darker(Mix(signal, Pksm.LogoDeck, 0.32f), 0.08f);
@@ -62,7 +102,7 @@ public static class PksmPaint
     public static void Panel(SKCanvas c, SKRect r, SKColor? fill = null, float radius = 6)
     {
         var body = fill ?? Pksm.Paper;
-        using (var shadow = Paint(Pksm.LogoVoid.WithAlpha(0x88)))
+        using (var shadow = Paint(ColorTheme.Current.Light ? ColorTheme.Current.Shadow : Pksm.LogoVoid.WithAlpha(0x88)))
             c.DrawRoundRect(new SKRect(r.Left + 3, r.Top + 3, r.Right + 3, r.Bottom + 3), radius, radius, shadow);
         using (var p = Paint(body)) c.DrawRoundRect(r, radius, radius, p);
         var light = new SKRect(r.Left + 2, r.Top + 2, r.Right - 2, r.Top + Math.Min(26, r.Height / 3));
@@ -114,7 +154,7 @@ public static class PksmPaint
         using (var light = Paint(ColorTheme.Current.Bright.WithAlpha(0x16)))
             c.DrawRoundRect(new SKRect(inner.Left + 1, inner.Top + 1, inner.Right - 1, inner.MidY), 2, 2, light);
         var baseline = r.MidY + font.Size * 0.35f;
-        using (var sh = new SKPaint { Color = Pksm.LogoVoid.WithAlpha(0x90) })
+        using (var sh = new SKPaint { Color = Pksm.TextShadow(ColorTheme.Current.Bright, Pksm.LogoVoid.WithAlpha(0x90)) })
             c.DrawTextFallback(label, r.Left + 10 + 1, baseline + 1, SKTextAlign.Left, font, sh);
         using var ink = new SKPaint { Color = ColorTheme.Current.Bright };
         c.DrawTextFallback(label, r.Left + 10, baseline, SKTextAlign.Left, font, ink);
@@ -226,7 +266,7 @@ public static class PksmPaint
         using (var light = Paint(ColorTheme.Current.Bright.WithAlpha(0x16)))
             c.DrawRoundRect(new SKRect(inner.Left + 1, inner.Top + 1, inner.Right - 1, inner.MidY), 2, 2, light);
         var baseline = inner.MidY + font.Size * 0.35f;
-        using (var sh = new SKPaint { Color = Pksm.LogoVoid.WithAlpha(0x90) })
+        using (var sh = new SKPaint { Color = Pksm.TextShadow(ColorTheme.Current.Bright, Pksm.LogoVoid.WithAlpha(0x90)) })
             c.DrawTextFallback(label, inner.MidX + 1, baseline + 1, SKTextAlign.Center, font, sh);
         using (var ink = new SKPaint { Color = ColorTheme.Current.Bright })
             c.DrawTextFallback(label, inner.MidX, baseline, SKTextAlign.Center, font, ink);
@@ -293,7 +333,7 @@ public static class PksmPaint
     public static void MarkBadge(SKCanvas c, SKRect r)
     {
         using var badge = Paint(Pksm.SelectBorder);
-        using var check = Stroke(Pksm.IndigoInk, 3);
+        using var check = Stroke(Pksm.OnDark(Pksm.IndigoInk), 3);
         check.StrokeCap = SKStrokeCap.Round;
         var size = Math.Min(r.Width, r.Height);
         var cx = r.Left + size * 0.15f;
@@ -333,7 +373,7 @@ public static class PksmPaint
     /// <summary>Text with the classic 2px offset game shadow. y is the baseline.</summary>
     public static void ShadowText(SKCanvas c, string text, float x, float y, SKFont font, SKColor color, SKColor shadow, SKTextAlign align = SKTextAlign.Left)
     {
-        using (var sp = new SKPaint { Color = shadow })
+        using (var sp = new SKPaint { Color = Pksm.TextShadow(color, shadow) })
             c.DrawTextFallback(text, x + 2, y + 2, align, font, sp);
         using (var fp = new SKPaint { Color = color })
             c.DrawTextFallback(text, x, y, align, font, fp);
@@ -394,7 +434,7 @@ public static class PksmPaint
             var kw = Math.Max(font.Size * 1.3f, font.MeasureFallback(key) + font.Size * 0.9f);
             var pill = new SKRect(x, bar.MidY - font.Size * 0.62f, x + kw, bar.MidY + font.Size * 0.62f);
             c.DrawRoundRect(pill, pill.Height / 2, pill.Height / 2, disc);
-            CenterText(c, key, pill.MidX - 1, bar.MidY, font, Pksm.LogoVoid, SKColors.Transparent, SKTextAlign.Center);
+            CenterText(c, key, pill.MidX - 1, bar.MidY, font, Pksm.AccentInk, SKColors.Transparent, SKTextAlign.Center);
             CenterText(c, label, pill.Right + 8 - 2, bar.MidY, font, Pksm.Ink, SKColors.Transparent);
             x += kw + 8 + font.MeasureFallback(label) + font.Size * 1.4f;
         }

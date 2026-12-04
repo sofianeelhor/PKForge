@@ -7,8 +7,7 @@ using Xunit;
 namespace PKForge.Engine.Tests;
 
 /// <summary>
-/// The Unbound session against the owner's real device save (the Thor copy of
-/// "Pokémon Unbound (v2.1.1.1).srm": Larvitar alone in the party; Bulbasaur, Minior and
+/// The Unbound session against a real v2.1.1.1 save (Larvitar alone in the party; Bulbasaur, Minior and
 /// Wartortle in box 1 slots 1-3): party decode, box layout, checksum policies, format
 /// conversion, and the PID solver, all verified on ground truth rather than fixtures.
 /// </summary>

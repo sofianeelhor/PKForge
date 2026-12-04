@@ -104,7 +104,25 @@ internal sealed class ExpansionMon
 
     public int Level => IsParty ? Data[0x54] : _data.LevelForExperience(Species, Experience);
 
-    public int Nature => (int)(Pid % 25);
+    /// <summary>
+    /// MON_DATA_HIDDEN_NATURE (src/pokemon.c, every expansion release 1.8.0-1.17.2):
+    /// <c>(personality % 25) ^ hiddenNatureModifier</c>, the modifier being the high five
+    /// bits of header byte 0x12 (a mint writes it). Team Rocket Edition has no modifier there.
+    /// </summary>
+    public int Nature
+    {
+        get
+        {
+            var nature = (int)(Pid % 25) ^ NatureModifier;
+            return nature < 25 ? nature : (int)(Pid % 25);
+        }
+    }
+
+    private int NatureModifier
+    {
+        get => KnowsHeader ? Data[0x12] >> 3 : 0;
+        set => Data[0x12] = (byte)((Data[0x12] & 0x07) | ((value & 0x1F) << 3));
+    }
 
     public int Gender
     {
@@ -118,7 +136,42 @@ internal sealed class ExpansionMon
         }
     }
 
-    public bool IsShiny => ShinyOf(Pid, Otid);
+    /// <summary>
+    /// MON_DATA_IS_SHINY (src/pokemon.c, every expansion release 1.8.0-1.17.2):
+    /// <c>(GET_SHINY_VALUE(otId, personality) &lt; SHINY_ODDS) ^ shinyModifier</c>. The game
+    /// decides a new mon's shininess (shiny charm, boosted odds, forced shinies, fixed
+    /// personalities) and records it in the modifier without rerolling the PID, so a shiny's
+    /// PID is usually not shiny on its own. The modifier is bit 14 of the header's u16 at 0x1E
+    /// (hpLost:14, shinyModifier:1), i.e. bit 6 of byte 0x1F; Team Rocket Edition's header is
+    /// its own and that bit is not proven there, so only the PID counts.
+    /// </summary>
+    public bool IsShiny => ShinyOf(Pid, Otid) ^ ShinyModifier;
+
+    private bool ShinyModifier
+    {
+        get => KnowsHeader && (Data[0x1F] & 0x40) != 0;
+        set
+        {
+            if (value) Data[0x1F] |= 0x40;
+            else Data[0x1F] &= 0xBF;
+        }
+    }
+
+    /// <summary>
+    /// Makes the mon shiny or not the way the game's SetBoxMonData(MON_DATA_IS_SHINY) does:
+    /// only the modifier changes, so the PID (and with it the nature, gender, Unown letter and
+    /// the record's encryption order) stays as it is. Without a proven header the PID is
+    /// rerolled instead, keeping nature and gender. False when no PID could be found.
+    /// </summary>
+    public bool SetShiny(bool shiny)
+    {
+        if (shiny == IsShiny)
+            return true;
+        if (!KnowsHeader)
+            return RerollPid(shiny: shiny);
+        ShinyModifier = ShinyOf(Pid, Otid) ^ shiny;
+        return true;
+    }
 
     /// <summary>Bit of substruct 3 where the 2-bit ability slot starts (the ribbon word's bit 29, or 24 in Team Rocket Edition).</summary>
     private int AbilityBit => TeamRocket ? 88 : 93;
@@ -444,7 +497,13 @@ internal sealed class ExpansionMon
         return _buffer.AsSpan(_offset, length).ToArray();
     }
 
-    /// <summary>Changes the PID while preserving the requested nature, shiny and gender.</summary>
+    /// <summary>
+    /// Changes the PID while preserving the requested nature, shiny and gender. The header's
+    /// nature and shiny modifiers are kept, so the PID is chosen for what the game reads
+    /// through them: <c>PID % 25 = nature ^ natureModifier</c> and PID-shiny = shiny ^
+    /// shinyModifier. When no PID nature can give the requested nature through the current
+    /// modifier, the modifier is cleared and the PID carries the nature alone.
+    /// </summary>
     public bool RerollPid(int? nature = null, bool? shiny = null, int? gender = null)
     {
         var targetNature = nature ?? Nature;
@@ -452,16 +511,34 @@ internal sealed class ExpansionMon
         var targetGender = gender ?? Gender;
         var ratio = _data.GenderRatio(Species);
         var otid = Otid;
+        var natureModifier = NatureModifier;
+        if ((targetNature ^ natureModifier) >= 25)
+            natureModifier = 0;
+        var pidNature = (uint)(targetNature ^ natureModifier);
+        var pidShiny = wantShiny ^ ShinyModifier;
+        var otXor = (otid & 0xFFFF) ^ (otid >> 16);
         for (var attempt = 0; attempt < 200_000; attempt++)
         {
-            var pid = (uint)Random.Shared.NextInt64(0, 0x1_0000_0000L);
-            if (pid % 25 != (uint)targetNature)
+            uint pid;
+            if (pidShiny)
+            {
+                // Pin the low half so the shiny value lands under 8: one try in 50 fits.
+                var high = (uint)Random.Shared.Next(0x1_0000);
+                pid = (high << 16) | ((high ^ otXor ^ (uint)Random.Shared.Next(8)) & 0xFFFF);
+            }
+            else
+            {
+                pid = (uint)Random.Shared.NextInt64(0, 0x1_0000_0000L);
+            }
+            if (pid % 25 != pidNature)
                 continue;
-            if (ShinyOf(pid, otid) != wantShiny)
+            if (ShinyOf(pid, otid) != pidShiny)
                 continue;
             if (GenderOf(pid, ratio) != targetGender)
                 continue;
             Pid = pid;
+            if (natureModifier != NatureModifier)
+                NatureModifier = natureModifier;
             return true;
         }
         return false;

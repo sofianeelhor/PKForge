@@ -204,17 +204,20 @@ internal sealed class GsChroniclesData : ICfruGameData
         return own > 0 && T.Abilities.TryGetValue(own, out var name) ? name : $"#{ability}";
     }
 
-    public (int A1, int A2, int Hidden) AbilityIds(int species) => CfruNationalTraits.AbilityIds(NationalIdOf(species));
-    public int ActiveAbility(RadicalRedMon mon) => CfruNationalTraits.ActiveAbility(mon, NationalIdOf(mon.Species));
+    public (int A1, int A2, int Hidden) AbilityIds(int species) => CfruNationalTraits.AbilityIds(NationalIdOf(species), FormOf(species));
+    public int ActiveAbility(RadicalRedMon mon) => CfruNationalTraits.ActiveAbility(mon, NationalIdOf(mon.Species), FormOf(mon.Species));
 
     // ── National-derived traits ──
 
-    public int[] BaseStats(int species) => CfruNationalTraits.BaseStats(NationalIdOf(species));
-    public int[] TypesOf(int species) => CfruNationalTraits.TypesOf(NationalIdOf(species));
-    public int GenderOf(uint pid, int species) => CfruNationalTraits.GenderOf(pid, NationalIdOf(species));
-    public int GenderThreshold(int species) => CfruNationalTraits.GenderThreshold(NationalIdOf(species));
-    public uint ExperienceAtLevel(int species, int level) => CfruNationalTraits.ExperienceAtLevel(NationalIdOf(species), level);
+    private int FormOf(int species) =>
+        RomhackForms.Resolve(NationalIdOf(species), SpeciesName(species)) is ({ } form, var traits) && traits == default ? form : 0;
+
+    public int[] BaseStats(int species) => CfruNationalTraits.BaseStats(NationalIdOf(species), FormOf(species));
+    public int[] TypesOf(int species) => CfruNationalTraits.TypesOf(NationalIdOf(species), FormOf(species));
+    public int GenderOf(uint pid, int species) => CfruNationalTraits.GenderOf(pid, NationalIdOf(species), FormOf(species));
+    public int GenderThreshold(int species) => CfruNationalTraits.GenderThreshold(NationalIdOf(species), FormOf(species));
+    public uint ExperienceAtLevel(int species, int level) => CfruNationalTraits.ExperienceAtLevel(NationalIdOf(species), FormOf(species), level);
     public int LevelForExperience(int species, uint experience) =>
-        CfruNationalTraits.LevelForExperience(NationalIdOf(species), experience);
-    public int[] ComputeStats(RadicalRedMon mon) => CfruNationalTraits.ComputeStats(mon, NationalIdOf(mon.Species));
+        CfruNationalTraits.LevelForExperience(NationalIdOf(species), FormOf(species), experience);
+    public int[] ComputeStats(RadicalRedMon mon) => CfruNationalTraits.ComputeStats(mon, NationalIdOf(mon.Species), FormOf(mon.Species));
 }

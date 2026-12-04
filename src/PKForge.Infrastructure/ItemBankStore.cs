@@ -28,6 +28,9 @@ public sealed class ItemBankStore(string root) : IItemBankStore
 
     public string FilePath => Path.Combine(Root, FileName);
 
+    /// <summary>Raised after the bank was written, on a pool thread, never under the store's lock.</summary>
+    public event Action? Changed;
+
     public ItemBank Read()
     {
         lock (_gate) return ReadFile().Bank;
@@ -163,6 +166,8 @@ public sealed class ItemBankStore(string root) : IItemBankStore
         var kept = applied.Count > AppliedKept ? applied.Skip(applied.Count - AppliedKept).ToList() : applied.ToList();
         var json = JsonSerializer.Serialize(new ItemBankFile(1, [.. bank.Entries], kept.Count == 0 ? null : kept), ItemBankJsonContext.Default.ItemBankFile);
         AtomicFile.WriteText(FilePath, json);
+        // Every caller holds the lock here: the listeners hear of it from the pool, once it is released.
+        if (Changed is { } changed) ThreadPool.QueueUserWorkItem(_ => changed());
     }
 }
 

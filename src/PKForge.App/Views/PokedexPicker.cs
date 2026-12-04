@@ -576,11 +576,11 @@ public sealed class PokedexPicker : IPadHandler
     private async Task ShowFilterAxisMenuAsync()
     {
         var choice = await PadMenu.ShowAsync(_host, "Filters",
-            "Categories, power, and themes combine with the type gems and generation chips.",
-            new PadOption($"Category: {_category}", IconPath: "type", Detail: "Legendary, starter, fossil, baby and other groups."),
-            new PadOption($"Power: {_power}", IconPath: "battle", Detail: "Base stat total or battle style, such as fast."),
-            new PadOption($"Theme: {_theme}", IconPath: "filter", Detail: "Fun groups like dragons, birds or dinosaurs."),
-            new PadOption("Clear all filters", IconPath: "clear", Detail: "Also clears the type and generation picks."));
+            null,
+            new PadOption($"Category: {_category}", IconPath: "type", Detail: "Legendary, starter, fossil, baby…"),
+            new PadOption($"Power: {_power}", IconPath: "battle", Detail: "Base stat total, fast, sturdy…"),
+            new PadOption($"Theme: {_theme}", IconPath: "filter", Detail: "Dragons, birds, dinosaurs…"),
+            new PadOption("Clear all filters", IconPath: "clear", Detail: "Type and generation too."));
         switch (choice)
         {
             case "Clear all filters": ClearFilters(); return;
@@ -593,7 +593,7 @@ public sealed class PokedexPicker : IPadHandler
     private async Task ShowCategoryMenuAsync()
     {
         var choice = await PadMenu.ShowAsync(_host, "Category",
-            "Rarity and special families. Combines with types, generation, power, and theme.",
+            null,
             "Any", "Legendary", "Mythical", "Ultra Beast", "Paradox", "Pseudo-Legendary",
             "Starter", "Fossil", "Baby", "Regional Form", "Mega-capable",
             "Gigantamax-capable", "Has Alternate Forms");
@@ -616,7 +616,7 @@ public sealed class PokedexPicker : IPadHandler
 
     private async Task ShowThemeMenuAsync()
     {
-        var choice = await PadMenu.ShowAsync(_host, "Theme", "The fun filters. Subjective by design.",
+        var choice = await PadMenu.ShowAsync(_host, "Theme", null,
             "Any", "Dragons", "Aquatic", "Felines", "Canines", "Birds", "Dinosaurs");
         if (choice is null) return;
         _theme = choice;

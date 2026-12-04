@@ -307,8 +307,8 @@ public static class EventGallery
     /// <summary>The card-album world's card colours: plum wonder-card paper over the navy chrome.</summary>
     private static SKColor CardTop => PksmPaint.Mix(Pksm.GiftPinkLight, Pksm.Paper, 0.45f);
     private static SKColor CardBottom => PksmPaint.Mix(Pksm.GiftPink, Pksm.PaperShade, 0.35f);
-    private static readonly SKColor CardRim = PksmPaint.Lighter(Pksm.GiftPinkLight, 0.12f);
-    private static readonly SKColor GroupInk = PksmPaint.Lighter(Pksm.GiftRed, 0.25f);
+    private static SKColor CardRim => PksmPaint.Lighter(Pksm.GiftPinkLight, 0.12f);
+    private static SKColor GroupInk => Pksm.Legible(PksmPaint.Lighter(Pksm.GiftRed, 0.25f));
 
     /// <summary>
     /// The wonder card's body: a hard drop shadow, the plum paper falling to navy, a pale
@@ -990,23 +990,23 @@ public static class EventGallery
                     var q = _query;
                     var options = new List<PadOption>();
                     if (_ctx.Profile is not null)
-                        options.Add(new PadOption(Check(q.CompatibleOnly) + "Fits this save", IconPath: "game", Detail: "Only cards for this save's generation and language."));
+                        options.Add(new PadOption(Check(q.CompatibleOnly) + "Fits this save", IconPath: "game"));
                     options.Add(new PadOption($"Gifts: {q.Kind switch { WonderCardKindFilter.Pokemon => "Pokémon", WonderCardKindFilter.Items => "Items", _ => "All" }}", IconPath: "events"));
-                    options.Add(new PadOption(Check(q.ShinyOnly) + "Shiny only", IconPath: "shiny", Detail: "Only cards that give a shiny Pokémon."));
-                    options.Add(new PadOption($"Status: {q.Received switch { WonderCardReceivedFilter.NotReceived => "New only", WonderCardReceivedFilter.Received => "Received", _ => "Any" }}", IconPath: "check", Detail: "Show cards you already received here, or only new ones."));
+                    options.Add(new PadOption(Check(q.ShinyOnly) + "Shiny only", IconPath: "shiny"));
+                    options.Add(new PadOption($"Status: {q.Received switch { WonderCardReceivedFilter.NotReceived => "New only", WonderCardReceivedFilter.Received => "Received", _ => "Any" }}", IconPath: "check"));
                     options.Add(new PadOption($"Pokémon: {(q.Species is { } sp ? SpeciesName(_ctx.Data, sp) : "Any")}", IconPath: "pokedex"));
                     options.Add(new PadOption($"Year: {q.Year?.ToString() ?? "Any"}", IconPath: "calendar"));
                     options.Add(new PadOption($"Language: {q.Language ?? "Any"}", IconPath: "info"));
-                    options.Add(new PadOption($"Event: {(q.Series is { Length: > 14 } lengthy ? lengthy[..13] + "…" : q.Series ?? "Any")}", IconPath: "ribbons", Detail: "Only cards from one event series."));
-                    options.Add(new PadOption(Check(q.OnePerEvent) + "One card per event", IconPath: "compact", Detail: "Show one card for each event instead of one per language."));
+                    options.Add(new PadOption($"Event: {(q.Series is { Length: > 14 } lengthy ? lengthy[..13] + "…" : q.Series ?? "Any")}", IconPath: "ribbons"));
+                    options.Add(new PadOption(Check(q.OnePerEvent) + "One card per event", IconPath: "compact", Detail: "Instead of one per language."));
                     options.Add(new PadOption($"Sort: {SortLabel(q.Sort)}", IconPath: "sort"));
                     options.Add(new PadOption($"Group: {GroupLabel(q.Grouping)}", IconPath: "blocks"));
                     if (q.ActiveFilterCount > 0 || q.Search.Length > 0)
-                        options.Add(new PadOption("Clear all filters", IconPath: "clear", Detail: "Turn off every filter and clear the search."));
-                    options.Add(new PadOption($"Clear marks ({_ctx.History.Count})", IconPath: "delete", Detail: "Remove every received mark, for all your saves."));
+                        options.Add(new PadOption("Clear all filters", IconPath: "clear"));
+                    options.Add(new PadOption($"Clear marks ({_ctx.History.Count})", IconPath: "delete", Detail: "For all your saves."));
 
                     var choice = await PadMenu.ShowAsync(_ctx.Host, "Filter cards",
-                        $"{_page.Items.Count} of {_page.Total} cards shown. Filters never block receiving.", options.ToArray());
+                        $"{_page.Items.Count} of {_page.Total} cards", options.ToArray());
                     if (choice is null) return;
                     var label = choice.StartsWith("✓ ", StringComparison.Ordinal) ? choice[2..] : choice;
                     switch (label)
@@ -1102,7 +1102,7 @@ public static class EventGallery
         {
             if (_ctx.History.Count == 0) return;
             var confirmed = await PadMenu.ConfirmAsync(_ctx.Host, "Forget received marks",
-                $"Forget all {_ctx.History.Count} recorded gifts? The marks disappear; receiving again still works.", "Forget");
+                $"{_ctx.History.Count} gifts, for all your saves.", "Forget");
             if (!confirmed) return;
             _ctx.History.Clear();
             _all = _all.Select(e => e with { Received = false }).ToArray();
@@ -1308,8 +1308,8 @@ public static class EventGallery
             _exportPk.IsEnabled = !Blocked;
             _note.Text = Blocked ? "Hardcore mode: receiving is off."
                 : !item && _ctx.TargetSlot < 0 ? "Free a slot in this box to receive."
-                : Shown.Received ? "Already received once - receiving again still works."
-                : !Shown.Compatible ? "Card is for another language; it still converts."
+                : Shown.Received ? "Already received. You can receive it again."
+                : !Shown.Compatible ? "For another language. You can still receive it."
                 : "";
             _card.InvalidateSurface();
             _facts.InvalidateSurface();
@@ -1558,9 +1558,9 @@ public static class EventGallery
             string? choice;
             try
             {
-                choice = await PadMenu.ShowAsync(_ctx.Host, "Export", "Share the wonder card itself, or the Pokémon it gives as a .pk file.",
-                    new PadOption("Card file", IconPath: "events", Detail: "The wonder card as a file."),
-                    new PadOption("Pokémon (.pk)", IconPath: "export", Detail: "The Pokémon the card gives, as a .pk file."));
+                choice = await PadMenu.ShowAsync(_ctx.Host, "Export", null,
+                    new PadOption("Card file", IconPath: "events"),
+                    new PadOption("Pokémon (.pk)", IconPath: "export"));
             }
             finally
             {

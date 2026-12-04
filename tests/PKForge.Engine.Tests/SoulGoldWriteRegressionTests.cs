@@ -7,7 +7,7 @@ using static PKForge.Engine.SoulGold.SoulGoldFormat;
 namespace PKForge.Engine.Tests;
 
 /// <summary>
-/// Soul Gold write regressions from the 3.2 engine review, each on the owner's real save
+/// Soul Gold write regressions, each on a real save
 /// (gitignored; skipped when absent). Every write is checked the same way: the untouched
 /// round trip stays byte-identical, the edit survives a reopen, both slots still parse
 /// with every windowed checksum valid, and the sectors of the other slot are untouched.

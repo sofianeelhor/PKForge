@@ -14,6 +14,12 @@ Ribbon and mark artwork is bundled from
 under PKHeX's GPL-3.0 license. The Generation VIII infected and cured Pokérus status
 sprites are sourced from the [Bulbagarden Archives](https://archives.bulbagarden.net/wiki/Category:Pok%C3%A9rus).
 
+The Gengar, Shiny Mega Gengar, Delta, Shiny Delta, Shiny Cloudy and Shiny Moonlight color schemes
+(`theme/gengar.png`, `theme/gengar_shiny_mega.png`, `theme/delta.png`, `theme/delta_shiny.png`,
+`theme/cloudy_shiny.png`, `theme/moonlight_shiny.png`), unlocked by achievements, are by Mistery ([spritedmistery](https://www.instagram.com/spritedmistery/)), drawn for PKForge.
+Mistery also retouched the Cloudy, Dreamy, Kindred, Master Ball, Moonlight, Pocket Color, Poké Ball and
+Postcard scenes.
+
 Pokémon and Pokémon character names are trademarks of Nintendo, Creatures Inc., and GAME FREAK Inc.
 PKForge is not affiliated with Nintendo, Creatures Inc., GAME FREAK Inc., or The Pokémon Company.
 
@@ -22,7 +28,7 @@ MIT License (© 2023 Phosphor Icons), rasterized white at 96 px.
 
 The Save data tools are shown by game item sprites in `items/`, from the
 [PokeAPI sprites](https://github.com/PokeAPI/sprites) collection, the same source the bag
-fetches item art from at runtime. The door standing for Close and the Pokédex are PKForge's own, drawn to match them; the Hall of Fame tile is PKHeX's Kalos Champion Ribbon.
+fetches item art from at runtime. The door standing for Close and the Pokédex are PKForge's own, drawn to match them; the Hall of Fame tile is PKHeX's Kalos Champion Ribbon; the Choice Scarf (Common sets) is PKHeX's item sprite, centred on the same 30 px tile.
 
 Additional icons from [game-icons.net](https://game-icons.net) (CC-BY 3.0,
 © Lorc, Delapouite, Guard13007, Carl Olsen and other contributing artists):
@@ -77,6 +83,13 @@ under the MIT License:
 > THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 Pokémon © Nintendo / Game Freak / The Pokémon Company.
+
+## Achievement and evolution sounds (Resources/Sounds)
+
+`gym-badge.m4a` is the gym badge fanfare of Pokémon Crystal, and `evolution.m4a` its evolution
+music, chime and fanfare, rendered from the scores in
+[pret/pokecrystal](https://github.com/pret/pokecrystal). Pokémon © Nintendo / Game Freak /
+The Pokémon Company.
 
 ## Bad Apple!! (Resources/BadApple)
 

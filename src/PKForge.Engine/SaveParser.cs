@@ -318,7 +318,7 @@ internal static class SaveParser
         return FireRedHacks.FireRedHackFormat.Identify(SramPadding.Trim(data.ToArray())) switch
         {
             FireRedHacks.FireRedHackGame.FireRedExtended => SaveFormat.FireRedExtended,
-            FireRedHacks.FireRedHackGame.CrystalAdvanceRedux => SaveFormat.CrystalAdvanceRedux,
+            FireRedHacks.FireRedHackGame.CrystalAdvanceRedux or FireRedHacks.FireRedHackGame.CrystalAdvanceReduxExpanded => SaveFormat.CrystalAdvanceRedux,
             _ => null,
         };
     }

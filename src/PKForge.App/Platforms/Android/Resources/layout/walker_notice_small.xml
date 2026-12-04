@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The walk's folded notification (WalkerStepService, inside Android's decorated frame): a strip of
+     the Pokéwalker's LCD (WalkerNoticePaint.Strip) on its grey-green plate, in the shell's dark window.
+     The picture is painted at whole LCD pixels for this size and shown 1:1 (centerInside never grows
+     it), so it stays crisp. The plate under it is filled with the LCD's lightest tone from a picture
+     of the same kind (walker_notice_fill), so the screen carries on round it without a seam. The LCD's
+     view spans the width (the picture centred in it): a FrameLayout only stretches its match_parent
+     children to its own size when there are two of them, and the fill must take the LCD's height. -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="wrap_content"
+    android:padding="3dp"
+    android:background="@drawable/walker_notice_bezel">
+    <FrameLayout
+        android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:clipToOutline="true"
+        android:background="@drawable/walker_notice_plate">
+        <ImageView android:id="@+id/walker_notice_fill"
+            android:layout_width="match_parent" android:layout_height="match_parent"
+            android:scaleType="fitXY" android:importantForAccessibility="no" />
+        <ImageView android:id="@+id/walker_notice_lcd"
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:layout_gravity="center"
+            android:paddingTop="2dp" android:paddingBottom="2dp"
+            android:scaleType="centerInside" />
+    </FrameLayout>
+</FrameLayout>

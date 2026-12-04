@@ -131,6 +131,7 @@ public sealed class ParkCatchTests
         // Only the city name, and only coordinates, go out.
         Assert.Equal("name=Saint%20%C3%89tienne", ParkRealWeather.GeocodeUrl(" Saint Étienne ").Query.Split('&').Last());
         Assert.Equal("?latitude=45.75&longitude=4.85&current=weather_code", ParkRealWeather.ForecastUrl(45.75, 4.85).Query);
+        Assert.Equal("?count=10&format=json&name=Springfield", ParkRealWeather.GeocodeUrl("Springfield", ParkRealWeather.SearchCount).Query);
         var now = new DateTimeOffset(2026, 11, 11, 10, 0, 0, TimeSpan.Zero);
         var reading = new ParkWeatherReading("Lyon", 45.75, 4.85, ParkWeather.Rain, now);
         Assert.True(ParkRealWeather.Fresh(reading, "lyon", now.AddMinutes(59)));

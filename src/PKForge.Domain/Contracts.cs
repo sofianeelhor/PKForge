@@ -39,6 +39,14 @@ public interface ISaveEngine
     ISaveEngineSession OpenBlankSession(int generation, string? displayName = null);
 
     /// <summary>
+    /// The blank save of <paramref name="generation"/> whose game has this species and form:
+    /// Gen 8 is Sword/Shield, Brilliant Diamond/Shining Pearl and Legends: Arceus, so a
+    /// Hisuian form opens Legends: Arceus. The main game when it has them (or none does).
+    /// </summary>
+    ISaveEngineSession OpenBlankSessionFor(int generation, int species, int form, string? displayName = null) =>
+        OpenBlankSession(generation, displayName);
+
+    /// <summary>
     /// Why these bytes are risky to write back with the layout they were opened as (e.g. a
     /// ROM hack whose layout the engine does not know, parsed as vanilla Gen 3), or null
     /// when the engine is confident. SafeSaveWriter refuses such writes until confirmed.
@@ -81,7 +89,9 @@ public sealed record LayoutRisk(LayoutRiskKind Kind, string Reason)
 }
 
 /// <param name="Language">The cartridge language the save records ("FR"), when it records one reliably.</param>
-public sealed record SaveDescription(string GameName, int Generation, string TrainerName, string PlayTime, string? Language = null, int? TrainerId = null);
+/// <param name="Dex">The save's Pokédex as the National Pokédex merges it, read in the same pass.</param>
+public sealed record SaveDescription(string GameName, int Generation, string TrainerName, string PlayTime, string? Language = null, int? TrainerId = null,
+    SaveDexDigest? Dex = null);
 
 public interface IBackupService
 {
@@ -209,6 +219,10 @@ public interface IBankService
 {
     /// <summary>Slots in one box; the vault is a flat sequence of 30-slot boxes that auto-grow.</summary>
     const int SlotsPerBox = 30;
+
+    /// <summary>Raised after the index was written (a deposit, a move, an edit...), on a pool thread,
+    /// never under the bank's lock: a listener may read the bank at once.</summary>
+    event Action? Changed;
 
     IReadOnlyList<BankEntry> GetAll();
     /// <summary>How many Pokémon the Bank holds, without copying the list (a painter shows it).</summary>

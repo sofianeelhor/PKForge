@@ -32,13 +32,20 @@ public static class ParkSprites
     public static string? Key(int species, int form, bool shiny)
     {
         if (!Table.Value.TryGetValue((species, form), out var entry) || shiny && !entry.Shiny) return null;
+        return Path(species, entry, shiny);
+    }
+
+    private static string Path(int species, Entry entry, bool shiny)
+    {
         var key = $"{species:D4}";
         if (entry.Female) return key + "/0000/" + (shiny ? "0001" : "0000") + "/0002";
         if (entry.Folder != "0000" || shiny) key += "/" + entry.Folder;
         return shiny ? key + "/0001" : key;
     }
 
-    /// <summary>The portrait's path under PMDCollab's portrait/ folder: the form's, never the
-    /// shiny's (few shiny portraits exist).</summary>
-    public static string? PortraitKey(int species, int form) => Key(species, form, false);
+    /// <summary>The portrait's path under PMDCollab's portrait/ folder, laid out as sprite/ is. A
+    /// shiny's may not be there: PMDCollab draws shiny portraits and shiny sprites separately, so
+    /// the form's own portrait stands in for a missing one.</summary>
+    public static string? PortraitKey(int species, int form, bool shiny) =>
+        Table.Value.TryGetValue((species, form), out var entry) ? Path(species, entry, shiny) : null;
 }

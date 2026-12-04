@@ -35,6 +35,7 @@ internal sealed class SoulGoldEngineSession : ISaveEngineSession
     private readonly byte[] _storage;
     private readonly byte[] _storageAtOpen;
     private readonly SoulGoldData _tables = SoulGoldData.Instance;
+    private readonly int _shinyOdds;
     private readonly string? _displayName;
     private readonly string? _writeRefusal;
     private bool _dirty;
@@ -50,6 +51,7 @@ internal sealed class SoulGoldEngineSession : ISaveEngineSession
         _slot = NewestSlot(_data.AsSpan(0, FileSize))!;
         _sb2 = _data.AsSpan(_slot.Sections[0], SaveBlock2Size).ToArray();
         _sb1 = ReadSaveBlock1(_data, _slot);
+        _shinyOdds = ShinyOddsOf(_sb1);
         // The storage header word (storage 0) lives at the start of sector 5.
         _era = BinaryPrimitives.ReadUInt32LittleEndian(_data.AsSpan(_slot.Sections[5], 4)) == Bx21Magic
             ? StorageEra.Bx21
@@ -103,9 +105,15 @@ internal sealed class SoulGoldEngineSession : ISaveEngineSession
         ? Bx21BoxNamesBase + 9 * box
         : LegacyBoxNameOffset(box);
 
+    /// <summary>GetCurrentShinyOdds(): the PID threshold of the save's shiny rule.</summary>
+    internal static int ShinyOddsOf(ReadOnlySpan<byte> saveBlock1) =>
+        (saveBlock1[FlagsOffset + FlagReleaseShinyOdds / 8] & (1 << (FlagReleaseShinyOdds % 8))) != 0
+            ? ReleaseShinyOdds
+            : LegacyShinyOdds;
+
     private int PartyCount => Math.Min((int)_sb1[PartyCountOffset], 6);
 
-    private SoulGoldMon PartyMon(int slot) => new(_sb1, PartyOffset + slot * PartyMonSize, true, _era, _tables);
+    private SoulGoldMon PartyMon(int slot) => new(_sb1, PartyOffset + slot * PartyMonSize, true, _era, _tables, _shinyOdds);
 
     private SoulGoldMon? TryMon(int box, int slot)
     {
@@ -113,7 +121,7 @@ internal sealed class SoulGoldEngineSession : ISaveEngineSession
             return (uint)slot >= (uint)PartyCount ? null : PartyMon(slot);
         if ((uint)box >= (uint)BoxCount || (uint)slot >= (uint)BoxSlotCount)
             return null;
-        return new SoulGoldMon(_storage, BoxBase(box) + slot * BoxMonSize, false, _era, _tables);
+        return new SoulGoldMon(_storage, BoxBase(box) + slot * BoxMonSize, false, _era, _tables, _shinyOdds);
     }
 
     // ── Snapshot / images ──
@@ -176,7 +184,7 @@ internal sealed class SoulGoldEngineSession : ISaveEngineSession
             // The record keeps the expansion's move ids; the editor speaks PKHeX's.
             _tables.MoveToNational(moves[0]), _tables.MoveToNational(moves[1]),
             _tables.MoveToNational(moves[2]), _tables.MoveToNational(moves[3]),
-            ivs, evs, mon.IsShiny, mon.Ball, mon.OriginalTrainerName,
+            ivs, evs, mon.IsShiny, ExpansionBalls.ToNational(mon.Ball), mon.OriginalTrainerName,
             _tables.Types(mon.Species),
             SoulGoldData.GenderOf(mon.Pid, _tables.GenderRatio(mon.Species)),
             mon.Friendship,
@@ -214,6 +222,7 @@ internal sealed class SoulGoldEngineSession : ISaveEngineSession
         ObjectDisposedException.ThrowIf(_disposed, this);
         RequireWritable(box);
         var mon = TryMon(box, slot) ?? throw new InvalidOperationException("Cannot edit an empty slot.");
+        int? wantedBall = edit.Ball is { } picked && picked != ExpansionBalls.ToNational(mon.Ball) ? ExpansionBalls.FromNational(picked, "Soul Gold") : null;
         var before = mon.RawRecord();
 
         if (edit.Species is { } species && species != _tables.NationalIdOf(mon.Species)
@@ -222,6 +231,8 @@ internal sealed class SoulGoldEngineSession : ISaveEngineSession
             mon.Species = romSpecies;
             mon.MarkOccupied();
             mon.Nickname = _tables.SpeciesName(romSpecies);
+            // A new species is registered in the Pokédex, seen and caught.
+            SetDexEntry(species, true, true);
         }
         if (edit.Nickname is { Length: > 0 } nickname && nickname != mon.Nickname)
             mon.Nickname = nickname;
@@ -264,8 +275,8 @@ internal sealed class SoulGoldEngineSession : ISaveEngineSession
             mon.Evs = [.. evs.Select(v => Math.Clamp(v, 0, 255))];
         if (edit.IsShiny is { } shiny && shiny != mon.IsShiny)
             mon.IsShiny = shiny;
-        if (edit.Ball is { } ball && ball != mon.Ball)
-            mon.Ball = ball & 0x3F;
+        if (wantedBall is { } ball)
+            mon.Ball = ball;
         if (edit.OriginalTrainer is { Length: > 0 } ot && ot != mon.OriginalTrainerName)
             mon.OriginalTrainerName = ot;
         if (edit.Friendship is { } friendship && friendship != mon.Friendship)
@@ -415,8 +426,8 @@ internal sealed class SoulGoldEngineSession : ISaveEngineSession
             // occupant's party record (stats rebuilt like a withdrawal) is built
             // aside first, so nothing is written unless both halves exist.
             RequireReadable(target);
-            var incoming = new SoulGoldMon(new byte[PartyMonSize], 0, true, _era, _tables);
-            CopyBetween(new SoulGoldMon(target.RawRecord(), 0, false, _era, _tables), incoming);
+            var incoming = new SoulGoldMon(new byte[PartyMonSize], 0, true, _era, _tables, _shinyOdds);
+            CopyBetween(new SoulGoldMon(target.RawRecord(), 0, false, _era, _tables, _shinyOdds), incoming);
             CopyBetween(source, target);
             incoming.Buffer.CopyTo(source.Buffer.AsSpan(source.Offset, PartyMonSize));
         }
@@ -559,6 +570,7 @@ internal sealed class SoulGoldEngineSession : ISaveEngineSession
         return string.IsNullOrWhiteSpace(name) ? $"BOX {box + 1}" : name;
     }
 
+    public bool CanArrangeBoxes => false;
     public void SwapBoxes(int a, int b) => throw NotYet("Box swapping");
     public void DeleteBox(int box) => throw NotYet("Box management");
 
@@ -798,8 +810,8 @@ internal sealed class SoulGoldEngineSession : ISaveEngineSession
         var mon = TryMon(box, slot);
         if (mon is null || mon.IsEmpty || !mon.LooksValid) return false;
         RequireWritable(box);
-        // The nature lives in the header's hiddenNatureModifier, not the PID,
-        // so changing it cannot touch shininess or identity.
+        // The nature is changed through the header's hiddenNatureModifier (as a
+        // mint does), not the PID, so it cannot touch shininess or identity.
         mon.Nature = nature;
         _dirty = true;
         return true;
@@ -832,7 +844,7 @@ internal sealed class SoulGoldEngineSession : ISaveEngineSession
         {
             var current = mon.Pp;
             for (var i = 0; i < 4; i++)
-                current[i] = Math.Clamp(pp[i], 0, 255);
+                current[i] = Math.Clamp(pp[i], 0, 127);
             mon.Pp = current;
             _dirty = true;
         }
@@ -858,7 +870,7 @@ internal sealed class SoulGoldEngineSession : ISaveEngineSession
             ? (uint)((trainer.SID << 16) | (trainer.TID & 0xFFFF))
             : (uint)((profile.SID << 16) | (profile.TID & 0xFFFF));
         mon.OriginalTrainerName = name;
-        mon.SetMet(mon.MetLevel, otGender: trainer.Gender);
+        mon.OtGender = profile?.Gender ?? trainer.Gender;
         _dirty = true;
         return new GenerationOutcome(true, $"{mon.Nickname} now belongs to {name}.");
     }
@@ -883,7 +895,7 @@ internal sealed class SoulGoldEngineSession : ISaveEngineSession
             return false; // no cross-format conversion: the codec is the hack's own
         RequireWritable(box);
         // A private copy: the caller's array is never aliased by a live record.
-        var probe = new SoulGoldMon(fileBytes.AsSpan(0, BoxMonSize).ToArray(), 0, false, _era, _tables);
+        var probe = new SoulGoldMon(fileBytes.AsSpan(0, BoxMonSize).ToArray(), 0, false, _era, _tables, _shinyOdds);
         if (!probe.LooksValid || probe.IsEmpty)
             return false;
         SoulGoldMon target;

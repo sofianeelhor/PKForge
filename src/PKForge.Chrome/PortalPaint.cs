@@ -14,9 +14,17 @@ public sealed class PortalMon : IDisposable
 
     internal readonly SKImage[] Fade = new SKImage[5];
     internal readonly SKImage Flash;
+    /// <summary>The row under its lowest pixel: what stands on something. The portal's pad uses <see cref="PortalPaint.Feet"/> for all.</summary>
+    internal readonly int Ground;
+    /// <summary>How many rows its pixels take.</summary>
+    internal readonly int Tall;
 
     public PortalMon(SKBitmap icon)
     {
+        var rows = Enumerable.Range(0, Math.Min(Height, icon.Height))
+            .Where(y => Enumerable.Range(0, Math.Min(Width, icon.Width)).Any(x => icon.GetPixel(x, y).Alpha >= 128)).ToArray();
+        Ground = rows.Length > 0 ? rows[^1] + 1 : PortalPaint.Feet;
+        Tall = rows.Length > 0 ? Ground - rows[0] : Ground;
         for (var level = 0; level < Fade.Length; level++)
         {
             var amount = level / 4f;

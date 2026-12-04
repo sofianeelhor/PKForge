@@ -23,6 +23,7 @@ public static class PksmIconCatalog
         new("pokedex", "px_pokedex.png", "Pokédex / living dex"),
         new("trainer", "gi_trainer.png", "Trainer card and records of the save's trainer"),
         new("events", "art_gift.png", "Wonder cards / Mystery Gift events"),
+        new("achievements", "art_achievements.png", "Achievements"),
         new("settings", "icon_settings.png", "Settings"),
         new("palette", "px_palette.png", "Color scheme"),
         new("folder", "icon_folder.png", "Pick a folder / files on device"),
@@ -128,6 +129,8 @@ public static class PksmIconCatalog
         new("quit", "gi_quit.png", "Quit the app"),
         // Media
         new("music", "gi_music.png", "Music"),
+        new("cry", "px_cry.png", "Hear a Pokémon's cry"),
+        new("cry_waves", "px_cry_waves.png", "A Pokémon's cry playing"),
         new("play", "gi_play.png", "Play / open"),
         new("pause", "gi_pause.png", "Pause"),
         new("skip", "gi_skip.png", "Skip track"),

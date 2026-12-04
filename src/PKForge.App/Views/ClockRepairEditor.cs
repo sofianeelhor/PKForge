@@ -32,11 +32,10 @@ public static class ClockRepairEditor
 
             var choice = await EditorMenu.ShowAsync(host, "Clock repair", detail,
                 new PadOption(Reset, Accent: UiTokens.Green, IconPath: "restore",
-                    Detail: "Berries and daily events restart from now; use after a dead battery."),
+                    Detail: "After a dead battery, or a move to another device."),
                 new PadOption(BerryFix, IconPath: "fix", Accent: WorldEventsMenu.Good(state.BerryFixApplied),
-                    Detail: "For Ruby and Sapphire berries that stopped growing after a year."),
-                new PadOption(ArmReset, IconPath: "calendar", Accent: WorldEventsMenu.Good(state.ResetArmed),
-                    Detail: "The game shows its own clock setting screen on next start."),
+                    Detail: "When berries stopped growing after a year."),
+                new PadOption(ArmReset, IconPath: "calendar", Accent: WorldEventsMenu.Good(state.ResetArmed)),
                 new PadOption(Explain, IconPath: "info"));
             switch (choice)
             {

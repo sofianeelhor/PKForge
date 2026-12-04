@@ -26,7 +26,7 @@ public static class TrainerRecordsEditor
             if (page > 0) options.Add(new PadOption("Previous page", IconPath: "back"));
             if (page < pageCount - 1) options.Add(new PadOption("Next page", IconPath: "next"));
             var choice = await EditorMenu.ShowAsync(host, $"Trainer records · {page + 1}/{pageCount}",
-                "Read-only: record meanings and safe limits differ by game.", options.ToArray());
+                "Read-only.", options.ToArray());
             if (choice is null) return;
             if (choice == "Previous page") { page--; continue; }
             if (choice == "Next page") { page++; continue; }

@@ -105,11 +105,11 @@ public static class LivingDexBundles
         }
         if (bundleContext != context)
             throw new InvalidOperationException(
-                $"This living dex was made for {Describe(bundleContext)}, not {Describe(context)}. Nothing was written.");
+                $"This living dex was made for {Describe(bundleContext)}, not {Describe(context)}.");
 
         var count = reader.ReadInt32();
         if (count is < 0 or > 10_000)
-            throw new InvalidDataException("The living dex file is damaged. Nothing was written.");
+            throw new InvalidDataException("The living dex file is damaged.");
         var mons = new List<PKM>(count);
         for (var i = 0; i < count; i++)
         {
@@ -117,15 +117,15 @@ public static class LivingDexBundles
             var length = reader.ReadInt32();
             var data = reader.ReadBytes(length);
             if (data.Length != length)
-                throw new InvalidDataException("The living dex file is damaged. Nothing was written.");
+                throw new InvalidDataException("The living dex file is damaged.");
             var mon = EntityFormat.GetFromBytes(data, context);
             if (mon is not null && mon.GetType() != pkmType && pkmType == typeof(PB8LUMI) && mon is PB8)
                 mon = ToLuminescent(mon);
             if (mon is null || mon.GetType() != pkmType)
                 throw new InvalidOperationException(
-                    $"The living dex holds a {mon?.GetType().Name ?? "unreadable"} Pokémon where this save stores {pkmType.Name}. Nothing was written.");
+                    $"The living dex holds a {mon?.GetType().Name ?? "unreadable"} Pokémon where this save stores {pkmType.Name}.");
             if (mon.Species == 0 || mon.Species != species || !mon.ChecksumValid)
-                throw new InvalidDataException("The living dex file is damaged. Nothing was written.");
+                throw new InvalidDataException("The living dex file is damaged.");
             mons.Add(mon);
         }
         return mons;

@@ -46,7 +46,7 @@ public static class LiveParkWidget
             }
         }
         catch (Java.Lang.Exception) { }
-        var metrics = context.Resources!.DisplayMetrics!;
+        var metrics = ScreenMetrics.Of(context);
         return 6L * Math.Max(1, metrics.WidthPixels) * Math.Max(1, metrics.HeightPixels);
     }
 
@@ -102,7 +102,7 @@ public static class LiveParkWidget
 
     internal static RemoteViews Views(Context context, AppWidgetManager manager, int id, bool quick = false)
     {
-        var metrics = context.Resources!.DisplayMetrics!;
+        var metrics = ScreenMetrics.Of(context);
         var layout = HomeWidgetStore.Settings.LiveParkLayout;
         var (hintW, hintH) = HomeWidgetSizes.Dp(layout ?? HomeWidgetSizeHint.Wide);
         var (widthDp, heightDp) = HomeWidgets.CellDp(context, manager.GetAppWidgetOptions(id), hintW, hintH);

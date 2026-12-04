@@ -20,7 +20,7 @@ public static class SaveDataSupport
     {
         ArgumentNullException.ThrowIfNull(session);
         // A retail save keeps card, Pokédex and bag. Records and stored gifts are hidden where
-        // the game has none (Emerald offered both and each only said "not supported", QA 2026-11-12).
+        // the game has none (Emerald offered both and each only said "not supported").
         if (session is SaveEngineSession)
             return SaveDataCoreSupport.All with
             {

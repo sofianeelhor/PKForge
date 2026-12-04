@@ -97,7 +97,7 @@ public static class InfoPickers
             {
                 heading.Text = item?.Name ?? "";
                 badges.IsVisible = numbers.IsVisible = learn.IsVisible = false;
-                effect.Text = item?.Id == 0 ? "Leaves the move slot empty." : "";
+                effect.Text = "";
                 return;
             }
             badges.IsVisible = true;
@@ -209,7 +209,7 @@ public static class InfoPickers
         var names = session?.GetHeldItemNames() is { Count: > 0 } n ? n : modern;
         var legal = session is not null ? Info?.GetHeldItems(session).ToHashSet() ?? [] : [];
 
-        var items = new List<PickItem>(names.Count) { new(0, "(none)", Detail: "Holds nothing.") };
+        var items = new List<PickItem>(names.Count) { new(0, "(none)") };
         var rows = new List<PickItem>();
         for (var id = 1; id < names.Count; id++)
         {

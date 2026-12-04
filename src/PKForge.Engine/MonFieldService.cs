@@ -83,9 +83,10 @@ public static class MonFieldService
             notes.Add($"Form timer set to {max} day(s).");
         }
 
-        if (box == -1) pk.ResetPartyStats();
+        engine.FollowStatInputs(pk, box);
         var after = Report(pk);
-        Write(engine, box, slot, pk);
+        // The new form is registered in the Pokédex, as a species edit or an evolution is.
+        Write(engine, box, slot, pk, NewcomerImport.For(engine.SaveFile, pk));
 
         string? warning = null;
         if (!engine.SaveFile.Personal.IsPresentInGame(pk.Species, (byte)form))
@@ -258,7 +259,7 @@ public static class MonFieldService
         if (!NatureFacts.IsValid(nature)) throw new ArgumentOutOfRangeException(nameof(nature));
         if ((int)pk.StatAlignment == nature) return;
         pk.StatAlignment = (Nature)nature;
-        if (box == -1) pk.ResetPartyStats();
+        engine.FollowStatInputs(pk, box);
         Write(engine, box, slot, pk);
     }
 
@@ -747,13 +748,14 @@ public static class MonFieldService
         return (engine, pk);
     }
 
-    /// <summary>The session's surgical slot write: no dex, record or handler side effects.</summary>
-    private static void Write(SaveEngineSession engine, int box, int slot, PKM pk)
+    /// <summary>The session's surgical slot write: no dex, record or handler side effects unless
+    /// <paramref name="settings"/> asks for the Pokédex (a form change).</summary>
+    private static void Write(SaveEngineSession engine, int box, int slot, PKM pk, EntityImportSettings? settings = null)
     {
         pk.RefreshChecksum();
         var save = engine.SaveFile;
-        if (box == -1) save.SetPartySlotAtIndex(pk, slot, EntityImportSettings.None);
-        else save.SetBoxSlotAtIndex(pk, box, slot, EntityImportSettings.None);
+        if (box == -1) save.SetPartySlotAtIndex(pk, slot, settings ?? EntityImportSettings.None);
+        else save.SetBoxSlotAtIndex(pk, box, slot, settings ?? EntityImportSettings.None);
     }
 
     private static (bool Valid, HashSet<string> Lines) Report(PKM pk)

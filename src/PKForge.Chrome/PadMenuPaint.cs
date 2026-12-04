@@ -34,7 +34,7 @@ public static class PadMenuPaint
     private const float Pad = 28f;
 
     private static float RowHeight(PadMenuScene s) =>
-        s.Columns > 1 ? (s.Lines.Any(l => l.Detail is not null) ? 92f : 74f) : s.Lines.Any(l => l.Detail is not null) ? 100f : 82f;
+        s.Columns > 1 ? (s.Lines.Any(l => l.Detail is { Length: > 0 }) ? 92f : 74f) : s.Lines.Any(l => l.Detail is { Length: > 0 }) ? 100f : 82f;
 
     private static float PanelWidth(int columns) => columns switch { 1 => 980f, 2 => 1360f, _ => 1640f };
 

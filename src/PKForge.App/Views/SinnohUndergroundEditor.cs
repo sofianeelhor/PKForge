@@ -35,9 +35,9 @@ public static class SinnohUndergroundEditor
         {
             var options = Pockets
                 .Select(p => new PadOption($"{p.Name} · {SinnohUndergroundService.GetPocket(session, p.Pocket).Count}/{SinnohUndergroundService.PocketSize}"))
-                .Append(new PadOption(Records, Detail: "People met, spheres, fossils, traps and flags."))
+                .Append(new PadOption(Records))
                 .ToArray();
-            var choice = await EditorMenu.ShowAsync(host, "Underground", "The pouches you carry under Sinnoh.", options);
+            var choice = await EditorMenu.ShowAsync(host, "Underground", null, options);
             if (choice is null) return;
             var keepGoing = choice == Records
                 ? await ShowRecordsAsync(host, session, viewModel, slot)
@@ -57,7 +57,7 @@ public static class SinnohUndergroundEditor
             var options = held.Select(item => new PadOption(Label(item, spheres)))
                 .Append(new PadOption(Add))
                 .Append(new PadOption(Fill, IconPath: "fill",
-                    Detail: spheres ? "Free slots get large spheres of size 99." : "Free slots get one of each item you do not have yet."))
+                    Detail: spheres ? "Large spheres of size 99." : "One of each item you don't have."))
                 .Append(new PadOption(Clear, IconPath: "clear"))
                 .ToArray();
             var choice = await EditorMenu.ShowAsync(host, pocket.Name, $"{held.Count} of {SinnohUndergroundService.PocketSize} slots used.", options);

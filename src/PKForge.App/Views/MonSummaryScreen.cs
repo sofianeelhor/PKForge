@@ -93,6 +93,9 @@ public sealed class MonSummaryScreen : IPadPagingHandler
             ("◀▶", "Page", () => _view.TurnPage(1)),
             ("LR", "Pokémon", () => OnPadButton(PadButton.R)),
         };
+        // Y plays the cry again (the chip under the ball does the same); hidden with cries off.
+        if (IPlatformApplication.Current?.Services.GetService<CryService>()?.Enabled == true)
+            hints.Add(("Y", "♪ Cry", () => _view.PlayCry()));
         if (deck.CanEdit) hints.Add(("X", "Edit", () => Close(true)));
         hints.Add(("B", "Close", () => Close(false)));
         var hintBar = Kit.HintBar(hints.ToArray());
@@ -136,6 +139,7 @@ public sealed class MonSummaryScreen : IPadPagingHandler
             if (_full.TryGetValue(slot, out var cached))
             {
                 _view.Show(cached, emptyText: "Nothing here");
+                Cry(cached);
             }
             else
             {
@@ -144,6 +148,7 @@ public sealed class MonSummaryScreen : IPadPagingHandler
                 PerfTrace.Log("screen.load.quick", watch);
                 if (!Wanted()) return;
                 _view.Show(quick, legalityPending: quick is not null, emptyText: "Nothing here");
+                Cry(quick);
                 if (quick is null) return;
                 watch.Restart();
                 var full = await GetAsync(slot, true, Wanted);
@@ -185,6 +190,13 @@ public sealed class MonSummaryScreen : IPadPagingHandler
         {
             _gate.Release();
         }
+    }
+
+    /// <summary>Its cry as a Pokémon comes up, as in HOME (the save's era picks the set).</summary>
+    private static void Cry(MonSummary? mon)
+    {
+        if (mon is null) return;
+        IPlatformApplication.Current?.Services.GetService<CryService>()?.Play(mon.Species, mon.Form, mon.Generation, mon.Traits.Gigantamax, mon.IsEgg);
     }
 
     private void Step(int direction)
@@ -244,6 +256,10 @@ public sealed class MonSummaryScreen : IPadPagingHandler
             case PadButton.Down: _view.ScrollBy(1); return true;
             case PadButton.X:
                 if (_deck.CanEdit) Close(true);
+                return true;
+            case PadButton.Y:
+            case PadButton.R3:
+                _view.PlayCry();
                 return true;
             case PadButton.B:
             case PadButton.Start:

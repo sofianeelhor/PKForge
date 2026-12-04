@@ -6,8 +6,7 @@ using Xunit;
 namespace PKForge.Domain.Tests;
 
 /// <summary>
-/// The engine review's sync and store findings (5, 6, 8, 9, 11, 18), each reproduced as it failed:
-/// two devices sharing the PKForge folder never lose an item or a Pokémon History copy, an edit
+/// Two devices sharing the PKForge folder never lose an item or a Pokémon History copy, an edit
 /// made in the folder during a sync is never lost, and no data read from a file can name a path.
 /// </summary>
 public sealed class MirrorDataSafetyTests : IDisposable

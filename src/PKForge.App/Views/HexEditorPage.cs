@@ -166,7 +166,7 @@ public sealed class HexEditorPage : IPadHandler
     private void Paint(object? sender, SKPaintSurfaceEventArgs args)
     {
         var canvas = args.Surface.Canvas;
-        canvas.Clear(Pksm.LogoVoid);
+        canvas.Clear(ColorTheme.Current.Light ? ColorTheme.Current.Well : Pksm.LogoVoid); // under the theme's ink
         var layout = LayoutFor(args.Info.Width, args.Info.Height);
         _rows = layout.Rows;
 
@@ -177,7 +177,7 @@ public sealed class HexEditorPage : IPadHandler
         using var ink = new SKPaint { Color = Pksm.Ink, IsAntialias = true };
         using var inkSoft = new SKPaint { Color = Pksm.InkSoft, IsAntialias = true };
         using var edited = new SKPaint { Color = Pksm.Legal, IsAntialias = true };
-        using var cursorInk = new SKPaint { Color = Pksm.LogoVoid, IsAntialias = true };
+        using var cursorInk = new SKPaint { Color = Pksm.OnDark(Pksm.LogoVoid), IsAntialias = true }; // on the gold focus
         using var focus = new SKPaint { Color = Pksm.ShinyGold, IsAntialias = true };
         using var band = new SKPaint { Color = Pksm.PaperShade.WithAlpha(0x30), IsAntialias = true };
 
@@ -302,9 +302,9 @@ public sealed class HexEditorPage : IPadHandler
     private async Task ShowActionsAsync()
     {
         var undoLabel = $"Undo all changes ({_edits.Count})";
-        var options = new List<PadOption> { new("Jump to offset", IconPath: "search", Detail: "Go to a byte by its position, in hex (0x) or decimal.") };
+        var options = new List<PadOption> { new("Jump to offset", IconPath: "search", Detail: "Hex (0x) or decimal.") };
         if (_edits.Count > 0)
-            options.Add(new PadOption(undoLabel, IconPath: "restore", Detail: "Drop every byte change not yet written to the save."));
+            options.Add(new PadOption(undoLabel, IconPath: "restore"));
         options.Add(new PadOption("Close", IconPath: "close"));
 
         var choice = await PadMenu.ShowAsync(_host, "Byte editor", $"{_edits.Count} byte(s) changed.", options.ToArray());
@@ -403,7 +403,7 @@ public sealed class HexEditorPage : IPadHandler
         if (_edits.Count > 0)
         {
             var choice = await PadMenu.ShowAsync(_host, "Save byte changes?",
-                $"{_edits.Count} byte(s) changed. Raw edits skip format checks. Restore points can undo it.",
+                $"{_edits.Count} byte(s) changed. The format is not checked. Restore points can undo it.",
                 "Save changes", "Discard changes", "Keep editing");
             if (choice == "Save changes") { await CommitAsync(); return; }
             if (choice == "Keep editing" || choice is null) return;
@@ -453,7 +453,7 @@ public sealed class HexEditorPage : IPadHandler
         }
 
         var confirmed = await PadMenu.ConfirmAsync(_host, "Write byte changes?",
-            $"{_edits.Count} byte(s) will be written to {current.Document.DisplayName}. Restore points can undo it.",
+            $"{_edits.Count} byte(s). Restore points can undo it.",
             "Write");
         if (!confirmed) return;
 

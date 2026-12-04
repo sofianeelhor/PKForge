@@ -1,4 +1,5 @@
 using PKForge.Domain;
+using PKForge.Engine.RadicalRed;
 using PKHeX.Core;
 
 namespace PKForge.Engine;
@@ -30,8 +31,11 @@ public static class ParkDaycareService
         _ => new(false, false)
     };
 
+    // A CFRU hack's daycare is FireRed's: it gives EXP, and eggs where the pair has a Generation 3 reading.
     public static ParkDaycareRules RulesFor(byte[] data, string? format) =>
-        EntityBytes.Parse(data, format) is { } pk ? RulesFor(pk) : new(false, false);
+        CfruEntity.Recognize(format, data) is { } hack
+            ? new(CfruEntity.Describe(data, hack, "") is not null, EntityBytes.Parse(data, format) is not null)
+            : EntityBytes.Parse(data, format) is { } pk ? RulesFor(pk) : new(false, false);
 
     /// <summary>The growth <paramref name="exp"/> EXP would bring, capped at level 100.</summary>
     public static ParkDaycareGrowth Preview(PKM pk, uint exp)
@@ -44,7 +48,8 @@ public static class ParkDaycareService
     }
 
     public static ParkDaycareGrowth Preview(byte[] data, string? format, uint exp) =>
-        EntityBytes.Parse(data, format) is { } pk ? Preview(pk, exp) : new(0, 0, 0);
+        CfruEntity.Recognize(format, data) is not null ? GrowBytes(data, format, exp)?.Growth ?? new(0, 0, 0)
+            : EntityBytes.Parse(data, format) is { } pk ? Preview(pk, exp) : new(0, 0, 0);
 
     /// <summary>Adds the EXP to a save slot, surgically (no dex or record side effects).</summary>
     public static ParkDaycareGrowth GrowSlot(ISaveEngineSession session, int box, int slot, uint exp)
@@ -60,9 +65,13 @@ public static class ParkDaycareService
         return growth;
     }
 
-    /// <summary>Adds the EXP to a Bank Pokémon's bytes.</summary>
+    /// <summary>Adds the EXP to a Bank Pokémon's bytes, in the format they are in: a ROM hack's
+    /// record stays that record, which its own game takes back.</summary>
     public static (byte[] Data, ParkDaycareGrowth Growth)? GrowBytes(byte[] data, string? format, uint exp)
     {
+        if (CfruEntity.Recognize(format, data) is { } hack)
+            return CfruEntity.Grow(data, hack, exp, 0) is { } grown
+                ? (grown.Data, new ParkDaycareGrowth(grown.LevelBefore, grown.LevelAfter, grown.Exp)) : null;
         if (EntityBytes.Parse(data, format) is not { } pk) return null;
         var growth = Grow(pk, exp);
         pk.RefreshChecksum();

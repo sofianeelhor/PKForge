@@ -211,6 +211,7 @@ public partial class SaveLibraryViewModel(
             var row = byEntry[group.Lead];
             if (await ReadHallAsync(row) is { } hall) halls.Add((row, hall));
         }
+        AchievementService.Current?.ObserveMuseum(halls.Select(h => h.Item2));
         var order = Museum.Timeline(halls.Select(h => h.Item2));
         return [.. order.Select(hall => halls.First(h => ReferenceEquals(h.Item2, hall)))];
     }
@@ -291,7 +292,7 @@ public partial class SaveLibraryViewModel(
             var place = folder.DisplayName[(folder.DisplayName.IndexOf(':') + 1)..];
             Report(name == save.FileName
                 ? $"Copied to {place}."
-                : $"Copied to {place} as \"{name}\". The file already there was left alone.");
+                : $"Copied to {place} as \"{name}\".");
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException)
         {
@@ -364,7 +365,7 @@ public partial class SaveLibraryViewModel(
             var name = SaveLibrary.SnapshotName(snapshot.ChangeDescription);
             Report(receipt.Changed
                 ? $"Restored \"{name}\"."
-                : $"The save already matches \"{name}\": nothing was written.");
+                : $"The save already matches \"{name}\".");
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException
             or InvalidOperationException or UnsafeSaveWriteException)
@@ -398,7 +399,7 @@ public partial class SaveLibraryViewModel(
             var written = await folderFiles.WriteBesideAsync(row.Entry.Save.DocumentId, fileName, bytes);
             await picker.RescanAsync();
             await LoadAsync(keepStatus: true);
-            Report($"Written as \"{written}\" next to {row.Entry.Save.FileName}, which was left as it was.");
+            Report($"Written as \"{written}\" next to {row.Entry.Save.FileName}.");
         }
         catch (NotSupportedException error)
         {
@@ -419,6 +420,6 @@ public partial class SaveLibraryViewModel(
             ? current with { Hidden = false, KeepShown = save.IsCopy }
             : current with { Hidden = true });
         await LoadAsync(keepStatus: true);
-        Report(onShelf ? $"{save.GameLabel} is back on Home." : $"{save.GameLabel} is hidden from Home. It stays in this list.");
+        Report(onShelf ? $"{save.GameLabel} is back on Home." : $"{save.GameLabel} is hidden from Home.");
     }
 }

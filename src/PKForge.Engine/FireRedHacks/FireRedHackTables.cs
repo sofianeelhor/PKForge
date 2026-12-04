@@ -15,6 +15,9 @@ namespace PKForge.Engine.FireRedHacks;
 /// <item>Moves 1-354 are FireRed's (the level-10 starters' moves in Fire Red Extended, the
 /// Chikorita's in Crystal Advance Redux). Fire Red Extended's moves past 354 follow neither the
 /// national nor the CFRU order and stay unnamed: the move pickers offer 1-354 only.</item>
+/// <item>Crystal Advance Redux's expanded version adds the CFRU's moves past 354 and species of
+/// its own order past 411, of which one is proven (602, Hisuian Voltorb). Base stats, types and
+/// abilities are vouched for only where FireRed and the newer games agree.</item>
 /// <item>Items keep FireRed's ids, except ids the hacks reuse: the slots FireRed leaves unnamed
 /// ("???", Fire Red Extended stores item 91 ×999 in its bag) and, in Crystal Advance Redux, the
 /// mail block (Orange Mail, id 121, sits in its Key Items pocket). Those are never offered.</item>
@@ -32,11 +35,22 @@ internal sealed class FireRedHackTables
     public static readonly FireRedHackTables FireRedExtended = new(FireRedHackGame.FireRedExtended);
     public static readonly FireRedHackTables CrystalAdvanceRedux = new(FireRedHackGame.CrystalAdvanceRedux);
 
-    public static FireRedHackTables For(FireRedHackGame game) =>
-        game == FireRedHackGame.FireRedExtended ? FireRedExtended : CrystalAdvanceRedux;
+    public static readonly FireRedHackTables CrystalAdvanceReduxExpanded = new(FireRedHackGame.CrystalAdvanceReduxExpanded);
 
-    /// <summary>Highest move id whose name both hacks prove (FireRed's table).</summary>
-    public const int MaxKnownMove = 354;
+    public static FireRedHackTables For(FireRedHackGame game) => game switch
+    {
+        FireRedHackGame.FireRedExtended => FireRedExtended,
+        FireRedHackGame.CrystalAdvanceReduxExpanded => CrystalAdvanceReduxExpanded,
+        _ => CrystalAdvanceRedux,
+    };
+
+    /// <summary>Last FireRed move id.</summary>
+    private const int RetailMoveMax = 354;
+    /// <summary>Highest CFRU move id the expanded Crystal Advance Redux save proves (Baby-Doll
+    /// Eyes): later ids are named from the same table but never written.</summary>
+    private const int ExpandedMoveMax = 462;
+    /// <summary>The expanded Crystal Advance Redux's Hisuian Voltorb, the one added species a save shows.</summary>
+    private const int CrystalHisuianVoltorb = 602;
     /// <summary>Highest retail Gen 3 internal species id.</summary>
     private const int RetailInternalMax = 411;
     private const int ExtendedFirst = 440;
@@ -56,6 +70,8 @@ internal sealed class FireRedHackTables
 
     public string GameName => _game == FireRedHackGame.FireRedExtended ? "Fire Red Extended" : "Crystal Advance Redux";
 
+    private bool Expanded => _game == FireRedHackGame.CrystalAdvanceReduxExpanded;
+
     /// <summary>The national dex number of a stored species id, or 0 when it is not proven.</summary>
     public int NationalOf(int raw)
     {
@@ -63,8 +79,13 @@ internal sealed class FireRedHackTables
             return SpeciesConverter.GetNational3((ushort)raw);
         if (_game == FireRedHackGame.FireRedExtended && raw is >= ExtendedFirst and <= ExtendedLast)
             return raw - ExtendedShift;
+        if (Expanded && raw == CrystalHisuianVoltorb)
+            return (int)Species.Voltorb;
         return 0;
     }
+
+    /// <summary>The form behind a stored species id (Hisuian Voltorb has an id of its own), else 0.</summary>
+    public int FormOf(int raw) => Expanded && raw == CrystalHisuianVoltorb ? 1 : 0;
 
     /// <summary>True when the species' data (growth, base stats) is FireRed's own.</summary>
     public static bool IsRetailSpecies(int raw) => raw is >= 1 and <= 251 or >= 277 and <= RetailInternalMax;
@@ -75,6 +96,39 @@ internal sealed class FireRedHackTables
     /// <summary>FireRed's personal data for a retail species, or null when the hack's own data is unknown.</summary>
     public static PersonalInfo3? RetailPersonal(int raw) =>
         IsRetailSpecies(raw) ? PersonalTable.FR[SpeciesConverter.GetNational3((ushort)raw)] : null;
+
+    /// <summary>The same species in the latest games that hold all of FireRed's: what a CFRU hack
+    /// may have moved to. Null for an id that is not FireRed's.</summary>
+    private static PersonalInfo7? ModernPersonal(int raw) =>
+        IsRetailSpecies(raw) ? PersonalTable.USUM[SpeciesConverter.GetNational3((ushort)raw)] : null;
+
+    /// <summary>A species' base stats, when this hack is proven to keep FireRed's. The expanded
+    /// Crystal Advance Redux may have taken the newer games' values: a species is only vouched
+    /// for where both agree. Fire Red Extended's are never assumed.</summary>
+    public PersonalInfo3? ProvenStats(int raw)
+    {
+        if (_game == FireRedHackGame.FireRedExtended || RetailPersonal(raw) is not { } retail) return null;
+        if (!Expanded) return retail;
+        var modern = ModernPersonal(raw)!;
+        return (retail.HP, retail.ATK, retail.DEF, retail.SPA, retail.SPD, retail.SPE)
+            == (modern.HP, modern.ATK, modern.DEF, modern.SPA, modern.SPD, modern.SPE) ? retail : null;
+    }
+
+    /// <summary>A species' types under the same rule, or null (Togepi may be Fairy now).</summary>
+    public int[]? ProvenTypes(int raw)
+    {
+        if (_game == FireRedHackGame.FireRedExtended || RetailPersonal(raw) is not { } retail) return null;
+        return !Expanded || (ModernPersonal(raw)!.Type1, ModernPersonal(raw)!.Type2) == (retail.Type1, retail.Type2)
+            ? [retail.Type1, retail.Type2] : null;
+    }
+
+    /// <summary>The ability behind an ability slot under the same rule, or 0.</summary>
+    public int ProvenAbility(int raw, int slot)
+    {
+        if (_game == FireRedHackGame.FireRedExtended || RetailPersonal(raw) is not { } retail) return 0;
+        var ability = retail.GetAbilityAtIndex(slot);
+        return !Expanded || ModernPersonal(raw)!.GetAbilityAtIndex(slot) == ability ? ability : 0;
+    }
 
     /// <summary>Growth rate of a species, or null when the hack's rate is not proven.</summary>
     public static byte? Growth(int raw) => RetailPersonal(raw)?.EXPGrowth;
@@ -99,13 +153,32 @@ internal sealed class FireRedHackTables
         return found;
     }
 
-    public static string MoveName(int move) =>
-        move is > 0 and <= MaxKnownMove ? Strings.movelist[move] : move == 0 ? string.Empty : $"Move #{move}";
+    public string MoveName(int move) => move switch
+    {
+        0 => string.Empty,
+        <= RetailMoveMax => Strings.movelist[move],
+        _ when MoveToNational(move) is > 0 and var national => Strings.movelist[national],
+        _ => $"Move #{move}",
+    };
 
-    /// <summary>The move as the app's national id: FireRed's ids up to 354, 0 past (unnamed).</summary>
-    public static int MoveToNational(int move) => move is > 0 and <= MaxKnownMove ? move : 0;
+    /// <summary>A stored move as the app's national id: FireRed's ids up to 354, the CFRU's past
+    /// them in the expanded Crystal Advance Redux, 0 for a move nothing names.</summary>
+    public int MoveToNational(int move) =>
+        move is > 0 and <= RetailMoveMax ? move : Expanded ? RadicalRed.RadicalRedData.MoveToNational(move) : 0;
 
-    public static int BasePp(int move) => move is > 0 and <= MaxKnownMove ? MoveInfo.GetPP(EntityContext.Gen3, (ushort)move) : 0;
+    /// <summary>The id this hack stores a national move under, or 0 when it is not proven to have it.</summary>
+    public int MoveFromNational(int national) => national switch
+    {
+        > 0 and <= RetailMoveMax => national,
+        > RetailMoveMax when Expanded && RadicalRed.RadicalRedData.MoveFromNational(national) is > 0 and <= ExpandedMoveMax and var stored => stored,
+        _ => 0,
+    };
+
+    /// <summary>A stored move's base PP, or 0 when it is not proven. The expanded Crystal Advance
+    /// Redux uses the current games' values (its Absorb has 25 PP, its Mega Drain 15).</summary>
+    public int BasePp(int move) =>
+        MoveToNational(move) is not (> 0 and var national) ? 0
+        : MoveInfo.GetPP(Expanded ? EntityContext.Gen9 : EntityContext.Gen3, (ushort)national);
 
     /// <summary>Gen 3 item names indexed by id, with every id this hack may have reused blanked
     /// (an empty name is "no such item" to every picker).</summary>
@@ -121,7 +194,7 @@ internal sealed class FireRedHackTables
         for (var id = 0; id < names.Length; id++)
         {
             var name = names[id] ?? string.Empty;
-            if (name.Contains('?') || (_game == FireRedHackGame.CrystalAdvanceRedux && id is >= 121 and <= 132))
+            if (name.Contains('?') || (_game != FireRedHackGame.FireRedExtended && id is >= 121 and <= 132))
                 name = string.Empty;
             names[id] = name;
         }

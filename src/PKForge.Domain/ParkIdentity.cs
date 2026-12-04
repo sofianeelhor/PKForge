@@ -9,6 +9,18 @@ public static class ParkIdentity
     public static string Soul(uint pid, uint? encryptionConstant, string trainer, int tid) =>
         "soul:" + CollectionAudit.CloneKey(new MonFingerprint(pid, encryptionConstant, trainer ?? "", tid, "", ""));
 
+    /// <summary>The identity of a Gen 1/2 Pokémon, which has no PID (PKHeX reads 0 for every one,
+    /// so the PID identity made every Pokémon of a trainer the same one): its DVs, which never
+    /// change, Crystal's caught data when it has some, and its trainer. It survives moves, levels
+    /// and evolution like <see cref="Soul"/>.</summary>
+    public static string GameBoySoul(ushort dvs, ushort caughtData, string trainer, int tid) =>
+        $"soul:gb:{dvs:X4}:{caughtData:X4}:{trainer ?? ""}:{tid}";
+
+    /// <summary>True for an identity given to a Gen 1/2 Pokémon before <see cref="GameBoySoul"/>:
+    /// a PID of 0 with no encryption constant, which every Gen 1/2 Pokémon of a trainer shared.</summary>
+    public static bool IsSharedGameBoyLegacy(string soul) =>
+        soul.StartsWith("soul:pid:00000000:", StringComparison.Ordinal);
+
     /// <summary>Rewrites stored relationships onto identities (older ones were kept by visit id),
     /// merging any pair that now meets twice: the one with the most shared moments wins.</summary>
     public static ParkRelationship[] Rekey(IEnumerable<ParkRelationship> relationships, Func<string, string> soulOf) =>

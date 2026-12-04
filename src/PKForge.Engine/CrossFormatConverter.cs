@@ -37,11 +37,20 @@ public static class CrossFormatConverter
     /// </summary>
     [UnconditionalSuppressMessage("Trimming", "IL2026",
         Justification = "PKM subclasses are preserved: PKHeX.Core is consumed whole and every entity type is referenced by EntityBlank.")]
-    public static TransferConversion? Convert(PKM source, SaveFile target, out string? refusal)
+    /// <param name="hack">The ROM hack <paramref name="source"/> was read from, when no official
+    /// format held it (<see cref="RadicalRed.CfruTraveler"/>): no official route applies, whatever the
+    /// game, so it is always fitted to the target's own data.</param>
+    public static TransferConversion? Convert(PKM source, SaveFile target, out string? refusal, string? hack = null)
     {
         ArgumentNullException.ThrowIfNull(source);
         ArgumentNullException.ThrowIfNull(target);
         refusal = null;
+
+        if (hack is not null)
+        {
+            refusal = ExplainImpossible(source, target);
+            return refusal is null ? Downgrade(source, target, out refusal, hack) : null;
+        }
 
         var destType = target.PKMType;
         if (source.GetType() == destType)
@@ -55,10 +64,13 @@ public static class CrossFormatConverter
         // bytes cross as they are, read against the destination's own tables.
         if (source is PB8 && (destType == typeof(PB8) || destType == typeof(PB8LUMI)))
         {
-            var data = new byte[source.SIZE_PARTY];
-            source.WriteDecryptedDataParty(data);
-            return new TransferConversion(ReceivedBy(destType == typeof(PB8LUMI) ? new PB8LUMI(data) : new PB8(data), target), false, []);
+            return new TransferConversion(ReceivedBy(AtLevelOf(source, AsBdsp(source, destType == typeof(PB8LUMI))), target), false, []);
         }
+
+        // PKHeX has no route into or out of Luminescent Platinum: what Brilliant Diamond also has
+        // takes Brilliant Diamond's.
+        var routed = source is PB8LUMI && PersonalTable.BDSP.IsPresentInGame(source.Species, source.Form) ? AsBdsp(source, false) : source;
+        var routeType = destType == typeof(PB8LUMI) ? typeof(PB8) : destType;
 
         // An official route wins whenever one exists; PKHeX already sanitizes those. Its
         // converters name the Pokémon's new handler after the trainer PKHeX loaded last, a
@@ -69,12 +81,48 @@ public static class CrossFormatConverter
         lock (HandlerStamp)
         {
             RecentTrainerCache.SetRecentTrainer(target);
-            forward = EntityConverter.ConvertToType(source, destType, out result);
+            forward = EntityConverter.ConvertToType(routed, routeType, out result);
         }
         if (forward is not null && result is EntityConverterResult.Success or EntityConverterResult.None)
-            return new TransferConversion(ReceivedBy(forward, target), false, []);
+        {
+            if (routeType != destType) forward = WithMovesOf(source, AsBdsp(forward, true));
+            return new TransferConversion(ReceivedBy(AtLevelOf(source, forward), target), false, []);
+        }
 
-        return Downgrade(source, target);
+        return Downgrade(source, target, out refusal);
+    }
+
+    /// <summary>Luminescent Platinum gives some species another growth curve: the level is kept there, not
+    /// the experience. Returns <paramref name="arrived"/>.</summary>
+    private static PKM AtLevelOf(PKM source, PKM arrived)
+    {
+        if (source is not PB8LUMI && arrived is not PB8LUMI || arrived.CurrentLevel == source.CurrentLevel) return arrived;
+        arrived.CurrentLevel = source.CurrentLevel;
+        arrived.ResetPartyStats();
+        arrived.RefreshChecksum();
+        return arrived;
+    }
+
+    /// <summary>HOME gives a Pokémon the moves Brilliant Diamond teaches it. Luminescent Platinum is no
+    /// HOME game and has the others: it keeps its own. Returns <paramref name="arrived"/>.</summary>
+    private static PKM WithMovesOf(PKM source, PKM arrived)
+    {
+        Span<ushort> moves = [source.Move1, source.Move2, source.Move3, source.Move4];
+        if (moves[0] == 0 || moves.ContainsAnyExceptInRange((ushort)0, arrived.MaxMoveID)) return arrived;
+        arrived.SetMoves(moves);
+        (arrived.Move1_PPUps, arrived.Move2_PPUps, arrived.Move3_PPUps, arrived.Move4_PPUps) =
+            (source.Move1_PPUps, source.Move2_PPUps, source.Move3_PPUps, source.Move4_PPUps);
+        arrived.HealPP();
+        arrived.RefreshChecksum();
+        return arrived;
+    }
+
+    /// <summary>The same record read as Luminescent Platinum's or as Brilliant Diamond's.</summary>
+    private static PB8 AsBdsp(PKM source, bool luminescent)
+    {
+        var data = new byte[source.SIZE_PARTY];
+        source.WriteDecryptedDataParty(data);
+        return luminescent ? new PB8LUMI(data) : new PB8(data);
     }
 
     /// <summary>
@@ -119,11 +167,14 @@ public static class CrossFormatConverter
     }
 
     [RequiresUnreferencedCode("Uses PKHeX's reflection-based property transfer.")]
-    private static TransferConversion? Downgrade(PKM source, SaveFile target)
+    private static TransferConversion? Downgrade(PKM source, SaveFile target, out string? refusal, string? hack = null)
     {
+        refusal = null;
         var warnings = new List<string>
         {
-            $"Backwards transfer (Gen {source.Format} format → Gen {target.Generation}): no official route exists, " +
+            (hack is null && source.Format > target.Generation
+                ? $"Backwards transfer (Gen {source.Format} format → Gen {target.Generation}): no official route exists, "
+                : $"No official route exists from {hack ?? $"Gen {source.Format}"} to Gen {target.Generation}, ") +
             "so legality checkers will likely flag this Pokémon even though the game can load it.",
         };
 
@@ -136,16 +187,21 @@ public static class CrossFormatConverter
 
         var pk = target.BlankPKM;
         subject.TransferPropertiesWithReflection(pk);
-        if (!EntityConverter.IsCompatibleWithModifications(pk))
-            return null; // guarded by ExplainImpossible; kept as a safety net
+        // PKHeX copies nothing, and says nothing, for a format its property table does not list: an
+        // empty record took the Pokémon's place in Luminescent Platinum.
+        if (pk.Species != source.Species || !EntityConverter.IsCompatibleWithModifications(pk))
+        {
+            refusal = $"PKForge can't convert {SpeciesLabel(source.Species)} for this game.";
+            return null;
+        }
 
-        var context = new DowngradeContext(subject, pk, target, warnings);
+        var context = new DowngradeContext(subject, pk, target, warnings, hack is not null);
         context.Sanitize();
         return new TransferConversion(ReceivedBy(pk, target), true, warnings);
     }
 
     /// <summary>One downgrade's working state: source, destination, and the running warning list.</summary>
-    private sealed class DowngradeContext(PKM src, PKM pk, SaveFile target, List<string> warnings)
+    private sealed class DowngradeContext(PKM src, PKM pk, SaveFile target, List<string> warnings, bool fromHack)
     {
         private int Generation => pk.Format;
         private string Gen => $"Gen {pk.Format}";
@@ -164,6 +220,7 @@ public static class CrossFormatConverter
             ReportDroppedFeatures();
 
             pk.CurrentFriendship = src.CurrentFriendship;
+            if (pk.CurrentLevel != src.CurrentLevel) pk.CurrentLevel = src.CurrentLevel; // another growth curve
             pk.ResetPartyStats();
             pk.HealPP();
             pk.RefreshChecksum();
@@ -189,9 +246,7 @@ public static class CrossFormatConverter
 
             var originFits = src.Version.IsValidSavedVersion() && src.Version <= pk.MaxGameID
                 && src.Generation > 0 && src.Generation <= Generation;
-            var fallbackVersion = target.Version.IsValidSavedVersion() && target.Version <= pk.MaxGameID
-                ? target.Version
-                : target.Context.GetSingleGameVersion();
+            var fallbackVersion = OriginIn(target);
             if (originFits)
             {
                 pk.Version = src.Version;
@@ -210,8 +265,9 @@ public static class CrossFormatConverter
             var noEgg = pk is PB8 ? Locations.Default8bNone : (ushort)0;
             if (Generation >= 4 && pk.EggLocation != noEgg)
             {
+                var hadEgg = src.EggLocation is not (0 or Locations.Default8bNone);
                 pk.EggLocation = noEgg;
-                warnings.Add($"Egg location has no equivalent in {Gen} and is cleared.");
+                if (hadEgg) warnings.Add($"Egg location has no equivalent in {Gen} and is cleared.");
             }
             if (pk.MetLevel > pk.CurrentLevel)
                 pk.MetLevel = pk.CurrentLevel;
@@ -313,6 +369,13 @@ public static class CrossFormatConverter
                 return 0;
             var slot = src.AbilityNumber switch { 4 => 2, 2 => 1, _ => 0 };
             var info = pk.PersonalInfo;
+            // A hack reorders ability slots: the ability itself is kept in whichever slot has it here.
+            for (var i = 0; fromHack && i < info.AbilityCount; i++)
+            {
+                if (src.Ability == 0 || info.GetAbilityAtIndex(i) != src.Ability) continue;
+                slot = i;
+                break;
+            }
             if (slot == 2 && (Generation < 5 || info.AbilityCount < 3))
             {
                 warnings.Add($"Hidden Ability {AbilityLabel(src.Ability)} does not exist in {Gen}: the first regular ability is used instead.");
@@ -343,7 +406,15 @@ public static class CrossFormatConverter
                 return;
             }
             if (Generation >= 6)
-                return; // PID is free-form from Gen 6 on
+            {
+                // The PID is free-form from Gen 6 on: what an older format reads from it is stored apart.
+                if (src.Format >= 6) return;
+                pk.EncryptionConstant = src.PID;
+                pk.Nature = pk.StatAlignment = src.Nature;
+                pk.Gender = src.Gender;
+                if (pk.IsShiny != src.IsShiny) pk.PID ^= 0x8000_0000; // the odds doubled in Gen 6: as the official transfer does
+                return;
+            }
 
             var gen34 = Generation <= 4;
             var nature = src.Nature;
@@ -473,6 +544,7 @@ public static class CrossFormatConverter
 
         private void ReportDroppedFeatures()
         {
+            if (fromHack) return; // the carrier format's features were never this Pokémon's
             if (src is ITeraTypeReadOnly && pk is not ITeraTypeReadOnly)
                 warnings.Add($"Tera Type is dropped: {Gen} has no Terastallization.");
             if (src is IGigantamax { CanGigantamax: true } && pk is not IGigantamax)
@@ -487,6 +559,16 @@ public static class CrossFormatConverter
 
         private string LocationLabel(ushort id, bool egg) =>
             LocationNames.Of(pk, id, egg) is { Length: > 0 } name ? name : $"#{id}";
+    }
+
+    /// <summary>The game a Pokémon of no usable origin is recorded from: the save's own, or one of
+    /// the pair when the file does not say which (Diamond and Pearl, Ruby and Sapphire).</summary>
+    internal static GameVersion OriginIn(SaveFile target)
+    {
+        if (target.Version.IsValidSavedVersion()) return target.Version;
+        foreach (var game in GameUtil.GameVersions)
+            if (target.Version.Contains(game) && game.IsValidSavedVersion()) return game;
+        return target.Context.GetSingleGameVersion();
     }
 
     /// <summary>The location a traded-in Pokémon of unknown origin reads as, per generation.</summary>

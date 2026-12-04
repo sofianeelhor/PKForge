@@ -15,7 +15,7 @@ public sealed partial class HomePage
         var folder = Mirror?.Folder;
         return folder is null
             ? (new PadOption("PKForge folder: Choose…", IconPath: "sdcard",
-                Detail: "Keeps a copy of your Bank, photos and saves, synced both ways."), Stay(ChoosePkforgeFolderAsync))
+                Detail: "A synced copy of your Bank, photos and saves."), Stay(ChoosePkforgeFolderAsync))
             : (new PadOption($"PKForge folder: {folder.DisplayName}", IconPath: "sdcard", Detail: LastSyncLine()), Stay(ShowPkforgeFolderAsync));
     }
 
@@ -32,10 +32,9 @@ public sealed partial class HomePage
     {
         if (Mirror is not { } mirror) return;
         var go = await PadMenu.ShowAsync(_hostGrid, FolderTitle,
-            "Pick or make a folder (for example \"PKForge\" on your storage). PKForge puts a copy of its data there and keeps it in sync both ways:\n"
-            + "• Bank: a folder per box, a .pk file per Pokémon (PKHeX reads them). Drop a .pk file in a box to deposit it.\n"
-            + "• Album: your Poképark photos.\n• Saves: your pinned restore points as .sav files.\n• Items: your item presets.\n• Exports: where .pk exports and data archives go.\n\n"
-            + "PKForge keeps working on its own copy, so nothing is lost if the folder goes away. You can back the folder up or sync it with Syncthing.",
+            "PKForge keeps a copy of its data there, synced both ways:\n"
+            + "• Bank: a folder per box. Drop a .pk file in one to deposit it.\n"
+            + "• Album: your Poképark photos.\n• Saves: your pinned restore points as .sav files.\n• Items: your item presets.\n• Exports: where .pk exports and data archives go.",
             "Choose a folder", "Not now");
         if (go != "Choose a folder") return;
         await PickPkforgeFolderAsync(mirror);
@@ -65,14 +64,14 @@ public sealed partial class HomePage
             rows.Add((new("Last sync details", IconPath: "report", Detail: $"{report.Conflicts.Count} conflict(s), {report.LeftAlone.Count} file(s) left alone"),
                 Stay(() => ShowSyncDetailsAsync(report))));
         if (held > 0)
-            rows.Add((new($"Recently removed ({held})", IconPath: "history", Detail: "Deleted from the folder, kept 30 days."),
+            rows.Add((new($"Recently removed ({held})", IconPath: "history", Detail: "Kept 30 days."),
                 Stay(ShowRecentlyRemovedAsync)));
-        rows.Add((new("Change folder", IconPath: "sdcard", Detail: $"Now: {folder.DisplayName}. The new folder gets everything; the old one keeps its copy."),
+        rows.Add((new("Change folder", IconPath: "sdcard", Detail: $"Now: {folder.DisplayName}"),
             Leave(() => PickPkforgeFolderAsync(mirror))));
-        rows.Add((new("Stop syncing", IconPath: "unlink", Detail: "PKForge and the folder both keep their copy."), Leave(async () =>
+        rows.Add((new("Stop syncing", IconPath: "unlink", Detail: "Both copies stay."), Leave(async () =>
         {
             if (await PadMenu.ConfirmAsync(_hostGrid, "Stop syncing?",
-                    $"PKForge stops updating {folder.DisplayName}. Your data here and the files there both stay as they are.", "Stop syncing"))
+                    $"{folder.DisplayName} is no longer updated. Both copies stay.", "Stop syncing"))
                 mirror.Stop();
         })));
         return [.. rows];
@@ -94,7 +93,7 @@ public sealed partial class HomePage
     {
         var lines = new List<string> { report.Summary };
         if (report.Error is not null)
-            lines.Add("Your data in PKForge is untouched. Check the folder is still there, or choose it again from Change folder.");
+            lines.Add("Choose the folder again from Change folder.");
         if (report.Conflicts.Count > 0)
         {
             lines.Add("\nChanged in both places (the folder's version was kept as \"(conflict …)\"):");
@@ -121,7 +120,7 @@ public sealed partial class HomePage
                 Path.GetFileName(item.FolderPath), IconPath: item.Info is null ? "file" : "box",
                 Detail: $"Removed {item.RemovedUtc.ToLocalTime():MMM d, HH:mm} from {Path.GetDirectoryName(item.FolderPath)?.Replace('\\', '/')}")).ToList();
             options.Insert(0, new PadOption($"Put all {items.Count} back", IconPath: "import"));
-            var choice = await PadMenu.ShowAsync(_hostGrid, "Recently removed", "Deleted from the PKForge folder. Each is kept 30 days.", [.. options]);
+            var choice = await PadMenu.ShowAsync(_hostGrid, "Recently removed", "Each is kept 30 days.", [.. options]);
             if (choice is null) return;
             var picked = choice.StartsWith("Put all ") ? items : items.Where(i => Path.GetFileName(i.FolderPath) == choice).Take(1).ToList();
             var restored = 0;

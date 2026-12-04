@@ -220,11 +220,11 @@ internal sealed class OriginHeartGoldEngineSession : ISaveEngineSession
     {
         var refusal = box == -1 ? _partyRefusal : _storageRefusal;
         if (refusal is not null)
-            throw new NotSupportedException($"This Pokémon Origin HeartGold save is read-only here: {refusal}. The file was not touched.");
+            throw new NotSupportedException($"This Pokémon Origin HeartGold save is read-only here: {refusal}.");
     }
 
     private static NotSupportedException ReadOnly(string what, string? why = null) =>
-        new($"{what} cannot be changed in a Pokémon Origin HeartGold save{(why is null ? "" : $": {why}")}. Nothing was changed.");
+        new($"{what} cannot be changed in a Pokémon Origin HeartGold save{(why is null ? "" : $": {why}")}.");
 
     private static NotSupportedException NotYet(string what) =>
         new($"{what} is not available for Pokémon Origin HeartGold.");
@@ -238,7 +238,7 @@ internal sealed class OriginHeartGoldEngineSession : ISaveEngineSession
             return;
         if (fromBox == -1 || toBox == -1)
             throw new NotSupportedException("Moving Pokémon in or out of the party is not available for Pokémon Origin HeartGold: " +
-                "a party Pokémon carries stats the game computes from the hack's own base stats. Do it in the game's PC. Nothing was changed.");
+                "a party Pokémon carries stats the game computes from the hack's own base stats. Do it in the game's PC.");
         RequireWritable(toBox);
         if (TryMon(fromBox, fromSlot) is not { } source || source.IsEmpty)
             throw new InvalidOperationException("The source slot is empty.");
@@ -271,7 +271,7 @@ internal sealed class OriginHeartGoldEngineSession : ISaveEngineSession
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         if (box == -1)
-            throw new NotSupportedException("Releasing a party Pokémon is not available for Pokémon Origin HeartGold. Release it in the game. Nothing was changed.");
+            throw new NotSupportedException("Releasing a party Pokémon is not available for Pokémon Origin HeartGold. Release it in the game.");
         RequireWritable(box);
         if (TryMon(box, slot) is not { IsEmpty: false })
             return;
@@ -288,6 +288,7 @@ internal sealed class OriginHeartGoldEngineSession : ISaveEngineSession
             ReleaseSlot(box, slot);
     }
 
+    public bool CanArrangeBoxes => false;
     public void SwapBoxes(int a, int b) => throw NotYet("Box reordering");
     public void DeleteBox(int box) => throw NotYet("Box deletion");
 

@@ -4,6 +4,19 @@
   <!-- The Pokéwalker reads the phone's step counter, only when the player allows it. -->
   <uses-permission android:name="android.permission.ACTIVITY_RECOGNITION" />
   <uses-feature android:name="android.hardware.sensor.stepcounter" android:required="false" />
+  <!-- "Count steps with the app closed" (on by default, off in the Pokéwalker's Info page): during a
+       walk only, a foreground service of type health holds the step counter (WalkerStepService),
+       shows a silent notification (asked for once, when a walk starts), and starts again after a
+       restart while a walk is on (its boot receiver is enabled only then). -->
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_HEALTH" />
+  <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+  <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+  <!-- The Poképark's real weather may follow the device's rough location: asked for only when the
+       player taps "Use my device location", never the precise one. -->
+  <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+  <uses-feature android:name="android.hardware.location" android:required="false" />
+  <uses-feature android:name="android.hardware.location.network" android:required="false" />
   <!-- The widgets ask which home app shows them: only launchers known to animate widgets get the animated frames. -->
   <queries>
     <intent>

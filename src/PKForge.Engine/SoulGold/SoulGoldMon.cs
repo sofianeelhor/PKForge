@@ -25,13 +25,17 @@ internal sealed class SoulGoldMon
     private readonly StorageEra _era;
     private readonly SoulGoldData _data;
 
-    public SoulGoldMon(byte[] buffer, int offset, bool party, StorageEra era, SoulGoldData data)
+    private readonly int _shinyOdds;
+
+    /// <param name="shinyOdds">The save's GetCurrentShinyOdds() (see <see cref="SoulGoldFormat.ReleaseShinyOdds"/>).</param>
+    public SoulGoldMon(byte[] buffer, int offset, bool party, StorageEra era, SoulGoldData data, int shinyOdds = ReleaseShinyOdds)
     {
         _buffer = buffer;
         Offset = offset;
         _party = party;
         _era = era;
         _data = data;
+        _shinyOdds = shinyOdds;
     }
 
     public int Offset { get; }
@@ -79,12 +83,25 @@ internal sealed class SoulGoldMon
         StringConverter3.SetString(span, value, length - 1, jp: false);
     }
 
-    /// <summary>language:3 + hiddenNatureModifier:5; the effective nature is
-    /// the modifier (the PID no longer decides it).</summary>
+    /// <summary>language:3 + hiddenNatureModifier:5. The game's nature is
+    /// <c>(personality % 25) ^ hiddenNatureModifier</c> (MON_DATA_HIDDEN_NATURE,
+    /// src/pokemon.c @e738033), so an unminted mon (modifier 0) keeps its PID
+    /// nature; setting it writes the modifier the way a mint does and leaves the
+    /// PID alone.</summary>
     public int Nature
     {
+        get
+        {
+            var nature = (int)(Pid % 25) ^ NatureModifier;
+            return nature < 25 ? nature : (int)(Pid % 25);
+        }
+        set => NatureModifier = (int)(Pid % 25) ^ (value % 25);
+    }
+
+    private int NatureModifier
+    {
         get => _buffer[Offset + 0x14] >> 3;
-        set => _buffer[Offset + 0x14] = (byte)((_buffer[Offset + 0x14] & 0x07) | ((value % 25) << 3));
+        set => _buffer[Offset + 0x14] = (byte)((_buffer[Offset + 0x14] & 0x07) | ((value & 0x1F) << 3));
     }
 
     public int Language
@@ -117,15 +134,31 @@ internal sealed class SoulGoldMon
         set => Sanity = (byte)((Sanity & ~4) | (value ? 4 : 0));
     }
 
-    /// <summary>hpLost:14 + shinyModifier:1 + modernFatefulEncounter:1.</summary>
-    public bool IsShiny
+    /// <summary>The u16 at 0x1E packs hpLost:14, shinyModifier:1 and
+    /// modernFatefulEncounter:1, so the modifier is bit 6 of byte 0x1F (bit 6 of
+    /// byte 0x1E is part of hpLost).</summary>
+    private bool ShinyModifier
     {
-        get => (_buffer[Offset + 0x1E] & 0x40) != 0;
+        get => (_buffer[Offset + 0x1F] & 0x40) != 0;
         set
         {
-            if (value) _buffer[Offset + 0x1E] |= 0x40;
-            else _buffer[Offset + 0x1E] &= 0xBF;
+            if (value) _buffer[Offset + 0x1F] |= 0x40;
+            else _buffer[Offset + 0x1F] &= 0xBF;
         }
+    }
+
+    /// <summary>GET_SHINY_VALUE: TID ^ SID ^ PID high ^ PID low.</summary>
+    private uint ShinyValue => (Otid >> 16) ^ (Otid & 0xFFFF) ^ (Pid >> 16) ^ (Pid & 0xFFFF);
+
+    /// <summary>MON_DATA_IS_SHINY (src/pokemon.c @e738033): <c>(shinyValue &lt;
+    /// GetCurrentShinyOdds()) ^ shinyModifier</c>. Boosted odds, the shiny charm and
+    /// forced shinies leave the PID as rolled and record the result in the
+    /// modifier, so both halves count. Setting it writes only the modifier, as
+    /// SetBoxMonData does; the PID (nature, gender, ability) is left alone.</summary>
+    public bool IsShiny
+    {
+        get => (ShinyValue < (uint)_shinyOdds) ^ ShinyModifier;
+        set => ShinyModifier = (ShinyValue < (uint)_shinyOdds) ^ value;
     }
 
     // ── Secure data, V19 and BX21 layouts ──
@@ -164,37 +197,37 @@ internal sealed class SoulGoldMon
 
     /// <summary>move1/2 live in word 3, move3/4 in word 4, both layouts, with
     /// evolution trackers in the gaps (left untouched by these accessors).</summary>
+    /// <summary>move1 and move2 share word 3 (an evolution tracker in each gap). V19 repeats
+    /// that in word 4; BX21 packs move3 and move4 back to back there, so move4 starts at bit 11.</summary>
     public int[] Moves
     {
-        get => [(int)(Read(3) & 0x7FF), (int)((Read(3) >> 16) & 0x7FF), (int)(Read(4) & 0x7FF), (int)((Read(4) >> 16) & 0x7FF)];
+        get => [.. Enumerable.Range(0, 4).Select(slot => (int)((Read(3 + slot / 2) >> MoveShift(slot)) & 0x7FF))];
         set
         {
-            for (var i = 0; i < 4; i++)
-                this[i] = value[i];
+            for (var slot = 0; slot < 4; slot++)
+            {
+                var (word, shift) = (3 + slot / 2, MoveShift(slot));
+                Write(word, Read(word) & ~(0x7FFu << shift), (uint)(value[slot] & 0x7FF) << shift, 0x7FFu << shift);
+            }
         }
     }
 
-    private int this[int slot]
+    private int MoveShift(int slot) => slot switch
     {
-        set
-        {
-            var word = 3 + slot / 2;
-            var shift = (slot % 2) * 16;
-            Write(word, Read(word) & ~(0x7FFu << shift), (uint)(value & 0x7FF) << shift, 0x7FFu << shift);
-        }
-    }
+        0 or 2 => 0,
+        3 when _era == StorageEra.Bx21 => 11,
+        _ => 16,
+    };
 
+    /// <summary>abilityNum:2 in word 4: bits 28-29 (V19, after the last met-location bit) or
+    /// 29-30 (BX21, before isEgg).</summary>
     public int AbilitySlot
     {
-        get => _era == StorageEra.Bx21 ? (int)((Read(5) >> 27) & 3) : (int)((Read(4) >> 27) & 3);
-        set
-        {
-            if (_era == StorageEra.Bx21)
-                Write(5, Read(5) & ~(3u << 27), (uint)(value & 3) << 27, 3u << 27);
-            else
-                Write(4, Read(4) & ~(3u << 27), (uint)(value & 3) << 27, 3u << 27);
-        }
+        get => (int)((Read(4) >> AbilityShift) & 3);
+        set => Write(4, Read(4) & ~(3u << AbilityShift), (uint)(value & 3) << AbilityShift, 3u << AbilityShift);
     }
+
+    private int AbilityShift => _era == StorageEra.Bx21 ? 29 : 28;
 
     public int Friendship
     {
@@ -220,56 +253,37 @@ internal sealed class SoulGoldMon
         }
     }
 
-    public int MetLocation
+    /// <summary>A 15-bit map section: the low byte, then seven high bits kept in the gaps of
+    /// other words (V19) or together at word 4's bit 22 (BX21).</summary>
+    public int MetLocation => _era == StorageEra.Bx21
+        ? (int)(((Read(2) >> 16) & 0xFF) | (((Read(4) >> 22) & 0x7F) << 8))
+        : (int)(_buffer[Secure + 0x25]
+            | (((Read(2) >> 10) & 1) << 8)
+            | (((Read(4) >> 11) & 0x1F) << 9)
+            | (((Read(4) >> 27) & 1) << 14));
+
+    /// <summary>metLevel:7, metGame:4, otGender:1. V19 packs them in that order in the u16 at
+    /// 0x26; BX21 keeps the level and the gender at the top of word 2 and the game in word 5.</summary>
+    public int MetLevel => _era == StorageEra.Bx21 ? (int)((Read(2) >> 24) & 0x7F) : MetWord & 0x7F;
+
+    public int MetGame => _era == StorageEra.Bx21 ? (int)(Read(5) >> 28) : (MetWord >> 7) & 0xF;
+
+    public int OtGender
     {
-        get => _era == StorageEra.Bx21 ? (int)((Read(2) >> 16) & 0xFF) : _buffer[Secure + 0x25];
+        get => _era == StorageEra.Bx21 ? (int)(Read(2) >> 31) : (MetWord >> 11) & 1;
         set
         {
             if (_era == StorageEra.Bx21)
-                Write(2, Read(2) & ~(0xFFu << 16), (uint)value << 16, 0xFF << 16);
+                Write(2, Read(2) & ~(1u << 31), (uint)(value & 1) << 31, 1u << 31);
             else
-                _buffer[Secure + 0x25] = (byte)value; // the met-location high bits stay as found
+                MetWord = (ushort)((MetWord & ~(1 << 11)) | ((value & 1) << 11));
         }
     }
-
-    /// <summary>metLevel:7 + metGame:4 + otGender:1, packed in one u16 (V19) or
-    /// the third word's top byte pair (BX21; metGame moves to word 5 there).</summary>
-    public int MetLevel => (MetWord >> 7) & 0x7F;
-
-    public int MetGame => _era == StorageEra.Bx21 ? (int)((Read(5) >> 28) & 0xF) : (MetWord >> 11) & 0xF;
-
-    public int OtGender => _era == StorageEra.Bx21 ? (int)((Read(2) >> 31) & 1) : (MetWord >> 15) & 1;
 
     private ushort MetWord
     {
-        get => _era == StorageEra.Bx21
-            ? (ushort)((Read(2) >> 24) & 0x7F)
-            : BinaryPrimitives.ReadUInt16LittleEndian(_buffer.AsSpan(Secure + 0x26));
-    }
-
-    public void SetMet(int metLevel, int? metGame = null, int? otGender = null)
-    {
-        if (_era == StorageEra.Bx21)
-        {
-            var word = Read(2) & ~(0x7Fu << 24);
-            word |= (uint)(metLevel & 0x7F) << 24;
-            if (otGender is { } gender)
-            {
-                word &= ~(1u << 31);
-                word |= (uint)(gender & 1) << 31;
-            }
-            Write(2, word, 0, 0);
-            if (metGame is { } game)
-                Write(5, Read(5) & ~(0xFu << 28), (uint)(game & 0xF) << 28, 0xFu << 28);
-            return;
-        }
-        var current = BinaryPrimitives.ReadUInt16LittleEndian(_buffer.AsSpan(Secure + 0x26));
-        current = (ushort)((current & ~0x7F) | (metLevel & 0x7F));
-        if (metGame is { } game2)
-            current = (ushort)((current & ~0x780) | ((game2 & 0xF) << 11));
-        if (otGender is { } gender2)
-            current = (ushort)((current & 0x7FFF) | ((gender2 & 1) << 15));
-        BinaryPrimitives.WriteUInt16LittleEndian(_buffer.AsSpan(Secure + 0x26), current);
+        get => BinaryPrimitives.ReadUInt16LittleEndian(_buffer.AsSpan(Secure + 0x26));
+        set => BinaryPrimitives.WriteUInt16LittleEndian(_buffer.AsSpan(Secure + 0x26), value);
     }
 
     /// <summary>IVs in app order (HP, Atk, Def, SpA, SpD, Spe); storage order is
@@ -313,8 +327,9 @@ internal sealed class SoulGoldMon
             {
                 for (var i = 0; i < 6; i++) raw[i] = _buffer[Secure + 0x18 + i];
             }
-            // Both stores keep the GBA order HP, Atk, Def, Spe, SpA, SpD.
-            return [raw[0], raw[1], raw[2], raw[5], raw[3], raw[4]];
+            // Both stores keep the GBA order HP, Atk, Def, Spe, SpA, SpD
+            // (hpEV, attackEV, defenseEV, speedEV, spAttackEV, spDefenseEV).
+            return [raw[0], raw[1], raw[2], raw[4], raw[5], raw[3]];
         }
         set
         {
@@ -322,9 +337,7 @@ internal sealed class SoulGoldMon
             var order = new[] { (uint)value[0], (uint)value[1], (uint)value[2], (uint)value[5], (uint)value[3], (uint)value[4] };
             if (_era == StorageEra.Bx21)
             {
-                var word6 = Read(6) & 0xFF00_0000u;
-                word6 |= order[0] | (order[1] << 8) | (order[2] << 16) | (order[3] << 24);
-                Write(6, word6, 0, 0);
+                Write(6, 0, order[0] | (order[1] << 8) | (order[2] << 16) | (order[3] << 24), 0xFFFF_FFFF);
                 Write(7, Read(7) & ~0xFFFFu, order[4] | (order[5] << 8), 0xFFFF);
                 return;
             }

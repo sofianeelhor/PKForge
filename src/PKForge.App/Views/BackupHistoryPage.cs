@@ -259,7 +259,7 @@ public sealed class BackupHistoryPage : ContentPage, IPadHandler
     {
         if (!_viewModel.CanRestore)
         {
-            await PadMenu.ShowAsync(_hostGrid, "Restore", "Connect to a save first - restoring writes into the connected save.", "OK");
+            await PadMenu.ShowAsync(_hostGrid, "Restore", "Open the save first.", "OK");
             return;
         }
 
@@ -272,7 +272,7 @@ public sealed class BackupHistoryPage : ContentPage, IPadHandler
 
         var confirmed = await PadMenu.ConfirmAsync(_hostGrid,
             "Restore this point?",
-            $"Put the save back as it was {RestorePoints.When(backup.CreatedUtc, DateTimeOffset.Now)}? The current state is kept too.",
+            $"Put the save back as it was {RestorePoints.When(backup.CreatedUtc, DateTimeOffset.Now)}?",
             "Restore");
         if (confirmed)
             await _viewModel.RestoreAsync(backup);
@@ -290,8 +290,7 @@ public sealed class BackupHistoryPage : ContentPage, IPadHandler
         var check = await _viewModel.CheckResurrectionAsync(backup);
         if (check is { IsSafe: true })
             return await PadMenu.ConfirmAsync(_hostGrid, "Restore this point?",
-                $"Put the save back as it was {RestorePoints.When(backup.CreatedUtc, DateTimeOffset.Now)}? " +
-                "No Pokémon that has left this save since then would come back. The current state is kept too.",
+                $"Put the save back as it was {RestorePoints.When(backup.CreatedUtc, DateTimeOffset.Now)}?",
                 "Restore");
 
         string message;

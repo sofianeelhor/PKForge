@@ -42,18 +42,18 @@ public static class EggEditor
             {
                 message = $"{egg.Species} egg. Hatches in {egg.HatchCounter} cycle{(egg.HatchCounter == 1 ? "" : "s")}, about {egg.StepsLeft:N0} steps. {legal}";
                 options.Add(new($"{Counter} · {egg.HatchCounter}/{egg.MaxHatchCounter}", IconPath: "calendar",
-                    Detail: $"Cycles left, {egg.MinHatchCounter} to {egg.MaxHatchCounter} for this species."));
-                options.Add(new(Moves, IconPath: "moves", Detail: "Level-up, egg and inherited moves; PKHeX checks the set."));
-                options.Add(new(Origin, IconPath: "map", Detail: "Where and when it was received; PKHeX can suggest."));
-                options.Add(new(HatchNow, IconPath: "egg", Accent: UiTokens.Green, Detail: "With the met place and date the game writes."));
+                    Detail: $"Cycles left, {egg.MinHatchCounter} to {egg.MaxHatchCounter}."));
+                options.Add(new(Moves, IconPath: "moves"));
+                options.Add(new(Origin, IconPath: "map", Detail: "Where and when it was received."));
+                options.Add(new(HatchNow, IconPath: "egg", Accent: UiTokens.Green));
             }
             else
             {
                 message = $"{egg.Species}. {legal}";
                 options.Add(egg.MakeEggRefusal is { } refusal
                     ? new(MakeEgg, IconPath: "egg", Detail: refusal)
-                    : new(MakeEgg, IconPath: "egg", Accent: UiTokens.Blueprint, Detail: "A fresh egg of its line, keeping nature and IVs where legal."));
-                options.Add(new(MetData, IconPath: "map", Detail: "Hatched from an egg, egg place and date, met data."));
+                    : new(MakeEgg, IconPath: "egg", Accent: UiTokens.Blueprint, Detail: "Keeps its nature and IVs where legal."));
+                options.Add(new(MetData, IconPath: "map"));
             }
 
             var choice = await EditorMenu.ShowAsync(host, Title, message, options.ToArray());
@@ -75,13 +75,13 @@ public static class EggEditor
             }
             else if (choice == HatchNow)
             {
-                if (await PadMenu.ConfirmAsync(host, "Hatch now?", $"The {egg.Species} egg hatches with the met place and date the game writes, and is registered in the Pokédex.", "Hatch"))
+                if (await PadMenu.ConfirmAsync(host, "Hatch now?", $"The {egg.Species} joins the Pokédex.", "Hatch"))
                     outcome = EggService.Hatch(session, box, slot);
             }
             else if (choice == MakeEgg)
             {
                 if (egg.MakeEggRefusal is { } refusal) await EditorMenu.ShowAsync(host, MakeEgg, refusal, "OK");
-                else if (await PadMenu.ConfirmAsync(host, "Turn into an egg?", $"{egg.Species} becomes a fresh egg of its line. Its level, moves, ribbons and history are gone. Restore points can undo it.", "Turn into an egg"))
+                else if (await PadMenu.ConfirmAsync(host, "Turn into an egg?", $"{egg.Species} loses its level, moves and ribbons. Restore points can undo it.", "Turn into an egg"))
                     outcome = EggService.MakeEgg(session, box, slot);
             }
 
@@ -103,7 +103,7 @@ public static class EggEditor
         {
             var options = moves.Select((move, i) => new PadOption($"Move {i + 1} · {(move == 0 ? "none" : names.GetValueOrDefault(move, $"#{move}"))}",
                 IconPath: "moves", Detail: choices.FirstOrDefault(c => c.Move == move)?.Source)).ToList();
-            options.Add(new(Apply, Accent: UiTokens.Green, Detail: "PKHeX checks that an egg can start with these."));
+            options.Add(new(Apply, Accent: UiTokens.Green));
             var choice = await EditorMenu.ShowAsync(host, Moves, null, options.ToArray());
             if (choice is null) return null;
             if (choice == Apply) return EggService.SetEggMoves(session, box, slot, moves);

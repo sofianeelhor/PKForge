@@ -26,9 +26,9 @@ public static class ResearchTasksEditor
             const string complete = "Complete research (level 10)";
             const string perfect = "Perfect: max every task";
             const string report = "Report progress";
-            if (!page.Complete) options.Add(new PadOption(complete, IconPath: "pokedex", Detail: "Raises tasks just enough for 100 points, then reports them."));
-            if (!page.Perfect) options.Add(new PadOption(perfect, IconPath: "selectall", Detail: "Every task you can set at its last threshold, every form obtained, then reported."));
-            if (page.Unreported > 0) options.Add(new PadOption(report, IconPath: "pokedex", Detail: $"{page.Unreported} task levels waiting for the professor."));
+            if (!page.Complete) options.Add(new PadOption(complete, IconPath: "pokedex", Detail: "Just enough for 100 points."));
+            if (!page.Perfect) options.Add(new PadOption(perfect, IconPath: "selectall", Detail: "Every task maxed, every form obtained."));
+            if (page.Unreported > 0) options.Add(new PadOption(report, IconPath: "pokedex", Detail: $"{page.Unreported} task levels to report."));
             options.Add(new PadOption("Close", IconPath: "close"));
 
             var status = $"Research level {page.Level}/10 · {page.Rate} pts" +
@@ -70,7 +70,7 @@ public static class ResearchTasksEditor
     public static async Task<bool> PerfectAllAsync(Grid host, BoxBrowserViewModel viewModel)
     {
         var confirm = await PadMenu.ShowAsync(host, "Perfect all research?",
-            "Every species' tasks go to their last threshold, every form is marked obtained, and it's all reported. Quest and Arceus tasks follow the story.",
+            "Quest and Arceus tasks still follow the story.",
             "Perfect all", "Cancel");
         if (confirm != "Perfect all") return false;
         return await WorldEventsMenu.WriteAsync(viewModel, s =>

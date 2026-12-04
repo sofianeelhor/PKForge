@@ -304,7 +304,7 @@ public sealed class PokeparkWidgetProvider : AppWidgetProvider
     private static RemoteViews Views(Context context, AppWidgetManager manager, int id, ParkWidgetSnapshot? snapshot,
         HomeWidgetSizeHint? layout, bool quick, Dictionary<string, SKBitmap?> sprites)
     {
-        var metrics = context.Resources!.DisplayMetrics!;
+        var metrics = ScreenMetrics.Of(context);
         var options = manager.GetAppWidgetOptions(id);
         // Portrait launchers lay it out at the min width by the max height, landscape ones at the
         // max width by the min height; a fresh widget may report none.

@@ -24,10 +24,25 @@ public sealed class CarryHand
     private int _landingSlot = -1;
     private int _landingBox;
 
+    /// <summary>The Pokémon in hand, or the last one there was.</summary>
+    public Domain.SlotSummary? Held { get; private set; }
+
+    /// <summary>The slot it was lifted from; null when that is not in a box the grid has shown since.</summary>
+    public (int Box, int Slot)? From { get; private set; }
+
+    /// <summary>Remembers what is in hand, and where it came from while that box is shown: a carry
+    /// the player cancels puts it back there.</summary>
+    public void Hold(Domain.SlotSummary held, int box, int? origin)
+    {
+        if (!_holding) From = null;
+        Held = held;
+        if (origin is { } slot) From = (box, slot);
+    }
+
     /// <summary>
     /// Follows the page's carry state: starts a pick-up from <paramref name="origin"/> when a
     /// carry begins; when it ends, lands the Pokémon it was holding on slot
-    /// <paramref name="cursorSlot"/> (<paramref name="cursor"/>). The landing spot and the
+    /// <paramref name="cursorSlot"/> (<paramref name="cursor"/>), where it was dropped or put back. The landing spot and the
     /// Pokémon are fixed at that moment: moving the cursor, or the save write that follows the
     /// drop refreshing the grid a moment later, changes neither. Turning to another
     /// <paramref name="box"/> mid-landing ends it, so no slot of that box is hidden.

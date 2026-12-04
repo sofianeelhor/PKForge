@@ -38,11 +38,11 @@ public static class SuperTrainingSaveEditor
             if (blocked) summary += Environment.NewLine + status;
             var options = new List<PadOption>
             {
-                new(Bags, Detail: "The bags waiting to be used, twelve at most."),
-                new(Records, Detail: "Each regimen's two best times and who set them."),
+                new(Bags, Detail: "Twelve at most."),
+                new(Records),
             };
             if (!blocked)
-                options.Add(new PadOption(UnlockAll, Detail: "Every regimen released in the game (never the distribution ones)."));
+                options.Add(new PadOption(UnlockAll, Detail: "Except the distribution ones."));
 
             var choice = await EditorMenu.ShowAsync(host, "Super Training", summary, options.ToArray());
             switch (choice)
@@ -66,7 +66,7 @@ public static class SuperTrainingSaveEditor
         while (true)
         {
             var bags = SuperTrainingService.Get(session).Bags.Where(b => b.Bag != 0).ToList();
-            var items = bags.Select(b => new PickItem(b.Slot, $"{b.Slot + 1:00} · {b.Name}", Detail: blocked ? null : "Tap to remove")).ToList();
+            var items = bags.Select(b => new PickItem(b.Slot, $"{b.Slot + 1:00} · {b.Name}")).ToList();
             if (!blocked && bags.Count < SuperTrainingService.BagSlots)
                 items.Insert(0, new PickItem(-1, AddBag));
             if (items.Count == 0)
@@ -103,7 +103,7 @@ public static class SuperTrainingSaveEditor
             const string clear = "Clear these records";
             var choice = await EditorMenu.ShowAsync(host, record.Stage,
                 $"Best: {Time(record.Time1)} by {record.Holder1}" + Environment.NewLine + $"Second: {Time(record.Time2)} by {record.Holder2}",
-                new PadOption(clear, Detail: "Both times and holders are wiped."));
+                new PadOption(clear));
             if (choice != clear) continue;
             if (!await WriteAsync(viewModel, slot, s => { SuperTrainingService.ClearRecord(s, record.Index); return $"{record.Stage}: records cleared."; }))
                 return false;

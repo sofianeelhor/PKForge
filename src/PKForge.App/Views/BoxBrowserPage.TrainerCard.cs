@@ -40,6 +40,7 @@ public sealed partial class BoxBrowserPage
         private int _cursor;
         private int _scroll;
         private bool _busy;
+        private readonly RowTouchScroller _touchScroll;
 
         public TrainerCardScreen(BoxBrowserPage page, ISaveEngineSession session, bool readOnly)
         {
@@ -48,6 +49,11 @@ public sealed partial class BoxBrowserPage
             _readOnly = readOnly;
             _canvas.PaintSurface += PaintGuard.Wrap("The trainer card", OnPaint);
             _canvas.Touch += OnTouch;
+            // A long card drags and flings a line at a time; taps still pick and change lines.
+            _touchScroll = new RowTouchScroller(_canvas.Dispatcher, () => _scroll, row => { _scroll = row; _canvas.InvalidateSurface(); },
+                () => _lines.Count - (_hits?.VisibleLines ?? _lines.Count),
+                () => RowPitch(_hits?.Lines ?? []), at => _hits is { } h && RowBounds(h.Lines).Contains(at),
+                slop: 10 * (float)Math.Max(1, DeviceDisplay.Current.MainDisplayInfo.Density));
             var footer = DsChrome.Footer(
                 ("A", readOnly ? "Read" : "Change", () => OnPadButton(PadButton.A)),
                 ("B", "Close", () => OnPadButton(PadButton.B)));
@@ -96,17 +102,17 @@ public sealed partial class BoxBrowserPage
             var lines = new List<CardLine>
             {
                 new("Name", trainer.Name, "A types a new name.", () => EditNameAsync(trainer)),
-                new("Trainer", trainer.Gender == 1 ? "♀ Girl" : "♂ Boy", "A switches between boy and girl.",
+                new("Trainer", trainer.Gender == 1 ? "♀ Girl" : "♂ Boy", "",
                     () => WriteTrainerAsync(trainer with { Gender = trainer.Gender == 1 ? 0 : 1 }, "Trainer switched.")),
                 new("ID No.", trainer.TID.ToString("00000", Inv), "A types a new ID, 0 to 65535.",
                     () => EditNumberAsync("ID No.", trainer.TID, 65535, v => WriteTrainerAsync(trainer with { TID = v }, $"ID No. set to {v:00000}."))),
-                new("Secret ID", trainer.SID.ToString("00000", Inv), "A types a new secret ID, 0 to 65535. It decides which Pokémon are shiny for this trainer.",
+                new("Secret ID", trainer.SID.ToString("00000", Inv), "0 to 65535. It decides which Pokémon are shiny for this trainer.",
                     () => EditNumberAsync("Secret ID", trainer.SID, 65535, v => WriteTrainerAsync(trainer with { SID = v }, $"Secret ID set to {v:00000}."))),
-                new("Money", trainer.Money.ToString("N0", Inv), "A types an amount, up to 9,999,999.",
+                new("Money", trainer.Money.ToString("N0", Inv), "Up to 9,999,999.",
                     () => EditNumberAsync("Money", (int)Math.Min(trainer.Money, int.MaxValue), 9_999_999, v => WriteTrainerAsync(trainer with { Money = (uint)v }, $"Money set to {v.ToString("N0", Inv)}."))),
             };
             if (stats.SupportsPlayTime)
-                lines.Add(new("Play time", $"{stats.PlayTimeHours}:{stats.PlayTimeMinutes:00}", "A types hours and minutes, like 12:30.", () => EditPlayTimeAsync(stats)));
+                lines.Add(new("Play time", $"{stats.PlayTimeHours}:{stats.PlayTimeMinutes:00}", "Hours and minutes, like 12:30.", () => EditPlayTimeAsync(stats)));
             // The card's extras (badges, rival, dates) are read from PKHeX's own save; a ROM hack's
             // session has none of that, and its card keeps the lines above.
             _details = _session is Engine.SaveEngineSession ? Engine.TrainerCardService.Get(_session) : null;
@@ -116,17 +122,17 @@ public sealed partial class BoxBrowserPage
                 {
                     var earned = details.Badges.Where(b => b.Obtained).Select(b => b.Name).ToList();
                     lines.Add(new("Badges", $"{details.BadgeCount} of {details.Badges.Count}",
-                        earned.Count == 0 ? "No badge yet. A picks which ones the trainer has." : $"{string.Join(", ", earned)}. A picks which ones the trainer has.",
+                        earned.Count == 0 ? "No badge yet." : $"{string.Join(", ", earned)}",
                         () => EditBadgesAsync(details)));
                 }
                 if (details.SupportsRivalName)
                     lines.Add(new("Rival", details.RivalName ?? "", "A types the rival's name.", () => EditRivalAsync(details)));
                 foreach (var (label, field) in new[] { ("Adventure started", details.StartDate), ("Hall of Fame", details.HallOfFameDate), ("Last saved", details.LastSaved) })
                     if (field.Supported && field.Value is { } when)
-                        lines.Add(new(label, when.ToString(field.HasTime ? "yyyy-MM-dd HH:mm" : "yyyy-MM-dd", Inv), "As the game keeps it.", null));
+                        lines.Add(new(label, when.ToString(field.HasTime ? "yyyy-MM-dd HH:mm" : "yyyy-MM-dd", Inv), "", null));
             }
             foreach (var currency in CurrenciesOf(stats))
-                lines.Add(new(currency.Name, currency.Value.ToString("N0", Inv), $"A types an amount, up to {currency.Max.ToString("N0", Inv)}.",
+                lines.Add(new(currency.Name, currency.Value.ToString("N0", Inv), $"Up to {currency.Max.ToString("N0", Inv)}.",
                     () => EditNumberAsync(currency.Name, currency.Value, currency.Max, v => WriteStatsAsync(currency.Edit(v), $"{currency.Name} set to {v.ToString("N0", Inv)}."))));
             _lines = lines;
             _cursor = Math.Clamp(_cursor, 0, _lines.Count - 1);
@@ -147,11 +153,11 @@ public sealed partial class BoxBrowserPage
             {
                 var options = new List<PadOption>
                 {
-                    new("All badges", IconPath: "check", Detail: "Every badge of the game."),
+                    new("All badges", IconPath: "check"),
                     new("No badges", IconPath: "clear"),
                 };
                 options.AddRange(details.Badges.Select((b, i) => new PadOption($"{(owned[i] ? "✓" : "·")} {b.Name}", IconPath: "ribbons", Detail: b.Region)));
-                var choice = await PadMenu.ShowAsync(_page._hostGrid, "Badges", $"{owned.Count(o => o)} of {owned.Length}. Pick one to give or take it.", options.ToArray());
+                var choice = await PadMenu.ShowAsync(_page._hostGrid, "Badges", $"{owned.Count(o => o)} of {owned.Length}", options.ToArray());
                 if (choice is null) return;
                 if (choice == "All badges") Array.Fill(owned, true);
                 else if (choice == "No badges") Array.Fill(owned, false);
@@ -272,6 +278,7 @@ public sealed partial class BoxBrowserPage
         {
             if (_lines.Count == 0) return;
             _cursor = Math.Clamp(index, 0, _lines.Count - 1);
+            _touchScroll.Stop();
             var visible = Visible;
             if (_cursor < _scroll) _scroll = _cursor;
             else if (_cursor >= _scroll + visible) _scroll = _cursor - visible + 1;
@@ -297,16 +304,29 @@ public sealed partial class BoxBrowserPage
         private void OnTouch(object? sender, SKTouchEventArgs args)
         {
             args.Handled = true;
-            if (args.ActionType != SKTouchAction.Released || _hits is not { } hits) return;
+            if (_hits is not { } hits || _touchScroll.Handle(args.ActionType, args.Location) is not { } at) return;
             foreach (var (index, rect) in hits.Lines)
             {
-                if (!rect.Contains(args.Location)) continue;
+                if (!rect.Contains(at)) continue;
                 // A tap picks the line; a second tap on it changes it.
                 if (index == _cursor) Change();
                 else Move(index);
                 return;
             }
         }
+
+        /// <summary>The rows' area on screen, where a drag scrolls them.</summary>
+        private static SKRect RowBounds(IReadOnlyList<(int Index, SKRect Rect)> rows)
+        {
+            if (rows.Count == 0) return SKRect.Empty;
+            var bounds = rows[0].Rect;
+            foreach (var (_, rect) in rows) bounds.Union(rect);
+            return bounds;
+        }
+
+        /// <summary>One row's pitch on screen, from two painted rows (one row's height when only one shows).</summary>
+        private static float RowPitch(IReadOnlyList<(int Index, SKRect Rect)> rows) =>
+            rows.Count == 0 ? 1 : rows.Count == 1 ? rows[0].Rect.Height : (rows[^1].Rect.Top - rows[0].Rect.Top) / (rows[^1].Index - rows[0].Index);
 
         public bool OnPadButton(PadButton button)
         {

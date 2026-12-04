@@ -351,7 +351,7 @@ public sealed class DsCard : Grid
         });
         View iconView = _iconCanvas;
         if (asset is not null)
-            iconView = PksmIcons.Icon(asset, 36, PksmIcons.White);
+            iconView = PksmIcons.Icon(asset, 36, PksmIcons.Ink);
 
         _label = new Label
         {
@@ -424,7 +424,7 @@ public static class DsChrome
                 new BoxView { Color = UiTokens.ShellEdge, HeightRequest = 2, VerticalOptions = LayoutOptions.End, InputTransparent = true },
                 new Label
                 {
-                    Text = title, FontFamily = PixelFont, FontSize = 16, TextColor = UiTokens.Bright, VerticalTextAlignment = TextAlignment.Center,
+                    Text = title, FontFamily = PixelFont, FontSize = 16, TextColor = UiTokens.OnVoidBright, VerticalTextAlignment = TextAlignment.Center,
                     HorizontalOptions = LayoutOptions.Center, HorizontalTextAlignment = TextAlignment.Center,
                 },
             },
@@ -465,15 +465,42 @@ public static class DsChrome
     public static View Footer(params (string Button, string Label, Action? OnTap)[] hints)
         => Kit.HintBar(hints);
 
-    /// <summary>The logo's navy/cobalt grid behind every global menu body.</summary>
-    public static SKCanvasView GridBackground()
+    /// <summary>
+    /// The logo's navy/cobalt grid behind every global menu body. With <paramref name="scene"/>
+    /// (the main pages: Home, the boxes, the Bank) a color scheme's own pixel scene replaces it;
+    /// screens full of panels keep the quiet grid, so the scene never shows in pieces.
+    /// </summary>
+    public static SKCanvasView GridBackground(bool scene = false)
     {
         var view = new SKCanvasView { InputTransparent = true };
         view.PaintSurface += PaintGuard.Wrap("DsKit view", (_, a) =>
         {
             var c = a.Surface.Canvas;
-            PksmPaint.LogoGrid(c, new SKRect(0, 0, a.Info.Width, a.Info.Height));
+            var page = new SKRect(0, 0, a.Info.Width, a.Info.Height);
+            if (scene && ThemeArt(ColorTheme.Current.BackdropIn(BackdropMonth())) is { } art) PksmPaint.Backdrop(c, page, art, ColorTheme.Current.Sky);
+            else PksmPaint.LogoGrid(c, page);
         });
         return view;
+    }
+
+    /// <summary>The month a seasonal backdrop is painted for: the device's.</summary>
+    private static int BackdropMonth() => DateTime.Now.Month;
+
+    private static readonly Dictionary<string, SKImage?> ThemeArtCache = new();
+
+    /// <summary>A color scheme's pixel art (ui/theme/{name}.png), loaded once; null for no name.</summary>
+    public static SKImage? ThemeArt(string? name)
+    {
+        if (name is null) return null;
+        if (ThemeArtCache.TryGetValue(name, out var image)) return image;
+        try
+        {
+            using var stream = FileSystem.OpenAppPackageFileAsync($"ui/theme/{name}.png").GetAwaiter().GetResult();
+            using var bitmap = SKBitmap.Decode(stream);
+            image = bitmap is null ? null : SKImage.FromBitmap(bitmap);
+        }
+        catch (Exception error) when (error is IOException or FileNotFoundException) { image = null; }
+        ThemeArtCache[name] = image;
+        return image;
     }
 }

@@ -43,7 +43,7 @@ public sealed class MonSummaryService(IGameDataService data, IMonInfoService inf
         var personality = rng is null ? (uint?)null : generation >= 6 && rng.EncryptionConstant is { } ec ? ec : rng.Pid;
         var potential = Try(() => session.GetPotential(box, slot));
         var ribbons = Try(() => session.GetRibbons(box, slot)) ?? [];
-        var owned = ribbons.Where(r => r.Value > 0).ToList();
+        var owned = ribbons.Where(r => r.Value > 0 && !r.IsReadOnly).ToList(); // Gen 3's derived totals would count twice
         var pokerus = Try(() => session.GetPokerus(box, slot));
         var cosmetics = Try(() => session.GetCosmetics(box, slot));
         var isEgg = met?.IsEgg ?? session.Snapshot.Slots.Any(s => s.Box == box && s.Slot == slot && s.IsEgg);
@@ -87,6 +87,8 @@ public sealed class MonSummaryService(IGameDataService data, IMonInfoService inf
             // The MOVES page marks each move legal / not legal with the engine's reason.
             MoveVerdicts = legal is null || entity is null ? null : Try(() => LegalityAssistService.GetMoveLegality(entity)),
             HistoryKey = entity is not null && PokemonHistoryService.Covers(entity) ? PokemonHistoryService.Soul(entity) : null,
+            // Matchups, tier, speed and coverage; null on ROM hacks and the Legends games.
+            Battle = isEgg ? null : Try(() => StrategyService.Describe(session, box, slot)),
         };
     }
 

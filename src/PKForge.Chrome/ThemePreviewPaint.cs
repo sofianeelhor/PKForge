@@ -16,10 +16,13 @@ public static class ThemePreviewPaint
         c.Save();
         c.ClipRoundRect(new SKRoundRect(r, 4 * u), antialias: true);
 
-        // The page: the deck with the logo's grid lines.
+        // The page: the deck with the logo's grid lines. A theme with its own scene shows its
+        // plain night sky here (the scene would only peek through in slivers); the picker wears
+        // the scene in miniature beside the name instead.
         using (var page = Fill(t.Deck)) c.DrawRect(r, page);
-        using (var line = new SKPaint { Color = t.Grid.WithAlpha(0x70), StrokeWidth = Math.Max(1, 0.6f * u) })
+        if (t.Backdrop is null)
         {
+            using var line = new SKPaint { Color = t.Grid.WithAlpha(0x70), StrokeWidth = Math.Max(1, 0.6f * u) };
             for (var x = r.Left + 5 * u; x < r.Right; x += 7 * u) c.DrawLine(x, r.Top, x, r.Bottom, line);
             for (var y = r.Top + 5 * u; y < r.Bottom; y += 7 * u) c.DrawLine(r.Left, y, r.Right, y, line);
         }

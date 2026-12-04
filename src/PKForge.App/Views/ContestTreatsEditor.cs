@@ -37,8 +37,8 @@ public static class ContestTreatsEditor
             var treats = TreatCaseService.GetTreats(session);
             var options = treats.Select(t => new PadOption(Label(t), Detail: Flavors(t, poffins)))
                 .Append(new PadOption(FillAll, IconPath: "fill",
-                    Detail: poffins ? "Every slot becomes a level-max poffin." : "Every slot becomes a Gold Pokéblock at full strength."))
-                .Append(new PadOption(DeleteAll, IconPath: "clear", Detail: "Every treat is thrown away."))
+                    Detail: poffins ? "With max level poffins." : "With Gold Pokéblocks."))
+                .Append(new PadOption(DeleteAll, IconPath: "clear"))
                 .ToArray();
             var message = $"{treats.Count} of {TreatCaseService.Capacity(session)} slots used. Pick one to throw it away.";
             var choice = await EditorMenu.ShowAsync(host, title, message, options);
@@ -48,7 +48,7 @@ public static class ContestTreatsEditor
             {
                 var filling = choice == FillAll;
                 if (!await PadMenu.ConfirmAsync(host, filling ? "Fill the case?" : "Empty the case?",
-                        filling ? "Every slot is overwritten. Restore points can undo it." : "Every treat is deleted. Restore points can undo it.",
+                        "Restore points can undo it.",
                         filling ? "Fill" : "Empty"))
                     continue;
                 var saved = await viewModel.RunMutationAsync(s =>

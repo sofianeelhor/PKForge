@@ -250,6 +250,193 @@ public sealed class QuetzalTests
         Assert.IsType<QuetzalEngineSession>(explicitSession);
     }
 
+    /// <summary>Any sample under .local-testdata, by its path there (null when absent).</summary>
+    private static byte[]? TestData(string relative)
+    {
+        var directory = new DirectoryInfo(AppContext.BaseDirectory);
+        while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "PKForge.sln")))
+            directory = directory.Parent;
+        var path = directory is null ? null : Path.Combine(directory.FullName, ".local-testdata", relative);
+        return path is not null && File.Exists(path) ? File.ReadAllBytes(path) : null;
+    }
+
+    private const string IssueSave = "issues/quetzal-pc/PokemonQuetzalEnglishAlpha9v1.srm";
+    private const string ArchiveSave = "romhacks/quetzal-bills.sav";
+    private const string Batch = "romhacks/batch-2026-11-12/loose/";
+
+    /// <summary>The 3.2.0 report: one Pokémon in the PC, at box 1 slot 1, where all three
+    /// record strides read the same bytes. The PC used to stay hidden as ambiguous.</summary>
+    [Fact]
+    public void ASinglePokemonAtTheStartOfThePcIsShown()
+    {
+        var bytes = TestData(IssueSave);
+        if (bytes is null) return;
+        using var session = new QuetzalEngineSession(bytes);
+        Assert.True(session.BoxFormatDetected);
+        Assert.Equal(21, session.BoxRecordSize); // the layout whose writes every stride shares
+        Assert.Equal(67, session.BoxCount);
+        Assert.True(session.BoxNatureIsPacked);
+        Assert.Equal("BOX1", session.GetBoxName(0));
+
+        var zigzagoon = session.ReadEntity(0, 0);
+        Assert.False(zigzagoon.IsEmpty);
+        Assert.Equal(263, zigzagoon.Species);
+        Assert.Equal("Zigzagoon", zigzagoon.Nickname);
+        Assert.Equal(2, zigzagoon.Level);
+        Assert.Equal(23, zigzagoon.Nature);
+        Assert.Equal(1, session.Snapshot.Slots.Count(s => s.Box >= 0 && s.Species is > 0));
+        Assert.Equal(704, session.ReadEntity(-1, 0).Species);
+    }
+
+    /// <summary>The archive save's newest slot was rewritten by a later build that stores
+    /// nature x 5: eight records read a nature above 24 the old way, which hid the whole PC.
+    /// Every record's nature must match the one the backup slot (the older build) keeps.</summary>
+    [Fact]
+    public void PackedNaturesMatchTheOlderBuildsBackupSlot()
+    {
+        var bytes = TestData(ArchiveSave);
+        if (bytes is null || bytes.Length != 0x20000) return;
+        using var session = new QuetzalEngineSession(bytes);
+        Assert.True(session.BoxFormatDetected);
+        Assert.Equal(21, session.BoxRecordSize);
+        Assert.Equal(67, session.BoxCount);
+        Assert.True(session.BoxNatureIsPacked);
+        Assert.Equal(448, session.Snapshot.Slots.Count(s => s.Box >= 0 && s.Species is > 0));
+
+        // The backup slot (the first half here) as its own save: the older, plain encoding.
+        var older = bytes.ToArray();
+        for (var sector = 0; sector < 16; sector++)
+            older.AsSpan(0x10000 + sector * 0x1000 + 0xFF8, 4).Clear(); // break the newest slot's signature
+        using var backup = new QuetzalEngineSession(older);
+        Assert.True(backup.BoxFormatDetected);
+        Assert.False(backup.BoxNatureIsPacked);
+
+        var compared = 0;
+        for (var box = 0; box < session.BoxCount; box++)
+        for (var slot = 0; slot < session.BoxSlotCount; slot++)
+        {
+            var now = session.ReadEntity(box, slot);
+            var then = backup.ReadEntity(box, slot);
+            if (now.IsEmpty || then.IsEmpty) continue;
+            Assert.Equal(then.Species, now.Species);
+            Assert.Equal(then.Nature, now.Nature);
+            Assert.Equal(then.Gender, now.Gender);
+            Assert.Equal(then.IVs, now.IVs);
+            compared++;
+        }
+        Assert.Equal(447, compared);
+        Assert.Equal((124, 17), (session.ReadEntity(0, 0).Species, session.ReadEntity(0, 0).Nature));
+    }
+
+    [Fact]
+    public void EveryQuetzalSampleShowsItsPc()
+    {
+        (string File, int Size, int Boxes, bool Packed, int Pokemon)[] samples =
+        [
+            ("romhacks/quetzal-9.1.sav", 31, 45, true, 23),
+            (Batch + "Pokemon Quetzal 9.1.sav", 31, 45, true, 23),
+            (Batch + "PokemonQuetzalEnglishAlpha9v0.sav", 31, 45, false, 4),
+            // An empty PC: no record tells the strides apart, so the safe 21-byte layout shows it.
+            (Batch + "PokemonQuetzalSpanishAlpha9v0.sav", 21, 67, false, 0),
+            (IssueSave, 21, 67, true, 1),
+        ];
+        foreach (var (file, size, boxes, packed, pokemon) in samples)
+        {
+            var bytes = TestData(file);
+            if (bytes is null) continue;
+            using var session = new QuetzalEngineSession(bytes);
+            Assert.True(session.BoxFormatDetected, file);
+            Assert.Equal(size, session.BoxRecordSize);
+            Assert.Equal(boxes, session.BoxCount);
+            Assert.Equal(packed, session.BoxNatureIsPacked);
+            Assert.Equal(pokemon, session.Snapshot.Slots.Count(s => s.Box >= 0 && s.Species is > 0));
+            Assert.True(bytes.SequenceEqual(session.Serialize().ToArray()), file);
+        }
+    }
+
+    /// <summary>The 21-byte fallback applies only while every stride reads the same records:
+    /// a second Pokémon (box 1 slot 2 of the 31-byte layout) already tells them apart.</summary>
+    [Fact]
+    public void TwoPokemonAreEnoughToTellTheStridesApart()
+    {
+        var bytes = TestData("romhacks/quetzal-9.1.sav");
+        if (bytes is null) return;
+        Assert.True(QuetzalFormat.TryGetNewestSlot(bytes, out var sections));
+        Assert.Equal(31, QuetzalFormat.DetectBoxFormat(bytes, sections)?.RecordSize);
+
+        // Clear every record but the first two: the 21-byte stride then reads the first
+        // record's nickname as a Pokémon and fails, the 38-byte one reads garbage at 38.
+        var copy = bytes.ToArray();
+        var blank = new byte[QuetzalFormat.PcLength - QuetzalFormat.RecordsOffset - 2 * 31];
+        QuetzalFormat.WritePc(copy, sections, QuetzalFormat.RecordsOffset + 2 * 31, blank);
+        Assert.Equal(31, QuetzalFormat.DetectBoxFormat(copy, sections)?.RecordSize);
+    }
+
+    [Fact]
+    public void BoxEditsOnTheIssueSaveSurviveAReopen()
+    {
+        var bytes = TestData(IssueSave);
+        if (bytes is null) return;
+
+        byte[] edited;
+        using (var session = new QuetzalEngineSession(bytes))
+        {
+            session.ApplyEdit(0, 0, new EntityEdit(Level: 30, Nature: 3, HeldItem: 13, Move2: 100));
+            edited = session.Serialize().ToArray();
+        }
+        Assert.Equal(bytes.Length, edited.Length);
+        // Only the record's own 21 bytes (and the touched sectors' checksums) change; the
+        // bytes a 31- or 38-byte layout would read past them stay as the game left them.
+        Assert.True(QuetzalFormat.TryGetNewestSlot(bytes, out var sections));
+        var before = new byte[QuetzalFormat.PcLength];
+        var after = new byte[QuetzalFormat.PcLength];
+        QuetzalFormat.ReadPc(bytes, sections, 0, before);
+        QuetzalFormat.ReadPc(edited, sections, 0, after);
+        for (var i = 0; i < before.Length; i++)
+            if (before[i] != after[i])
+                Assert.InRange(i, QuetzalFormat.RecordsOffset, QuetzalFormat.RecordsOffset + 20);
+
+        using var reopened = new QuetzalEngineSession(edited);
+        Assert.Equal(21, reopened.BoxRecordSize);
+        var mon = reopened.ReadEntity(0, 0);
+        Assert.Equal(263, mon.Species);
+        Assert.Equal(30, mon.Level);
+        Assert.Equal(3, mon.Nature);
+        Assert.Equal(13, mon.HeldItem);
+        Assert.Equal(100, mon.Move2);
+        Assert.Equal(1, reopened.Snapshot.Slots.Count(s => s.Box >= 0 && s.Species is > 0));
+    }
+
+    /// <summary>A nature edit in the packed encoding writes nature x 5 and leaves the
+    /// neighbouring bits (female, the flag at bit 165, the ability) untouched.</summary>
+    [Fact]
+    public void PackedNatureEditsKeepTheNeighbouringBits()
+    {
+        var bytes = TestData("romhacks/quetzal-9.1.sav");
+        if (bytes is null) return;
+
+        byte[] edited;
+        int gender, ability;
+        using (var session = new QuetzalEngineSession(bytes))
+        {
+            Assert.True(session.BoxNatureIsPacked);
+            var before = session.ReadEntity(0, 1);
+            Assert.Equal(10, before.Nature);
+            (gender, ability) = (before.Gender, before.Ability);
+            session.ApplyEdit(0, 1, new EntityEdit(Nature: 24));
+            edited = session.Serialize().ToArray();
+        }
+
+        using var reopened = new QuetzalEngineSession(edited);
+        var mon = reopened.ReadEntity(0, 1);
+        Assert.Equal(24, mon.Nature);
+        Assert.Equal(gender, mon.Gender);
+        Assert.Equal(ability, mon.Ability);
+        Assert.Equal(406, mon.Species);
+        Assert.True(mon.IsShiny);
+        Assert.Equal(23, reopened.Snapshot.Slots.Count(s => s.Box >= 0 && s.Species is > 0));
+    }
+
     [Fact]
     public void OutOfRangeEditsAreRefused()
     {

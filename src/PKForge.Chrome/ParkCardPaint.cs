@@ -90,7 +90,7 @@ public static class ParkCardPaint
         SKRect.Create(r.Right - 28f * unit - 199f * unit, r.Bottom - 50f * unit, 199f * unit, 36f * unit);
 
     /// <summary>The "Find in its box" link, left of the leave link, for touch.</summary>
-    // Under the action buttons, beside the leave link: further left it ran into the FRIENDS row (QA 2026-11-12).
+    // Under the action buttons, beside the leave link: further left it ran into the FRIENDS row.
     public static SKRect FindRect(SKRect r, float unit) =>
         SKRect.Create(r.Right - 28f * unit - 406f * unit, r.Bottom - 50f * unit, 199f * unit, 36f * unit);
 

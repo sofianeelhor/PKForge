@@ -7,7 +7,7 @@ namespace PKForge.Chrome;
 /// The storage box in the designer's art direction: a dark well on the blue lattice, a
 /// slanted box banner between two chevrons, Pokémon standing on each row's ground line, and a
 /// cursor made of a light pool under the Pokémon and a pixel pointer above it.
-/// Sizes are given in design pixels (the 1920×1080 mockup) and scaled by a unit.
+/// Sizes are given in design pixels (the 1920×1080 design) and scaled by a unit.
 /// </summary>
 public static class StoragePaint
 {
@@ -20,7 +20,7 @@ public static class StoragePaint
     public static SKColor BannerTop => T.BannerTop;
     public static SKColor BannerBottom => T.BannerBottom;
 
-    /// <summary>A mockup cell: 160×134 design pixels.</summary>
+    /// <summary>A cell: 160×134 design pixels.</summary>
     public const float DesignCellWidth = 160f;
     public const float DesignCellHeight = 134f;
 
@@ -190,6 +190,18 @@ public static class StoragePaint
         }
     }
 
+    /// <summary>
+    /// The well of a box that wears a flat colour: that colour, quiet, in the scheme's own well. On a
+    /// light scheme the palette's deep colours would only grey the paper, so their bright shade tints it.
+    /// </summary>
+    public static SKColor BoxTint(SKColor tone)
+    {
+        if (!ColorTheme.Current.Light) return PksmPaint.Mix(tone, Well, 0.7f);
+        var gain = 255f / Math.Max((byte)1, Math.Max(tone.Red, Math.Max(tone.Green, tone.Blue)));
+        var bright = new SKColor((byte)(tone.Red * gain), (byte)(tone.Green * gain), (byte)(tone.Blue * gain));
+        return PksmPaint.Mix(bright, Well, 0.8f);
+    }
+
     /// <summary>The average colour of an image, sampled on a coarse grid.</summary>
     public static SKColor AverageColor(SKBitmap bitmap)
     {
@@ -301,7 +313,8 @@ public static class StoragePaint
         c.DrawRoundRect(pill, 22f * unit, 22f * unit, fill);
         using var rim = Stroke(Pksm.LogoVoid, 3f * unit);
         c.DrawRoundRect(pill, 22f * unit, 22f * unit, rim);
-        PksmPaint.CenterText(c, text, pill.MidX, pill.MidY, font, Pksm.LogoVoid, SKColors.Transparent, SKTextAlign.Center);
+        // The light theme's deep green takes pale ink.
+        PksmPaint.CenterText(c, text, pill.MidX, pill.MidY, font, Pksm.OnDark(Pksm.LogoVoid), SKColors.Transparent, SKTextAlign.Center);
     }
 
     /// <summary>How far the selected Pokémon is lifted off the ground.</summary>

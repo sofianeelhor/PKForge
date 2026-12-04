@@ -4,7 +4,7 @@ namespace PKForge.Domain;
 /// How the destination pickers (Send to a game, the Item Bank's game picker, the transfer sheet)
 /// list the saves on the shelf. A backup copy the player put back on Home (<see cref="DetectedSave.IsCopy"/>,
 /// see <see cref="SaveNoise"/>) used to stand under the very same name as its live save, and a
-/// Bank → Platinum send landed in <c>ROMs/nds/backup/</c> (QA 2026-11-12). Live saves now always
+/// Bank → Platinum send landed in <c>ROMs/nds/backup/</c>. Live saves now always
 /// come first, a copy says so right after the game's name (where no truncation hides it), and
 /// its folder and date go on the line underneath.
 /// </summary>

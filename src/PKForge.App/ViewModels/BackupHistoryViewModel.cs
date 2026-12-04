@@ -99,7 +99,7 @@ public partial class BackupHistoryViewModel : ObservableObject
 
     private string Summary()
     {
-        if (_all.Count == 0) return "No restore points yet. One is made automatically before every write.";
+        if (_all.Count == 0) return "No restore points yet. PKForge makes one before every change.";
         var scope = CanRestore ? "of this save" : "in all. Open a save to restore one";
         var filter = Filters[FilterIndex];
         var shown = filter.Kind is null && !filter.PinnedOnly ? "" : $" Showing {filter.Label}: {Backups.Count}.";
@@ -134,7 +134,7 @@ public partial class BackupHistoryViewModel : ObservableObject
             await ReloadAsync(keepStatus: true);
             Report(row.Pinned
                 ? "Unpinned."
-                : "Pinned: kept until you unpin it.");
+                : "Pinned.");
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
@@ -170,7 +170,7 @@ public partial class BackupHistoryViewModel : ObservableObject
         var session = _sessions.Current;
         if (session is null)
         {
-            Status = "Open the save first, then restore it here.";
+            Status = "Open the save first.";
             return;
         }
 

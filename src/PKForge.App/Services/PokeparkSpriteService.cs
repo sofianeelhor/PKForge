@@ -161,22 +161,34 @@ public sealed class PokeparkSpriteService
         lock (_gate) return key is not null && _sheets.TryGetValue(key, out var sheet) ? sheet?.ShadowSize : null;
     }
 
-    /// <summary>A 40×40 portrait for an emotion (Normal, Happy, Sad, Angry, Surprised, Sigh…),
-    /// or the Normal one while that emotion loads or if the species has none.</summary>
+    /// <summary>
+    /// A 40×40 portrait for an emotion (Normal, Happy, Sad, Angry, Surprised, Sigh…), or the Normal
+    /// one while that emotion loads or if the species has none. A shiny shows its shiny portrait, and
+    /// the usual colours only when PMDCollab has no shiny portrait of it.
+    /// </summary>
     public SKBitmap? GetPortrait(int species, int form, bool shiny, string emotion = "Normal")
     {
-        // Portraits are shared by the shiny: few shiny portraits exist upstream.
-        if (ParkSprites.PortraitKey(species, form) is not { } key) return null;
         lock (_gate)
         {
-            foreach (var wanted in emotion == "Normal" ? ["Normal"] : new[] { emotion, "Normal" })
+            if (shiny && ParkSprites.PortraitKey(species, form, shiny: true) is { } shinyKey)
             {
-                var id = key + "/" + wanted;
-                if (_portraits.TryGetValue(id, out var portrait)) { if (portrait is not null) return portrait; continue; }
-                if (_portraitLoads.Add(id)) _ = LoadPortraitAsync(key, wanted, id);
+                // Its Normal portrait tells whether it was drawn at all: the other emotions are asked for only then.
+                var (known, normal) = Portrait(shinyKey, "Normal");
+                if (!known) return null; // never the wrong colours first
+                if (normal is not null) return (emotion == "Normal" ? null : Portrait(shinyKey, emotion).Portrait) ?? normal;
             }
-            return null;
+            if (ParkSprites.PortraitKey(species, form, shiny: false) is not { } key) return null;
+            return (emotion == "Normal" ? null : Portrait(key, emotion).Portrait) ?? Portrait(key, "Normal").Portrait;
         }
+    }
+
+    /// <summary>A loaded portrait, or the start of its load; null once known when there is none. Inside the gate.</summary>
+    private (bool Known, SKBitmap? Portrait) Portrait(string key, string emotion)
+    {
+        var id = key + "/" + emotion;
+        if (_portraits.TryGetValue(id, out var portrait)) return (true, portrait);
+        if (_portraitLoads.Add(id)) _ = LoadPortraitAsync(key, emotion, id);
+        return (false, null);
     }
 
     /// <summary>Loads the species' animation list, Walk and Idle. Callback may run off the UI thread.</summary>

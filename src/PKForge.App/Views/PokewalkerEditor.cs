@@ -108,9 +108,9 @@ public sealed class PokewalkerEditor : IPadHandler
     {
         switch (_cursor)
         {
-            case PokewalkerPaint.StepsItem: return "The steps the Pokéwalker has counted. A sets them.";
-            case PokewalkerPaint.WattsItem: return "The watts stored on the Pokéwalker. A sets them.";
-            case PokewalkerPaint.UnlockAllItem: return "A opens every course your game's language has.";
+            case PokewalkerPaint.StepsItem: return "";
+            case PokewalkerPaint.WattsItem: return "";
+            case PokewalkerPaint.UnlockAllItem: return "Every course your game's language has.";
         }
         var course = _state.Courses[_cursor - PokewalkerPaint.FirstCourseItem];
         var catches = course.Encounters.Count > 0 ? string.Join(", ", course.Encounters) : "No catches listed";
@@ -217,7 +217,7 @@ public sealed class PokewalkerEditor : IPadHandler
                 }
                 case PokewalkerPaint.UnlockAllItem:
                     await WriteAsync(s =>
-                        $"{PokewalkerService.UnlockAll(s).Courses.Count(c => c.Unlocked)} courses open (every course your game's language has).");
+                        $"{PokewalkerService.UnlockAll(s).Courses.Count(c => c.Unlocked)} courses open.");
                     break;
                 default:
                 {

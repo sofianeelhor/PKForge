@@ -9,6 +9,7 @@ public sealed class App : Application
     {
         Suspended?.Invoke();
         Music?.PauseForBackground();
+        Services.GameSound.PauseForBackground();
         base.OnSleep();
     }
 
@@ -26,6 +27,7 @@ public sealed class App : Application
     {
         base.OnResume();
         Music?.ResumeFromBackground();
+        Services.GameSound.ResumeFromBackground();
         Resumed?.Invoke();
     }
 
@@ -65,11 +67,16 @@ public sealed class App : Application
 #endif
     }
 
+    /// <summary>The Home in use: the next one takes its place.</summary>
+    private static WeakReference<Views.HomePage>? _home;
+
     private static NavigationPage CreateRoot(IServiceProvider services)
     {
         Trace("resolving HomePage");
         var homeWatch = System.Diagnostics.Stopwatch.StartNew();
+        if (_home?.TryGetTarget(out var closed) == true) closed.Retire();
         var page = services.GetRequiredService<Views.HomePage>();
+        _home = new(page);
         Services.PerfTrace.Log("start.home-resolve", homeWatch);
         Trace("HomePage resolved");
         return new NavigationPage(page)

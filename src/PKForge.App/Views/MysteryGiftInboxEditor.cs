@@ -31,12 +31,12 @@ public static class MysteryGiftInboxEditor
             if (MysteryGiftSlotService.Load(session) is not { } album) return;
             var items = new List<PickItem>
             {
-                new(AddFromDatabase, "Add a card from the event database", IconPath: "events", Detail: "Cards made for this game"),
+                new(AddFromDatabase, "Add a card from the event database", IconPath: "events"),
                 new(AddFromFile, "Add a card from a file", IconPath: "import", Detail: ".pgt .pcd .wc4 .pgf .wc6 .wc7 and full variants"),
             };
             if (album.FlagMax > 0)
                 items.Add(new(ReceivedFlags, $"Received flags · {album.ReceivedFlags.Count}", IconPath: "journal",
-                    Detail: "Card numbers the game counts as already received"));
+                    Detail: "Gifts the game counts as received"));
             items.AddRange(album.Slots.Select(slot => new PickItem(slot.Index, SlotName(slot),
                 Detail: slot.IsEmpty ? null : SlotDetail(data, slot)) { Muted = slot.IsEmpty }));
 
@@ -68,11 +68,11 @@ public static class MysteryGiftInboxEditor
         var state = slot.Used ? "Already collected" : "Waiting for the delivery person";
         var message = $"{SlotDetail(data, slot)}\n{slot.Format} · slot {slot.Index + 1}\n{state}";
         if (slot.CardId > 0 && slot.CardId < album.FlagMax)
-            message += flagged ? "\nCard number flagged as received." : "\nCard number not flagged as received.";
+            message += flagged ? "\nReceived." : "\nNot received yet.";
         var choice = await EditorMenu.ShowAsync(host, slot.Title, message, [.. options]);
         if (choice == Delete)
         {
-            if (await EditorMenu.ShowAsync(host, "Delete card?", $"{slot.Title} leaves slot {slot.Index + 1}. Restore points can undo it.", "Delete", "Cancel") == "Delete")
+            if (await EditorMenu.ShowAsync(host, "Delete card?", $"{slot.Title}. Restore points can undo it.", "Delete", "Cancel") == "Delete")
                 await WriteAsync(host, viewModel, s => MysteryGiftSlotService.Delete(s, slot.Index));
         }
         else if (choice is MarkReceived or Unmark)
@@ -91,7 +91,7 @@ public static class MysteryGiftInboxEditor
                     "No card number is flagged as received. Open a stored card to flag its number.", "OK");
                 return;
             }
-            var items = album.ReceivedFlags.Select(id => new PickItem(id, $"Card #{id:0000}", Detail: "Pick to allow receiving it again")).ToArray();
+            var items = album.ReceivedFlags.Select(id => new PickItem(id, $"Card #{id:0000}", Detail: "Pick one to receive it again")).ToArray();
             var picked = await PickerMenu.ShowAsync(host, $"Received flags · {items.Length}", items);
             if (picked is null) return;
             await WriteAsync(host, viewModel, s => MysteryGiftSlotService.SetReceivedFlag(s, picked.Id, false));
@@ -164,7 +164,7 @@ public static class MysteryGiftInboxEditor
         }
         var what = check.CardId > 0 ? $"Card #{check.CardId:0000} · {check.Format}" : check.Format;
         var where = replace is { } r ? $"It replaces the card in slot {r + 1}." : $"It goes into slot {check.FreeSlot!.Value + 1}.";
-        if (await EditorMenu.ShowAsync(host, check.Title, $"{what}\n{where}\nRestore points can undo it.", "Add", "Cancel") != "Add")
+        if (await EditorMenu.ShowAsync(host, check.Title, $"{what}\n{where}", "Add", "Cancel") != "Add")
             return;
         await WriteAsync(host, viewModel, s => MysteryGiftSlotService.Write(s, bytes, fileName, replace));
     }
@@ -233,7 +233,7 @@ public static class MysteryGiftInboxEditor
                 : "Non-Pokémon gift or record";
             var state = card.IsReceivedRecord ? "History entry" : card.GiftUsed ? "Gift used" : "Gift unused";
             await EditorMenu.ShowAsync(host, card.Title,
-                $"{kind}\n{CardNumber(card)} · {card.Type}\n{contents}\n{state}\n\nThis game's gift store is read-only in PKForge.", "Back");
+                $"{kind}\n{CardNumber(card)} · {card.Type}\n{contents}\n{state}\n\nThis game's gifts are read-only.", "Back");
         }
     }
 

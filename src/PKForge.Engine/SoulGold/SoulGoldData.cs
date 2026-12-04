@@ -201,16 +201,20 @@ internal sealed class SoulGoldData
         return stats;
     }
 
-    /// <summary>Nature multiplier for stat 1..5 (Atk/Def/SpA/SpD/Spe): 110 on the
-    /// nature's raised stat (nature/5), 90 on its lowered one (nature%5).</summary>
+    /// <summary>Nature multiplier for app stat 1..5 (Atk/Def/SpA/SpD/Spe): 110 on the
+    /// nature's raised stat (nature/5), 90 on its lowered one (nature%5). Natures
+    /// index the GBA stat order (Atk, Def, Spe, SpA, SpD), not the app's.</summary>
     private static int NatureStatMultiplier(int nature, int stat)
     {
-        var raised = nature / 5;
-        var lowered = nature % 5;
-        if (raised == lowered || (raised != stat - 1 && lowered != stat - 1))
+        var raised = NatureStatToAppIndex[nature / 5];
+        var lowered = NatureStatToAppIndex[nature % 5];
+        if (raised == lowered || (raised != stat && lowered != stat))
             return 100;
-        return raised == stat - 1 ? 110 : 90;
+        return raised == stat ? 110 : 90;
     }
+
+    /// <summary>GBA nature stat (Atk, Def, Spe, SpA, SpD) → app stat index.</summary>
+    private static readonly int[] NatureStatToAppIndex = [1, 2, 5, 3, 4];
 
     public static int GenderOf(uint pid, int ratio) => ratio switch
     {

@@ -988,9 +988,12 @@ public partial class BoxBrowserViewModel : ObservableObject, IBoxPager
             }
             // Show the move at once: the grid would otherwise keep the old slots until the
             // write below returns, the Pokémon drawn in both places and then gone from one.
-            foreach (var (box, slot) in packed ? [] : new[] { (source.Box, source.Slot), (target.Box, target.Slot) })
+            // What each of the two held goes to the other: an Egg stays one, with its own art.
+            var before = _slots.Where(x => (x.Box, x.Slot) == source || (x.Box, x.Slot) == target).ToArray();
+            foreach (var (box, slot) in packed ? [] : new[] { source, target })
             {
                 var updated = engineSession.ReadEntity(box, slot);
+                var moved = updated.IsEmpty ? null : before.FirstOrDefault(x => (x.Box, x.Slot) != (box, slot) && x.Species == updated.Species);
                 var index = Array.FindIndex(_slots, x => x.Box == box && x.Slot == slot);
                 if (index >= 0)
                     _slots[index] = _slots[index] with
@@ -1000,6 +1003,8 @@ public partial class BoxBrowserViewModel : ObservableObject, IBoxPager
                         IsShiny = updated.IsShiny,
                         Form = updated.Form,
                         HeldItem = updated.IsEmpty ? 0 : updated.HeldItem,
+                        Traits = moved?.Traits ?? updated.Traits,
+                        IsEgg = moved?.IsEgg ?? false,
                     };
             }
             OnPropertyChanged(nameof(VisibleSlots));

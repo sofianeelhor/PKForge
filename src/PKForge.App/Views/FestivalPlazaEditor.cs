@@ -39,15 +39,15 @@ public static class FestivalPlazaEditor
                 $"{Fc(info.Coins)} FC now · {Fc(info.CoinsUsed)} spent · {Fc(info.CoinsCollected)} collected" + Environment.NewLine +
                 $"Rewards {received}/{info.Rewards.Count} · phrases {info.PhrasesUnlocked}/{info.PhraseCount}";
             var blocked = HardcoreMode.Blocks(Action, out var status);
-            var options = new List<PadOption> { new(Facilities, Detail: "The seven facilities: kind, level and colour.") };
+            var options = new List<PadOption> { new(Facilities) };
             if (blocked)
                 summary += Environment.NewLine + status;
             else
             {
-                options.Add(new PadOption(SetCoins, Detail: "Coins to spend; the collected total follows."));
-                options.Add(new PadOption(SetRank, Detail: "Plaza rank, 1 to 999."));
-                options.Add(new PadOption(AllRewards, Detail: "Marks every rank reward as received."));
-                options.Add(new PadOption(AllPhrases, Detail: "Every phrase the tent can teach."));
+                options.Add(new PadOption(SetCoins));
+                options.Add(new PadOption(SetRank, Detail: "1 to 999."));
+                options.Add(new PadOption(AllRewards));
+                options.Add(new PadOption(AllPhrases));
             }
 
             var choice = await EditorMenu.ShowAsync(host, "Festival Plaza", summary, options.ToArray());

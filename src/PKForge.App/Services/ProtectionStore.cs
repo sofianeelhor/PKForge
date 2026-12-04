@@ -45,6 +45,36 @@ public sealed class ProtectionStore
     public bool CanRelease(string documentId, int box, int slot, uint pid) =>
         !IsMonLocked(documentId, box, slot, pid);
 
+    /// <summary>The Pokémon locked in these boxes (slot and identity), whether or not still there.</summary>
+    public IReadOnlyList<(int Box, int Slot, uint Pid)> LockedMonsIn(string documentId, IReadOnlyCollection<int> boxes) =>
+        [.. Load(documentId).LockedMons.Where(m => boxes.Contains(m.Box)).Select(m => (m.Box, m.Slot, m.Pid))];
+
+    /// <summary>
+    /// The save's boxes changed places: the locks follow their box. A Pokémon that left its box
+    /// on the way (a deleted box's) is looked up again with <paramref name="find"/>, given its
+    /// identity; its lock ends when it is nowhere.
+    /// </summary>
+    public void Remap(string documentId, Domain.BankBoxRemap remap, IReadOnlyCollection<int>? emptied = null,
+        Func<uint, (int Box, int Slot)?>? find = null)
+    {
+        var doc = Load(documentId);
+        if (doc.LockedBoxes.Count == 0 && doc.LockedMons.Count == 0) return;
+        var boxes = doc.LockedBoxes.Select(box => remap.Map(box)).OfType<int>().ToHashSet();
+        var mons = new List<LockedMon>();
+        foreach (var mon in doc.LockedMons)
+        {
+            if (mon.Box < 0) mons.Add(mon); // the party stays where it is
+            else if (emptied?.Contains(mon.Box) == true)
+            {
+                if (find?.Invoke(mon.Pid) is { } at) mons.Add(mon with { Box = at.Box, Slot = at.Slot });
+            }
+            else if (remap.Map(mon.Box) is { } box) mons.Add(mon with { Box = box });
+        }
+        var moved = new DocumentProtection(boxes, mons);
+        _cache[documentId] = moved;
+        Save(documentId, moved);
+    }
+
     private DocumentProtection Load(string documentId)
     {
         if (_cache.TryGetValue(documentId, out var cached)) return cached;

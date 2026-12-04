@@ -11,7 +11,7 @@ namespace PKForge.Engine.RadicalRed;
 /// everything else verbatim; identical layout to Unbound's compact mon).
 ///
 /// Layout verified against CFRU include/pokemon.h + include/new/pokemon_storage_system.h
-/// and the owner's champion save (Terapagos: species 1370, IV word 0xBFFFFFFF,
+/// and a real champion save (Terapagos: species 1370, IV word 0xBFFFFFFF,
 /// champion+obedient ribbon bits in the single u32 at 0x4C, level 85, 308/308 HP at
 /// 0x54/0x56). All edits patch the backing buffer in place; unknown bytes (the ribbon
 /// word, contest stats, status) are never touched.

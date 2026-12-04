@@ -22,11 +22,11 @@ public static class LegalityAssistUi
     {
         if (!session.SupportsLegalityAnalysis)
         {
-            await EditorMenu.ShowAsync(host, "Suggest", "This game has no offline legality tables, so there is nothing to suggest.", "OK");
+            await EditorMenu.ShowAsync(host, "Suggest", "PKForge can't check legality in this game.", "OK");
             return false;
         }
 
-        var overlay = LoadingOverlay.Show(host, "Suggesting…", "Checking the legal options offline.");
+        var overlay = LoadingOverlay.Show(host, "Suggesting…");
         LegalityFixPreview preview;
         try { preview = await Task.Run(() => Assist.Preview(session, box, slot, fix)); }
         catch (Exception error) when (error is ArgumentException or InvalidOperationException or NotSupportedException)
@@ -52,7 +52,7 @@ public static class LegalityAssistUi
         var choice = await EditorMenu.ShowAsync(host, preview.Title, Describe(preview),
             new PadOption(applyLabel, Glyph: preview.Safe ? "●" : "!", Accent: preview.Safe ? UiTokens.Green : UiTokens.Warn,
                 Detail: preview.Outcome),
-            new PadOption("Cancel", Detail: "Nothing is changed"));
+            new PadOption("Cancel"));
         if (choice != applyLabel) return false;
 
         var outcome = Assist.Apply(session, preview);
@@ -120,7 +120,7 @@ public static class LegalityReportEditor
             var fixable = report.Fixes.Count;
             if (!report.Valid && fixable > 0)
                 options.Add(new PadOption(FixAll, Glyph: "●", Accent: UiTokens.Green,
-                    Detail: $"Combines the {fixable} suggestion(s) below, keeping only steps that remove problems"));
+                    Detail: $"Applies the {fixable} suggestion(s) below"));
             foreach (var group in report.Groups)
                 options.Add(GroupOption(group));
 

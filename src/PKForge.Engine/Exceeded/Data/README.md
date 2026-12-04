@@ -2,12 +2,10 @@
 
 Emerald Exceeded has no public source. A search of PokéCommunity, GitHub, Project Pokémon and
 the PKHeX plugins found no repository, save editor or format document. The format below was
-reverse-engineered from the two local samples:
+reverse-engineered from two real saves, which are not part of the repository:
 
-- `romhacks/batch-2026-11-12/saves/saves/Pokemon - Emerald Exceeded.sav`: OT "Mia", 6 party
-  and 26 boxed Pokémon. This is the newer build.
-- `romhacks/batch-2026-11-12/saves/saves/Pokemon - Exceeded.sav`: OT "Leaf", 6 party and
-  197 boxed Pokémon. This is an older build.
+- the newer build: 6 party and 26 boxed Pokémon;
+- an older build: 6 party and 197 boxed Pokémon.
 
 The engine has no table of its own. It reads species, moves, items and growth rates through
 the shared expansion pack (`../../Expansion/Data/expansion.json`, rh-hideout
@@ -45,7 +43,7 @@ over all 235 records for any 16-bit sum or XOR that matches a field found only c
 | 0x08 | nickname, 10 bytes, Gen 3 charset | high | names read as species names, `0xFF`-terminated |
 | 0x12 | language | high | 2 (English) on 235/235 |
 | 0x13 | retail flags (`hasSpecies`) | high | 2 on 235/235 |
-| 0x14 | OT name, 7 bytes | high | "Mia" / "Leaf" |
+| 0x14 | OT name, 7 bytes | high | the trainer's name on both saves |
 | 0x1B | markings | medium | 0 on 235/235 |
 | 0x1C | species `u16`, expansion raw id | high (≤905 both builds; all ids in the newer build) | nickname = species name on 175/175 shared-range records; newer build 32/32 including forms (976 Galarian Rapidash, 1023 Pichu, 1104 Kyurem, 1312 Dachsbun, 1325 Ceruledge, 1387 Iron Thorns) |
 | 0x1E | held item `u16`, expansion ids | medium | Power Belt on Pichu. Bag pockets hold coherent expansion-ordered runs: balls 1-26, treasures 136-204, plates/drives/memories/mega stones 251-332 |

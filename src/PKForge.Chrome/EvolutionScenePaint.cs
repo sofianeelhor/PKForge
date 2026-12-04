@@ -104,10 +104,12 @@ public static class EvolutionScenePaint
     public const int FramesPerSecond = 30;
     /// <summary>The whole scene: 3 s, the last second on the new Pokémon and its line.</summary>
     public const int Length = 90;
+    /// <summary>With its sound: the line stays until the fanfare ends.</summary>
+    public const int LengthWithSound = 163;
     /// <summary>The art canvas's height on a landscape screen (×5 on a 1080 p screen).</summary>
     public const int ArtHeight = 216;
 
-    private const int BandHeight = 136;
+    internal const int BandHeight = 136;
     private const int ChargeAt = 4;
     private const int FlickerAt = 16;
     private const int FlashAt = 52;
@@ -147,6 +149,15 @@ public static class EvolutionScenePaint
     public static int ScaleFor(int pixelWidth, int pixelHeight) =>
         Math.Max(1, Math.Min((int)MathF.Round(pixelHeight / (float)ArtHeight), pixelWidth / 240));
 
+    /// <summary>The stage's band and the line's plate under it, on an art canvas this size.</summary>
+    internal static (SKRectI Band, SKRectI Plate) Layout(int width, int height)
+    {
+        var top = Math.Max(2, (height - (BandHeight + 6 + 22)) / 2 + 4);
+        var band = new SKRectI(0, top, width, top + BandHeight);
+        var plateWidth = Math.Min(width - 16, 280);
+        return (band, new SKRectI((width - plateWidth) / 2, band.Bottom + 6, (width + plateWidth) / 2, band.Bottom + 28));
+    }
+
     /// <summary>
     /// Draws frame <paramref name="tick"/> on an art canvas <paramref name="width"/> × <paramref name="height"/>
     /// art pixels. <paramref name="letters"/> is the line's length. Returns where the line goes once
@@ -157,10 +168,8 @@ public static class EvolutionScenePaint
     {
         if (tick < 0) return null;
         var p = Palette.Current();
-        var top = Math.Max(2, (height - (BandHeight + 6 + 22)) / 2 + 4);
-        var band = new SKRectI(0, top, width, top + BandHeight);
-        var plateWidth = Math.Min(width - 16, 280);
-        var plate = new SKRectI((width - plateWidth) / 2, band.Bottom + 6, (width + plateWidth) / 2, band.Bottom + 28);
+        var (band, plate) = Layout(width, height);
+        var top = band.Top;
         var fx = width / 2;
         var feet = top + 114;
 
@@ -243,17 +252,20 @@ public static class EvolutionScenePaint
     /// <summary>
     /// Writes the line's first <see cref="EvolutionCaption.Shown"/> letters on its plate, on the
     /// screen canvas (device pixels) where art pixel (0, 0) is at <paramref name="origin"/>. The
-    /// pixel font is drawn at a whole multiple of its own size, so it stays crisp.
+    /// pixel font is drawn at a whole multiple of its own size (<paramref name="letterStep"/>, else
+    /// one set from the art's scale), so it stays crisp.
     /// </summary>
-    public static void Caption(SKCanvas c, EvolutionCaption caption, SKPoint origin, int scale, string line, SKTypeface face)
+    public static void Caption(SKCanvas c, EvolutionCaption caption, SKPoint origin, int scale, string line, SKTypeface face,
+        int? letterStep = null)
     {
         if (caption.Shown <= 0) return;
         var room = (caption.Plate.Width - 8) * scale;
         // A step under the art's own scale (×4 letters on ×5 art): the line reads as a caption, not a headline.
-        var step = scale >= 4 ? scale - 1 : scale;
+        var step = letterStep ?? (scale >= 4 ? scale - 1 : scale);
         using var font = new SKFont(face, 12 * step) { Edging = SKFontEdging.Alias };
         while (step > 1 && font.MeasureFallback(line) > room) font.Size = 12 * --step;
-        using var ink = new SKPaint { Color = SKColors.White, IsAntialias = false };
+        // A light theme's plate is pale: its own ink, not white.
+        using var ink = new SKPaint { Color = ColorTheme.Current.Light ? Pksm.Ink : SKColors.White, IsAntialias = false };
         font.GetFontMetrics(out var m);
         var full = MathF.Min(room, font.MeasureFallback(line));
         var x = MathF.Round(origin.X + caption.Plate.MidX * scale - full / 2);
@@ -261,7 +273,7 @@ public static class EvolutionScenePaint
         c.DrawTextFallback(line[..Math.Min(line.Length, caption.Shown)], x, y, SKTextAlign.Left, font, ink);
     }
 
-    private static void Band(SKCanvas c, int width, int height, SKRectI band, Palette p, int tick, SKColor? fill, SKPaint dot)
+    internal static void Band(SKCanvas c, int width, int height, SKRectI band, Palette p, int tick, SKColor? fill, SKPaint dot)
     {
         // The screen dims, and the band opens from its middle in four steps.
         dot.Color = p.Void.WithAlpha(200);
@@ -284,7 +296,7 @@ public static class EvolutionScenePaint
     }
 
     /// <summary>The base the Pokémon stands on: a flat oval in two tones with a light top edge, row by row.</summary>
-    private static void Base(SKCanvas c, int cx, int cy, int rx, int ry, Palette p, SKPaint dot, SKColor? lit = null)
+    internal static void Base(SKCanvas c, int cx, int cy, int rx, int ry, Palette p, SKPaint dot, SKColor? lit = null)
     {
         for (var y = -ry; y <= ry; y++)
         {
@@ -300,7 +312,7 @@ public static class EvolutionScenePaint
         c.DrawRect(cx - rx + 4, cy - ry + 1, rx * 2 - 8, 1, dot);
     }
 
-    private static void Plate(SKCanvas c, SKRectI b, Palette p, SKPaint dot)
+    internal static void Plate(SKCanvas c, SKRectI b, Palette p, SKPaint dot)
     {
         dot.Color = p.Void;
         c.DrawRect(b.Left, b.Top, b.Width, b.Height, dot);
@@ -318,7 +330,7 @@ public static class EvolutionScenePaint
     }
 
     /// <summary>A plus-shaped twinkle that shrinks to a dot.</summary>
-    private static void Sparkle(SKCanvas c, int x, int y, int age, Palette p, SKPaint dot)
+    internal static void Sparkle(SKCanvas c, int x, int y, int age, Palette p, SKPaint dot)
     {
         if (age is < 0 or > 8) return;
         dot.Color = age < 3 ? SKColors.White : age < 6 ? p.Pale : p.Cyan;
@@ -329,7 +341,7 @@ public static class EvolutionScenePaint
         c.DrawRect(x, y - arm, 1, arm * 2 + 1, dot);
     }
 
-    private static uint Hash(int x)
+    internal static uint Hash(int x)
     {
         var h = (uint)x * 2654435761u;
         h ^= h >> 15;

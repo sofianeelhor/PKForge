@@ -8,10 +8,18 @@ public sealed record SlotLegality(
 
 /// <summary>The identity facts a clone shares. The games' RNG makes exact EC+PID
 /// collisions effectively impossible, so an identical pair is a duplicate (Gen 6+);
-/// older formats store no EC and fall back to PID + trainer identity.</summary>
+/// older formats store no EC and fall back to PID + trainer identity. Gen 1/2 store no PID
+/// at all (it reads 0 for every Pokémon): <paramref name="GameBoyKey"/> carries what a copy
+/// of one shares instead (species, level, DVs, name), so different Pokémon of one trainer are
+/// never taken for clones.</summary>
 public sealed record MonFingerprint(
     uint Pid, uint? EncryptionConstant, string OriginalTrainer, int Tid,
-    string SlotLabel, string DisplayName);
+    string SlotLabel, string DisplayName, string? GameBoyKey = null)
+{
+    /// <summary>The <see cref="GameBoyKey"/> of a Gen 1/2 Pokémon.</summary>
+    public static string GameBoy(int species, int level, IReadOnlyList<int> dvs, string name) =>
+        $"{species}:{level}:{string.Join('.', dvs)}:{name}";
+}
 
 /// <summary>A set of slots holding the same fingerprint, with which key kind matched.</summary>
 public sealed record CloneGroup(string KeyKind, IReadOnlyList<MonFingerprint> Members);
@@ -23,7 +31,9 @@ public static class CollectionAudit
     /// constant, otherwise (PID, OT, TID). Mons group only when the whole key matches.</summary>
     public static string CloneKey(MonFingerprint mon) => mon.EncryptionConstant is { } ec
         ? $"ec:{ec:X8}:{mon.Pid:X8}"
-        : $"pid:{mon.Pid:X8}:{mon.OriginalTrainer}:{mon.Tid}";
+        : mon.GameBoyKey is { } gb
+            ? $"gb:{gb}:{mon.OriginalTrainer}:{mon.Tid}"
+            : $"pid:{mon.Pid:X8}:{mon.OriginalTrainer}:{mon.Tid}";
 
     /// <summary>Groups the collection into clone sets (fingerprints held by two or more
     /// slots). Distinct fingerprints are not a finding and are left out.</summary>
@@ -32,7 +42,8 @@ public static class CollectionAudit
             .GroupBy(entry => entry.Key, StringComparer.Ordinal)
             .Where(group => group.Skip(1).Any())
             .Select(group => new CloneGroup(
-                group.First().Mon.EncryptionConstant is not null ? "EC + PID" : "PID + OT + TID",
+                group.First().Mon.EncryptionConstant is not null ? "EC + PID"
+                    : group.First().Mon.GameBoyKey is not null ? "DVs + OT + TID" : "PID + OT + TID",
                 group.Select(entry => entry.Mon).ToList()))
             .ToList();
 }
@@ -76,7 +87,7 @@ public sealed record RibbonAlbumEntry(
 /// <summary>Merges the format's ribbon inventory with the engine's per-species legal
 /// maxima into album tiles. A ribbon is obtainable when its legal maximum exceeds the
 /// current value; ribbons missing from the legal map can never be earned by this
-/// Pokémon and stay dimmed.</summary>
+/// Pokémon and stay dimmed. Read-only totals get no tile.</summary>
 public static class RibbonAlbum
 {
     public static IReadOnlyList<RibbonAlbumEntry> Build(
@@ -85,6 +96,8 @@ public static class RibbonAlbum
         var entries = new List<RibbonAlbumEntry>(ribbons.Count);
         foreach (var ribbon in ribbons)
         {
+            // A derived total (Gen 3's memory counts) is not a ribbon of its own: no tile.
+            if (ribbon.IsReadOnly) continue;
             var legal = legalMaxima.TryGetValue(ribbon.Id, out var max) ? max : 0;
             entries.Add(new RibbonAlbumEntry(
                 ribbon.Id, ribbon.Name, ribbon.Value, ribbon.MaxValue, ribbon.IsMark,

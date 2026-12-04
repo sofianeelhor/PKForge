@@ -28,6 +28,8 @@ public sealed class PokeparkCareStore
         var merged = Load().ToDictionary(c => c.Id);
         foreach (var care in residents) merged[care.Id] = care;
         Preferences.Default.Set(Key, JsonSerializer.Serialize(merged.Values.ToArray(), JsonOptions));
+        // The achievements keep each resident's highest hearts.
+        AchievementService.Current?.RecordBonds(merged.Values);
     }
 
     public void Remove(string id) =>

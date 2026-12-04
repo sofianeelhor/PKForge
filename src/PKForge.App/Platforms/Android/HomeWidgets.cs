@@ -121,6 +121,25 @@ public static class HomeWidgetStore
     public static WalkerDayCount? WalkerDay => Read<WalkerDayCount>("walker-day.json");
     public static void Save(WalkerDayCount count) => Write("walker-day.json", count);
 
+    private static readonly Lock DayLock = new();
+
+    /// <summary>
+    /// Today's pedometer steps with a new <paramref name="reading"/> counted (<see cref="WalkerWidget.Today"/>),
+    /// kept in <c>walker-day.json</c>. Read, counted and written as one step, so the step service and
+    /// a widget refresh never undo each other's reading.
+    /// </summary>
+    public static long CountToday(long reading)
+    {
+        lock (DayLock)
+        {
+            var (count, steps) = WalkerWidget.Today(WalkerDay, reading, DateOnly.FromDateTime(DateTime.Now), WalkerSteps.Boot);
+            Save(count);
+            return steps;
+        }
+    }
+
+    /// <summary>Today's pedometer steps as last counted; 0 when nothing was counted today.</summary>
+    public static long Today => WalkerDay?.StepsOn(DateOnly.FromDateTime(DateTime.Now)) ?? 0;
     /// <summary>The egg widget's save: the one picked in the menu, or the last one opened.</summary>
     public static EggWidgetSnapshot? EggSnapshot(HomeWidgetSettings settings)
     {
@@ -150,10 +169,12 @@ public static class HomeWidgetStore
 }
 
 /// <summary>
-/// Paints and refreshes the Pocket Pokéwalker, Partner and egg widgets. Battery: no service and no
-/// alarm of PKForge's own; the launcher asks every 30 minutes (updatePeriodMillis) and PKForge
-/// pushes a picture when it changes the data. The step counter is read once per update, only when
-/// the player allowed it. Nothing here writes a save, or the Pokéwalker's walk file.
+/// Paints and refreshes the Pocket Pokéwalker, Partner and egg widgets. Battery: no alarm of
+/// PKForge's own; the launcher asks every 30 minutes (updatePeriodMillis) and PKForge pushes a
+/// picture when it changes the data. During a walk counted with the app closed, the step service
+/// (<see cref="WalkerStepService"/>) also pushes the Pokéwalker's, at most every few minutes, with
+/// the reading it just had. Otherwise the step counter is read once per update, only when the player
+/// allowed it. Nothing here writes a save, or the Pokéwalker's walk file.
 /// </summary>
 public static class HomeWidgets
 {
@@ -277,7 +298,7 @@ public static class HomeWidgets
         await gate.WaitAsync().ConfigureAwait(false);
         try
         {
-            var metrics = context.Resources!.DisplayMetrics!;
+            var metrics = ScreenMetrics.Of(context);
             // Hosts that photograph the widget (Cocoon) keep whatever it shows: one complete still
             // picture, the next frame on each update, unless the host is known to play the frames.
             var animate = WidgetHost.Animates(context);
@@ -437,7 +458,7 @@ public static class HomeWidgets
         {
             case HomeWidgetKind.Walker:
             {
-                var view = await WalkerViewAsync(live && fetch).ConfigureAwait(false);
+                var view = await WalkerViewAsync(live).ConfigureAwait(false);
                 if (neutralIfEmpty && !view.Walking) return Neutral();
                 var sprite = view.Walking ? await WalkerSpriteAsync(view, live, fetch).ConfigureAwait(false) : null;
                 using var shell = WalkerShell(context);
@@ -446,6 +467,7 @@ public static class HomeWidgets
                 var words = view.Walking
                     ? $"Pokéwalker. {view.Name} on {view.CourseName}. {EggWidget.Num(view.TodaySteps)} steps today, {EggWidget.Num(view.Watts)} watts."
                     : $"Pokéwalker. Nobody on a walk. {EggWidget.Num(view.Watts)} watts.";
+                words += WalkerRules.StepSourceProblem(view.Steps) is { } problem ? " " + problem : "";
                 return new WidgetPicture(frames, 800, words + (settings.WalkerAlert && view.Alert ? " A search is ready." : ""));
             }
             case HomeWidgetKind.Partner:
@@ -516,26 +538,17 @@ public static class HomeWidgets
         {
             state = new();
         }
+        // The same checks and the same counting code as the Pokéwalker screen (WalkerRules.Count).
+        var source = WalkerSteps.Source;
         long? reading = null;
-        if (live && WalkerSteps.HasSensor && StepPermission())
-            reading = await WalkerSteps.ReadAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false);
-        var today = DateOnly.FromDateTime(DateTime.Now);
-        long? pedometerToday = null;
-        if (reading is { } now)
-        {
-            var (count, steps) = WalkerWidget.Today(HomeWidgetStore.WalkerDay, now, today);
-            HomeWidgetStore.Save(count);
-            pedometerToday = steps;
-        }
-        else if (state.SensorLast is not null && HomeWidgetStore.WalkerDay is { } day && day.Day == today)
-            pedometerToday = day.Carried + day.Last - day.Anchor;
-        return WalkerWidget.View(WalkerWidget.Project(state, reading, DateTimeOffset.Now), pedometerToday, today);
+        // The step service's batch that asked for this refresh, when there is one: no second
+        // listener, no flush, no wait.
+        if (live && source == WalkerStepSource.Pedometer)
+            reading = WalkerSteps.Recent(TimeSpan.FromSeconds(30)) ?? await WalkerSteps.ReadAsync(WalkerSteps.ReadTimeout).ConfigureAwait(false);
+        var pedometerToday = reading is { } now ? HomeWidgetStore.CountToday(now) : HomeWidgetStore.Today;
+        // Projected in memory with the same rule as every walk count (PokewalkerStrolls.Count), never saved.
+        return WalkerWidget.View(PokewalkerStrolls.Count(state, reading), pedometerToday, source);
     }
-
-    private static bool StepPermission() =>
-        !OperatingSystem.IsAndroidVersionAtLeast(29) ||
-        AndroidX.Core.Content.ContextCompat.CheckSelfPermission(Android.App.Application.Context, Android.Manifest.Permission.ActivityRecognition)
-            == Android.Content.PM.Permission.Granted;
 
     private static SKImage? WalkerShell(Context context)
     {
@@ -543,17 +556,26 @@ public static class HomeWidgets
         return bitmap is null || bitmap.Width != WalkerDevice.Width ? null : SKImage.FromBitmap(bitmap);
     }
 
-    private static async Task<WalkerSprite?> WalkerSpriteAsync(WalkerWidgetView view, bool live, bool fetch)
+    private static Task<WalkerSprite?> WalkerSpriteAsync(WalkerWidgetView view, bool live, bool fetch) =>
+        WalkerSpriteAsync(view.Species, view.Form, view.Shiny, fetch ? TimeSpan.FromSeconds(live ? 5 : 1) : null);
+
+    /// <summary>
+    /// The walking Pokémon in the Pokéwalker's LCD tones (<see cref="WalkerLcd.Convert"/>), from the
+    /// sprite PKForge keeps for the widgets; fetched (and kept) within <paramref name="fetch"/> when
+    /// there is none yet, never with null. The widget and the walk's notification share it; the
+    /// notification's folded strip asks for a smaller one (<paramref name="maxWidth"/>, <paramref name="maxHeight"/>).
+    /// </summary>
+    public static async Task<WalkerSprite?> WalkerSpriteAsync(int species, int form, bool shiny, TimeSpan? fetch, int maxWidth = 52, int maxHeight = 42)
     {
-        var path = HomeWidgetStore.SpriteFile(view.Species, view.Form, view.Shiny, "walker");
+        var path = HomeWidgetStore.SpriteFile(species, form, shiny, "walker");
         var bitmap = HomeWidgetStore.LoadSprite(path);
-        if (bitmap is null && fetch)
+        if (bitmap is null && fetch is { } wait)
         {
-            bitmap = await FetchSpriteAsync(new SpriteLook(view.Species, view.Form, view.Shiny), front: false, TimeSpan.FromSeconds(live ? 5 : 1)).ConfigureAwait(false);
+            bitmap = await FetchSpriteAsync(new SpriteLook(species, form, shiny), front: false, wait).ConfigureAwait(false);
             if (bitmap is not null) HomeWidgetStore.SaveSprite(path, bitmap);
         }
         if (bitmap is null) return null;
-        using (bitmap) return WalkerLcd.Convert(bitmap);
+        using (bitmap) return WalkerLcd.Convert(bitmap, maxWidth, maxHeight);
     }
 
     // ── The partner's data ───────────────────────────────────────────────────────────────────

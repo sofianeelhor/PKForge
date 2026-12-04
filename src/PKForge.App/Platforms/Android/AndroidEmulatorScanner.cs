@@ -168,7 +168,7 @@ public sealed class AndroidEmulatorScanner(ISaveEngine engine) : IIncrementalEmu
                 state.Trace($"PARSER ACCEPTED game={description.GameName} generation={description.Generation} label={guess.Label}");
                 var save = new DetectedSave(documentId, name, guess.Label, EmulatorKind.LinkedFile,
                     RequiresExtraCare: false, modified, description.Generation, description.TrainerName,
-                    description.PlayTime, guess, Language: description.Language, TrainerId: description.TrainerId);
+                    description.PlayTime, guess, Language: description.Language, TrainerId: description.TrainerId, Dex: description.Dex);
                 found.Add(save);
                 onSave?.Invoke(save);
             }
@@ -416,7 +416,8 @@ public sealed class AndroidEmulatorScanner(ISaveEngine engine) : IIncrementalEmu
                 EmulatorSaveHeuristics.FolderHint(child.DocId),
                 Language: description.Language,
                 IsCopy: isCopy,
-                TrainerId: description.TrainerId);
+                TrainerId: description.TrainerId,
+                Dex: description.Dex);
             ScanCache.Store(cacheKey, modifiedTicks, detected);
             return detected;
         }
@@ -467,7 +468,7 @@ public sealed class AndroidEmulatorScanner(ISaveEngine engine) : IIncrementalEmu
     {
         // Detection support can expand between releases. Keep cached negative
         // results versioned so a newly supported save is always retried once.
-        private const string Key = "scan_cache_v7"; // v7: Elite Redux saves are read (v6 cached them as rejected)
+        private const string Key = "scan_cache_v8"; // v8: each save carries its Pokédex for the National Pokédex (v7 entries had none)
         private const int MaxEntries = 512;
         private static Dictionary<string, CacheEntry>? _entries;
         private static readonly Lock Gate = new();

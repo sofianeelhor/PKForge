@@ -58,8 +58,8 @@ public static class WorldEventsMenu
     private static PadOption[] Options(ISaveEngineSession session)
     {
         var options = new List<PadOption>();
-        if (ClockRepairService.IsSupported(session)) options.Add(new(Clock, IconPath: "calendar", Detail: "Berries and daily events frozen? Fix the clock"));
-        if (RoamerService.IsSupported(session)) options.Add(new(Roamers, IconPath: "map", Detail: "Species, IVs, PID, shiny - legal rerolls"));
+        if (ClockRepairService.IsSupported(session)) options.Add(new(Clock, IconPath: "calendar", Detail: "When berries and daily events are frozen"));
+        if (RoamerService.IsSupported(session)) options.Add(new(Roamers, IconPath: "map", Detail: "Species, IVs, PID, shiny"));
         if (EventResetService.IsSupported(session)) options.Add(new(Resets, IconPath: "restore", Detail: "Bring back legendaries and one-time gifts"));
         if (EntralinkService.IsSupported(session)) options.Add(new(Entralink, IconPath: "game", Detail: "Entree Forest, Pass Powers, Funfest missions"));
         if (ApricornService.IsSupported(session)) options.Add(new(Apricorns, IconPath: "ball", Detail: "Apricorns for Kurt's balls"));

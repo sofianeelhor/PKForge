@@ -39,6 +39,8 @@ public sealed class PadMenu : IPadHandler
     private PadMenuHits? _hits;
     private int _index;
     private int _scroll;
+    private bool _follow = true;
+    private readonly RowTouchScroller _touchScroll;
     private int _messagePage;
     private bool _closed;
 
@@ -56,7 +58,7 @@ public sealed class PadMenu : IPadHandler
         new PadMenu(host, title, message, options, start)._result.Task;
 
     /// <summary>Two-option confirm box; true when the user picks <paramref name="confirmLabel"/>.</summary>
-    public static async Task<bool> ConfirmAsync(Grid host, string title, string message, string confirmLabel = "OK")
+    public static async Task<bool> ConfirmAsync(Grid host, string title, string? message, string confirmLabel = "OK")
     {
         var choice = await ShowAsync(host, title, message, confirmLabel, "Cancel");
         return choice == confirmLabel;
@@ -85,6 +87,11 @@ public sealed class PadMenu : IPadHandler
         _index = Math.Clamp(start, 0, Math.Max(0, options.Length - 1));
         _canvas.PaintSurface += PaintGuard.Wrap("PadMenu.OnPaint", OnPaint);
         _canvas.Touch += OnTouch;
+        // A long menu drags and flings a row at a time; a tap still picks.
+        _touchScroll = new RowTouchScroller(_canvas.Dispatcher, () => _scroll, row => { _scroll = row; _canvas.InvalidateSurface(); },
+            () => _hits is { } h ? (_lines.Length + _columns - 1) / _columns - h.VisibleRows : 0,
+            () => _hits is { } h ? RowPitch(h) : 1, at => _hits is { } h && ListBounds(h).Contains(at),
+            slop: 10 * (float)Math.Max(1, DeviceDisplay.Current.MainDisplayInfo.Density));
         _overlay = Kit.AttachOverlay(host, _canvas);
         _router?.Push(this);
         PerfTrace.Log($"menu.open[{options.Length}]", watch);
@@ -121,8 +128,33 @@ public sealed class PadMenu : IPadHandler
         args.Surface.Canvas.Clear(SKColors.Transparent);
         var scene = new PadMenuScene(_title, _message, _lines, _columns, _index, _scroll, _leave, _messagePage);
         _hits = PadMenuPaint.Paint(args.Surface.Canvas, args.Info, scene, BoxBrowserPage.PixelTypeface());
-        // The first paint learns how many rows fit; keep the cursor's row in view.
+        // The first paint learns how many rows fit; keep the cursor's row in view. After that
+        // only a cursor move does, so a list a finger scrolled stays where it was left.
+        if (!_follow) return;
+        _follow = false;
         if (KeepInView()) _canvas.InvalidateSurface();
+    }
+
+    /// <summary>The choices' area on screen, where a drag scrolls them.</summary>
+    private static SKRect ListBounds(PadMenuHits hits)
+    {
+        if (hits.Lines.Count == 0) return SKRect.Empty;
+        var bounds = hits.Lines[0].Rect;
+        foreach (var (_, rect) in hits.Lines) bounds.Union(rect);
+        return bounds;
+    }
+
+    /// <summary>One row's pitch on screen, from two painted rows (one row's height when only one shows).</summary>
+    private float RowPitch(PadMenuHits hits)
+    {
+        if (hits.Lines.Count == 0) return 1;
+        var (firstIndex, first) = hits.Lines[0];
+        foreach (var (index, rect) in hits.Lines)
+        {
+            var rows = index / _columns - firstIndex / _columns;
+            if (rows > 0) return (rect.Top - first.Top) / rows;
+        }
+        return first.Height;
     }
 
     private bool KeepInView()
@@ -140,8 +172,7 @@ public sealed class PadMenu : IPadHandler
     private void OnTouch(object? sender, SKTouchEventArgs args)
     {
         args.Handled = true;
-        if (args.ActionType != SKTouchAction.Released || _hits is not { } hits) return;
-        var at = args.Location;
+        if (_hits is not { } hits || _touchScroll.Handle(args.ActionType, args.Location) is not { } at) return;
         if (hits.Choose.Contains(at)) { Choose(); return; }
         if (hits.Leave.Contains(at) || !hits.Panel.Contains(at)) { Close(null); return; }
         // A message read in pages: a tap on it turns to the next page, round to the first.
@@ -177,6 +208,8 @@ public sealed class PadMenu : IPadHandler
     {
         if (_options.Length == 0) return;
         _index = Math.Clamp(index, 0, _options.Length - 1);
+        _touchScroll.Stop();
+        _follow = true;
         KeepInView();
         _canvas.InvalidateSurface();
     }

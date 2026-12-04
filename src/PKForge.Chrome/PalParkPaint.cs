@@ -70,10 +70,10 @@ public static class PalParkPaint
 
         // The lock, then the actions.
         var lockLine = scene.LockArmed
-            ? $"Transfer lock on: the game waits a day between migrations from the same GBA game ({scene.TrainersRecorded} recorded)."
+            ? "Transfer lock on: one migration a day from each GBA game."
             : scene.TrainersRecorded > 0
-                ? $"No transfer lock: the next migration is allowed at once ({scene.TrainersRecorded} GBA trainers recorded)."
-                : "No transfer lock: the next migration is allowed at once.";
+                ? "No transfer lock."
+                : "No transfer lock.";
         Text(c, lockLine, card.Left + 36f, inner.Bottom + 44f, small, scene.LockArmed ? T.Value : T.SubInk, card.Width - 72f);
 
         var actions = new List<SKRect>();

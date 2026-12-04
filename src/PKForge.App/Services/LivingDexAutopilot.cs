@@ -101,7 +101,7 @@ public static class LivingDexAutopilot
                 if (save.IsCopy)
                 {
                     sources.Add(Excluded(save, $"{label} (backup)", LivingDexExclusion.Hidden,
-                        $"A backup copy ({SaveTargets.Where(save)}). The autopilot works on live saves only."));
+                        $"A backup copy ({SaveTargets.Where(save)})."));
                     continue;
                 }
                 try

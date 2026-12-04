@@ -44,6 +44,53 @@ public sealed class SafeSaveWriterTests
     }
 
     [Fact]
+    public async Task EveryWriteIsLoggedAndOnlyARealWriteIs()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "pkforge-tests", Guid.NewGuid().ToString("N"));
+        try
+        {
+            var log = new SaveWriteLog(Path.Combine(root, "save-writes.json"));
+            var writer = new SafeSaveWriter(new FakeSaveEngine(valid: true), new FakeBackupService(), new FakeFileAccess(), written: log);
+
+            await writer.WriteAsync("content://same", Snapshot([1, 2, 3]), new byte[] { 1, 2, 3 });
+            Assert.False(log.HasWritten("content://same")); // nothing changed, nothing written
+
+            var refused = new SafeSaveWriter(new FakeSaveEngine(valid: false), new FakeBackupService(), new FakeFileAccess(), written: log);
+            await Assert.ThrowsAsync<InvalidDataException>(() => refused.WriteAsync("content://bad", Snapshot([1]), new byte[] { 2 }).AsTask());
+            Assert.False(log.HasWritten("content://bad"));
+
+            await writer.WriteAsync("content://save", Snapshot([1, 2, 3]), new byte[] { 4, 5, 6 });
+            Assert.True(log.HasWritten("content://save"));
+            Assert.True(new SaveWriteLog(log.FilePath).HasWritten("content://save")); // kept on disk
+            Assert.False(new SaveWriteLog(log.FilePath).HasWritten("content://other"));
+        }
+        finally
+        {
+            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void A_damaged_write_log_takes_every_file_as_written_and_stays_so()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "pkforge-tests", Guid.NewGuid().ToString("N"));
+        try
+        {
+            Directory.CreateDirectory(root);
+            var path = Path.Combine(root, "save-writes.json");
+            File.WriteAllText(path, "{ broken");
+            var log = new SaveWriteLog(path);
+            Assert.True(log.HasWritten("content://never"));
+            log.Record("content://save");
+            Assert.True(new SaveWriteLog(path).HasWritten("content://never"));
+        }
+        finally
+        {
+            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task UnchangedCandidateCreatesNoBackupAndWritesNothing()
     {
         var engine = new FakeSaveEngine(valid: true);

@@ -8,7 +8,7 @@ using static PKForge.Engine.SoulGold.SoulGoldFormat;
 namespace PKForge.Engine.Tests;
 
 /// <summary>
-/// Pokémon Soul Gold ground truth: the owner's sample save (kept out of the
+/// Pokémon Soul Gold ground truth: a real save (kept out of the
 /// repository) — newest slot counter 4 in the legacy BX16 generation (16
 /// boxes, 76-byte records), backup slot a valid BX19 save, party of six at
 /// SaveBlock1+0x238. Field-for-field expectations come from

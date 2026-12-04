@@ -188,7 +188,7 @@ public static class EncounterGallery
             if (viewModel is null || session is null || !canCatch)
             {
                 await PadMenu.ShowAsync(host, "Keep browsing",
-                    $"Open {listing.GameName} to catch this one - the database answers for every game, but a Pokémon needs that save open to land in it.", "OK");
+                    $"Open {listing.GameName} to catch this one.", "OK");
                 continue;
             }
             var target = viewModel.VisibleSlots.FirstOrDefault(s => s.Species is null)?.Slot ?? -1;
@@ -340,7 +340,7 @@ public static class EncounterGallery
                 var listing = _listings[i];
                 var current = _catchable.Contains(i);
                 var detail = listing.Obtainable
-                    ? $"{listing.GameName}: A shows each way to get it{(current ? ", and can catch it into this save." : ".")}"
+                    ? $"{listing.GameName}"
                     : $"{listing.GameName} does not give this Pokémon out.";
                 return new EncounterRow($"Generation {Roman(listing.Generation)}", listing.GameName,
                     listing.Obtainable ? Summarize(listing) : "Not in this game", "", 1, false, detail,
@@ -656,15 +656,15 @@ public static class EncounterGallery
                 if (!_canCatch)
                 {
                     await PadMenu.ShowAsync(_host, "Not your game",
-                        $"This is how {_listing.GameName} gives out this Pokémon. Open that save to catch one into it.", "OK");
+                        $"Open {_listing.GameName} to catch one.", "OK");
                     return;
                 }
                 var reach = EncounterReach.Judge(card, _progress);
                 var later = reach.Reach == EncounterReachKind.Later
-                    ? $"\nProbably not reachable yet: {reach.Note}. Judged from the badges only."
+                    ? $"\nProbably not reachable yet: {reach.Note}."
                     : "";
                 var confirmed = await PadMenu.ConfirmAsync(_host, "Catch this encounter?",
-                    $"A legal Pokémon from {_listing.GameName} ({card.Kind.ToLowerInvariant()}, {where}) is placed in this box's first empty slot. One backed-up write.{later}", "Catch");
+                    $"Into this box's first empty slot ({card.Kind.ToLowerInvariant()}, {where}).{later}", "Catch");
                 if (confirmed) Close(group.Indices[0]);
             }
             catch (Exception error)

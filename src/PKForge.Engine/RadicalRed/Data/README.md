@@ -2,8 +2,8 @@
 
 Species and item tables for Pokémon Radical Red v4.1 (CFRU / FireRed hack), extracted
 by the eliyahu1702/Rad-Red-4.1-Team-Exporter project (Species.txt @3db5de63e239,
-Items.txt @ce70b61cec8e) and cross-checked against the owner's device save
-(`Radical-red-champ.sav`, build signature 0x08012025): every pinned species id in the
+Items.txt @ce70b61cec8e) and cross-checked against a real save
+(build signature 0x08012025): every pinned species id in the
 save's party and PC matches this table, including Terapagos = 1370.
 
 Format: `id<TAB>name` per line (NOT `id:` like the Unbound tables); `#` lines are

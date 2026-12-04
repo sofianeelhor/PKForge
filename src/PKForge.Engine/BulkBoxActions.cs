@@ -134,11 +134,16 @@ public static class BulkBoxActions
             var detail = session.ReadEntity(box, slot);
             if (detail.IsEmpty) continue;
             var rng = session.GetRngInfo(box, slot);
-            var tid = session.GetMetInfo(box, slot).TID;
+            int? tid;
+            try { tid = session.GetMetInfo(box, slot).TID; }
+            catch (NotSupportedException) { tid = null; } // a ROM hack
             var label = box == -1 ? $"Party {slot + 1}" : $"B{box + 1}-{slot + 1}";
             bySlot[label] = (box, slot);
-            fingerprints.Add(new MonFingerprint(rng.Pid, rng.EncryptionConstant, detail.OriginalTrainer, tid, label,
-                detail.Nickname is { Length: > 0 } ? detail.Nickname : detail.SpeciesName));
+            var name = detail.Nickname is { Length: > 0 } ? detail.Nickname : detail.SpeciesName;
+            // Gen 1/2 have no PID: every Pokémon of a trainer would share one fingerprint. A ROM hack's
+            // may be 0 (Quetzal) or one cheat's, with no trainer number to tell them apart.
+            fingerprints.Add(new MonFingerprint(rng.Pid, rng.EncryptionConstant, detail.OriginalTrainer, tid ?? 0, label, name,
+                session.Generation <= 2 || tid is null ? $"{rng.Pid:X8}:{MonFingerprint.GameBoy(detail.Species, detail.Level, rng.IVs, name)}" : null));
         }
 
         var extras = new List<(int Box, int Slot)>();

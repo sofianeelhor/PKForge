@@ -27,7 +27,7 @@ public static class CollectionCenter
             var (path, title) = trail.Peek();
             IReadOnlyList<CommunityNode> nodes;
             var loading = LoadingOverlay.Show(host, "Collection center",
-                "Fetching the community shelf from RoC's PC. Visited folders are kept offline.");
+                "From RoC's PC.");
             try
             {
                 nodes = await service.ListAsync(path, loading.Cancellation.Token);

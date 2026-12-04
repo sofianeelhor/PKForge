@@ -72,7 +72,7 @@ public sealed class SpritePackScreen : IPadHandler
         try
         {
             _packs = await Task.Run(_downloader.Packs);
-            _note = _packs.All(p => p.Installed) ? "Every pack is here: sprites work offline." : "Packs download once; finished parts are kept and it resumes.";
+            _note = "";
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
@@ -201,11 +201,11 @@ public sealed class SpritePackScreen : IPadHandler
                 _progress = Math.Clamp(fraction, 0, 1);
                 if (!_isClosed) _canvas.InvalidateSurface();
             }), _cancel.Token));
-            _status(name == _packs.FirstOrDefault()?.Name ? "Sprite pack complete - fully offline now." : $"{name} downloaded.");
+            _status(name == _packs.FirstOrDefault()?.Name ? "Sprite pack downloaded." : $"{name} downloaded.");
         }
         catch (OperationCanceledException)
         {
-            _status($"{name} paused - resume anytime from Settings.");
+            _status($"{name} paused.");
         }
         catch (Exception error)
         {
@@ -233,8 +233,8 @@ public sealed class SpritePackScreen : IPadHandler
         {
             sure = await PadMenu.ConfirmAsync(_host, $"Delete {pack.Name}?",
                 pack.IsMain
-                    ? $"Frees about {pack.Bytes >> 20} MB. Sprites then download one by one when a screen shows them (online), as before the pack. You can download it again here anytime."
-                    : $"Frees about {pack.Bytes >> 20} MB. Boxes go back to the pixel sprites until it is downloaded again.",
+                    ? $"Frees about {pack.Bytes >> 20} MB. Sprites will need a connection."
+                    : $"Frees about {pack.Bytes >> 20} MB. Boxes go back to the pixel sprites.",
                 "Delete");
         }
         finally { _busyMenu = false; }

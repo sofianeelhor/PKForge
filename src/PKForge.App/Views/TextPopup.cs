@@ -80,7 +80,7 @@ public static class TextPopup
         return window;
     }
 
-    public static Task<string?> ShowAsync(Grid host, string title, string hint)
+    public static Task<string?> ShowAsync(Grid host, string title, string? hint = null)
     {
         var result = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -99,6 +99,8 @@ public static class TextPopup
         PadOverlay pad = null!;
         void Close(string? text)
         {
+            if (editor.IsSoftInputShowing()) _ = editor.HideSoftInputAsync(CancellationToken.None); // as in ShowLineAsync
+            editor.Unfocus();
             host.Remove(overlay);
             pad?.Dispose();
             result.TrySetResult(text);
@@ -115,7 +117,7 @@ public static class TextPopup
             Children =
             {
                 Kit.HeaderBar(title),
-                new Label { Text = hint, TextColor = UiTokens.InkSoft, FontFamily = DsChrome.PixelFont, FontSize = UiTokens.TextSmall, LineBreakMode = LineBreakMode.WordWrap },
+                new Label { Text = hint, IsVisible = !string.IsNullOrEmpty(hint), TextColor = UiTokens.InkSoft, FontFamily = DsChrome.PixelFont, FontSize = UiTokens.TextSmall, LineBreakMode = LineBreakMode.WordWrap },
                 editor,
                 new HorizontalStackLayout { Spacing = 8, HorizontalOptions = LayoutOptions.End, Children = { cancel, ok } },
             },

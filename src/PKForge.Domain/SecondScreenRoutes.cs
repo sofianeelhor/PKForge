@@ -22,6 +22,8 @@ public enum SecondScreenOwner
     Autopilot,
     /// <summary>The compare screen on the top screen: the inspector follows its focused side.</summary>
     Compare,
+    /// <summary>The achievements screen: the badge under its cursor.</summary>
+    Achievements,
 }
 
 /// <summary>

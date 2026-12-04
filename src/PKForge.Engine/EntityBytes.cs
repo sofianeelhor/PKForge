@@ -1,5 +1,6 @@
 using System.Text.RegularExpressions;
 using PKForge.Domain;
+using PKForge.Domain.Achievements;
 using PKForge.Engine.RadicalRed;
 using PKHeX.Core;
 
@@ -84,9 +85,39 @@ public static partial class EntityBytes
     /// </summary>
     public static (bool IsEgg, int Gender, int Ball, int HeldItem)? StoredFacts(BankEntry entry, byte[] bytes)
     {
-        if (CfruEntity.Recognize(entry.Info.Format) is { } cfru)
+        if (CfruEntity.Recognize(entry.Info.Format, bytes) is { } cfru)
             return CfruEntity.Facts(bytes, cfru);
         return Parse(entry, bytes) is { } pk ? (pk.IsEgg, pk.Gender, pk.Ball, pk.HeldItem) : null;
+    }
+
+    /// <summary>
+    /// What the achievements read from stored bytes: ball, egg, fateful encounter, origin generation
+    /// and game, format, held item (national, Generation 4 formats on), moves, ribbons and marks (a Gen 3 contest ribbon counts each rank it holds; a Gen 6+
+    /// memory ribbon counts once), a
+    /// Champion ribbon, and the original trainer. A ROM hack's record gives its ball and egg flag
+    /// through its own tables, and nothing else. Null when unreadable.
+    /// </summary>
+    public static BankMonFacts? AchievementFacts(BankEntry entry, byte[] bytes)
+    {
+        if (CfruEntity.Recognize(entry.Info.Format, bytes) is { } cfru)
+            return CfruEntity.Facts(bytes, cfru) is { } hack ? BankMonFacts.Unknown with { IsEgg = hack.IsEgg, Ball = hack.Ball } : null;
+        if (Parse(entry, bytes) is not { } pk) return null;
+        int ribbons = 0;
+        var champion = false;
+        foreach (var ribbon in RibbonInfo.GetRibbonInfo(pk))
+        {
+            // Before Gen 6 a "memory" count is only the sum of the contest ribbons already counted.
+            if (pk.Format < 6 && ribbon.Name.StartsWith("RibbonCountMemory", StringComparison.Ordinal)) continue;
+            var count = ribbon.Type == RibbonValueType.Boolean ? (ribbon.HasRibbon ? 1 : 0)
+                : ribbon.Name.StartsWith("RibbonCountG3", StringComparison.Ordinal) ? ribbon.RibbonCount
+                : ribbon.RibbonCount > 0 ? 1 : 0;
+            ribbons += count;
+            champion |= count > 0 && ribbon.Name.StartsWith("RibbonChampion", StringComparison.Ordinal);
+        }
+        // Held item numbers are the national list from Generation 4 on; before, they are the game's own.
+        var held = pk.Format >= BankMonFacts.NationalItemsFormat ? pk.HeldItem : 0;
+        return new BankMonFacts(pk.IsEgg, pk.Ball, pk is IFatefulEncounter { FatefulEncounter: true }, pk.Generation, pk.Format,
+            (int)pk.Version, ribbons, champion, pk.OriginalTrainerName ?? "", held, pk.Move1, pk.Move2, pk.Move3, pk.Move4, pk.Language);
     }
 
     /// <summary>Parses a bank entry's bytes as the format recorded at deposit.</summary>
@@ -102,8 +133,10 @@ public static partial class EntityBytes
     {
         ArgumentNullException.ThrowIfNull(bytes);
         var name = Normalize(format);
+        if (CfruEntity.Recognize(name, bytes) is { } hack)
+            return CfruEntity.ToPk3(bytes, hack); // another game's view; the hack itself imports the bytes as they are
         if (name is not null && Native.Contains(name))
-            return CfruEntity.ToPk3(bytes, name); // another game's view; the hack itself imports the bytes as they are
+            name = nameof(PK3); // a hack's label left on its PK3 view (see CfruEntity.Recognize)
         var hint = name is not null && Direct.TryGetValue(name, out var direct) ? direct.Context : prefer;
         PKM? detected;
         try { detected = EntityFormat.GetFromBytes(bytes.ToArray(), hint); }
@@ -214,10 +247,11 @@ public static partial class EntityBytes
     }
 
     /// <summary>The index migration version <see cref="MigrateBank"/> brings a bank to.</summary>
-    public const int BankMigrationVersion = 1;
+    public const int BankMigrationVersion = 2;
 
     /// <summary>
-    /// Runs every index migration (<see cref="MigrateFormats"/> then <see cref="MigrateSpriteTraits"/>)
+    /// Runs every index migration (<see cref="MigrateFormats"/> then <see cref="MigrateSpriteTraits"/>,
+    /// then <see cref="Relabelled"/>)
     /// once per bank: each legacy entry's bytes are read a single time, the fixes and the
     /// version marker land in one index write, and entries that could not be resolved stay
     /// null without being retried on the next launch. Safe off the UI thread: a fix only
@@ -229,11 +263,11 @@ public static partial class EntityBytes
         var updates = new List<(Guid, BankEntryInfo, BankEntryInfo)>();
         foreach (var entry in bank.GetAll())
         {
-            if (entry.Info.Format is not null && entry.Info.Traits is not null) continue;
+            if (entry.Info.Format is not null && entry.Info.Traits is not null && CfruEntity.Recognize(entry.Info.Format) is null) continue;
             byte[] bytes;
             try { bytes = bank.GetData(entry.Id); }
             catch (Exception) { continue; }
-            var info = entry.Info;
+            var info = Relabelled(entry.Info, bytes) ?? entry.Info;
             if (info.Format is null && WithFormat(info, bytes) is { } withFormat) info = withFormat;
             if (info.Traits is null)
             {
@@ -246,6 +280,21 @@ public static partial class EntityBytes
             if (info != entry.Info) updates.Add((entry.Id, entry.Info, info));
         }
         return bank.CompleteMigration(BankMigrationVersion, updates);
+    }
+
+    /// <summary>
+    /// Version 2: the Poképark daycare and the Pokéwalker brought a ROM hack's Pokémon back into
+    /// the Bank as a PK3 that kept the hack's label, so no game read it any more, not even its
+    /// own. Such an entry gets the label its bytes have; the bytes are not touched. Null for any other.
+    /// </summary>
+    private static BankEntryInfo? Relabelled(BankEntryInfo info, byte[] bytes)
+    {
+        if (CfruEntity.Recognize(info.Format) is null || CfruEntity.Recognize(info.Format, bytes) is not null) return null;
+        if (Parse(bytes, info.Format) is not PK3 { Species: not 0 } pk) return null;
+        return info with
+        {
+            Format = nameof(PK3), Species = pk.Species, Form = pk.Form, Level = pk.CurrentLevel, HeldItem = pk.HeldItem, Traits = EntitySprite.Traits(pk),
+        };
     }
 
     private static BankEntryInfo? WithFormat(BankEntryInfo info, byte[] bytes)

@@ -125,7 +125,7 @@ public sealed class WalkerRandom
     public bool Chance(int percent) => Below(100) < percent;
 }
 
-/// <summary>The stroll in progress: who, where, how far, and what it has found so far.</summary>
+/// <summary>The walk in progress: who, where, how far, and what it has found so far.</summary>
 /// <param name="ResidentId">The Poképark resident on the walk (its save or Bank Pokémon).</param>
 /// <param name="Fingerprint">SHA-256 of its data when it left, so nothing is written to a Pokémon changed since.</param>
 /// <param name="Slots">The course slot met this walk in each group A, B, C (the other of each pair stays away).</param>
@@ -141,16 +141,17 @@ public sealed record WalkerWalk(string ResidentId, string Name, int Species, int
 /// <param name="StepRemainder">Steps toward the next watt.</param>
 /// <param name="SyncedCourses">Courses a HeartGold/SoulSilver save had open (events included).</param>
 /// <param name="NationalDex">Whether a synced save has the National Dex, which courses 9-20 need.</param>
-/// <param name="SensorLast">The step counter's last reading (cumulative since the phone booted).</param>
-/// <param name="StrollLast">When stroll mode last counted.</param>
+/// <param name="SensorLast">The step counter's last reading (cumulative since the phone booted): the
+/// anchor the next count starts from. Null until the first reading of a walk.</param>
 /// <param name="UnsyncedSteps">Steps not yet added to a HeartGold/SoulSilver save.</param>
-/// <param name="StrollDay">The day <paramref name="StrollToday"/> counts, for stroll mode's daily cap.</param>
 /// <param name="Homecoming">A walk that ended and is being brought home (catches to the Bank, finds to
 /// the Item Bank); set in the same write that ends the walk, cleared once everything landed.</param>
+/// <param name="SensorBoot">The boot <paramref name="SensorLast"/> was read in (Android's boot count):
+/// what tells a restart from a stale lower reading. Null when unknown (a file from before it was kept,
+/// or Android before 7).</param>
 public sealed record WalkerState(WalkerWalk? Walk = null, int Watts = 0, long LifetimeWatts = 0, int StepRemainder = 0,
     long LifetimeSteps = 0, IReadOnlyList<int>? SyncedCourses = null, bool NationalDex = false,
-    long? SensorLast = null, DateTimeOffset? StrollLast = null, long UnsyncedSteps = 0,
-    DateOnly? StrollDay = null, int StrollToday = 0, WalkerPendingHome? Homecoming = null)
+    long? SensorLast = null, long UnsyncedSteps = 0, WalkerPendingHome? Homecoming = null, long? SensorBoot = null)
 {
     public IReadOnlyList<int> Synced => SyncedCourses ?? [];
 }
@@ -200,10 +201,6 @@ public static class WalkerRules
     public const int Patches = 6;
     public const int DowsingTries = 2;
 
-    /// <summary>Stroll mode, for devices with no step counter: a gentle pace, capped per day.</summary>
-    public const int StrollStepsPerHour = 600;
-    public const int StrollDailyCap = 3000;
-
     /// <summary>One friendship point per this many steps, like walking in the games.</summary>
     public const int StepsPerFriendship = 256;
 
@@ -236,7 +233,8 @@ public static class WalkerRules
         int[] slots = [random.Below(2), 2 + random.Below(2), 4 + random.Below(2)];
         var walk = new WalkerWalk(residentId, name, species, form, shiny, fingerprint, course.Index, HasAdvantage(course, types),
             now, 0, seed, random.Draws, slots, [], []);
-        return state with { Walk = walk };
+        // No anchor yet: the walk's first step counter reading anchors it (WalkerRules.Count).
+        return state with { Walk = walk, SensorLast = null, SensorBoot = null };
     }
 
     /// <summary>Adds steps: to the walk, to the watts (20 a watt), and to the total for a later HGSS sync.</summary>
@@ -256,45 +254,47 @@ public static class WalkerRules
         };
     }
 
-    /// <summary>New steps from the hardware counter, which counts from boot: a lower reading means
-    /// the phone restarted, and the reading itself is what was walked since.</summary>
-    public static long SensorDelta(long? last, long now) => last is not { } before ? 0 : now >= before ? now - before : now;
+    /// <summary>New steps from the hardware counter within one boot: what it rose by since
+    /// <paramref name="last"/>. A lower reading adds nothing: within a boot the counter only goes up,
+    /// so it is a stale value (Android replays one when a listener registers), never a restart;
+    /// restarts are told by the boot (<see cref="Count"/>).</summary>
+    public static long SensorDelta(long? last, long now) => last is { } before && now > before ? now - before : 0;
 
-    /// <summary>Stroll-mode steps between two moments: 600 an hour, at most 3,000 on any one day.</summary>
-    public static int StrollSteps(DateTimeOffset from, DateTimeOffset to, int alreadyToday = 0)
+    /// <summary>
+    /// The walk counted up to a step counter <paramref name="reading"/> (cumulative since boot, often
+    /// hundreds of thousands) read in <paramref name="boot"/> (Android's boot count; null when unknown):
+    /// <list type="bullet">
+    /// <item>No reading (the counter did not answer, no permission, no sensor): nothing changes.</item>
+    /// <item>No anchor yet (a new walk, the permission granted mid-walk): the reading anchors it.</item>
+    /// <item>Another boot than the anchor's: the phone restarted after it, the counter started again
+    /// from 0, so the whole reading was walked since and is added.</item>
+    /// <item>The same boot, a higher reading: the rise is added. A lower one is stale and adds nothing.</item>
+    /// <item>The boot unknown (a file from before it was kept, Android before 7) and a lower reading:
+    /// it may be a restart or a stale value, so it becomes the anchor and adds nothing. Steps are
+    /// never invented from the counter's history.</item>
+    /// </list>
+    /// The same instance when there is nothing new.
+    /// </summary>
+    public static WalkerState Count(WalkerState state, long? reading, long? boot = null)
     {
-        if (to <= from) return 0;
-        var total = 0L;
-        var cursor = from;
-        var first = true;
-        // At most a month is looked at: a walk forgotten longer earns no more.
-        for (var day = 0; day < 31 && cursor < to; day++)
-        {
-            var midnight = new DateTimeOffset(cursor.Date.AddDays(1), cursor.Offset);
-            var end = midnight < to ? midnight : to;
-            var steps = (long)((end - cursor).TotalHours * StrollStepsPerHour);
-            var room = StrollDailyCap - (first ? alreadyToday : 0);
-            total += Math.Clamp(steps, 0, Math.Max(0, room));
-            first = false;
-            cursor = end;
-        }
-        return (int)total;
+        if (state.Walk is null || reading is not { } now || now < 0) return state;
+        if (state.SensorLast is not { } last) return state with { SensorLast = now, SensorBoot = boot };
+        if (boot is not null && state.SensorBoot is { } anchorBoot && boot != anchorBoot)
+            return AddSteps(state, (int)Math.Min(int.MaxValue, now)) with { SensorLast = now, SensorBoot = boot };
+        var keptBoot = state.SensorBoot ?? boot;
+        if (now > last) return AddSteps(state, (int)Math.Min(int.MaxValue, now - last)) with { SensorLast = now, SensorBoot = keptBoot };
+        if (now < last && state.SensorBoot is null) return state with { SensorLast = now, SensorBoot = boot };
+        // The same reading, or a stale lower one in the same boot: nothing new, but an unknown boot is learnt.
+        return keptBoot == state.SensorBoot ? state : state with { SensorBoot = keptBoot };
     }
 
-    /// <summary>Stroll mode up to <paramref name="now"/>: the steps since the last count, within the
-    /// day's cap, added to the walk. Without a walk it only moves the clock on.</summary>
-    public static WalkerState Stroll(WalkerState state, DateTimeOffset now)
+    /// <summary>What the Pokéwalker tells the player when its steps cannot come in.</summary>
+    public static string? StepSourceProblem(WalkerStepSource source) => source switch
     {
-        var from = state.StrollLast ?? now;
-        if (state.Walk is null || now <= from) return state with { StrollLast = now > from ? now : from };
-        var day = DateOnly.FromDateTime(from.Date);
-        var today = state.StrollDay == day ? state.StrollToday : 0;
-        var steps = StrollSteps(from, now, today);
-        var nowDay = DateOnly.FromDateTime(now.Date);
-        var midnight = new DateTimeOffset(now.Date, now.Offset);
-        var countedToday = nowDay == day ? today + steps : StrollSteps(midnight > from ? midnight : from, now);
-        return AddSteps(state, steps) with { StrollLast = now, StrollDay = nowDay, StrollToday = countedToday };
-    }
+        WalkerStepSource.NoSensor => "This device has no step counter, so the walk cannot gain steps. Its steps and watts so far are kept.",
+        WalkerStepSource.NeedsPermission => "Allow physical activity to count steps. Its steps and watts so far are kept.",
+        _ => null,
+    };
 
     /// <summary>Spends 10 W on a Radar search. Null when the watts are short or three catches are held.</summary>
     public static (WalkerState State, WalkerRadarRound Round)? Radar(WalkerState state)
@@ -382,4 +382,15 @@ public static class WalkerRules
     /// the device; the lowest open here and shut there that the save's language has.</summary>
     public static int? CourseToSend(WalkerState state, Func<int, bool> openInSave, Func<int, bool> availableInSave) =>
         Unlocked(state).Select(c => c.Index).Where(i => !openInSave(i) && availableInSave(i)).Select(i => (int?)i).FirstOrDefault();
+}
+
+/// <summary>Where the Pokéwalker's steps come from right now.</summary>
+public enum WalkerStepSource
+{
+    /// <summary>The step counter is there and allowed: steps count.</summary>
+    Pedometer,
+    /// <summary>The device has no step counter.</summary>
+    NoSensor,
+    /// <summary>The device has one, but the physical activity permission is not granted.</summary>
+    NeedsPermission,
 }

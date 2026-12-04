@@ -91,10 +91,18 @@ internal sealed class QuetzalBoxRecord
         set => QuetzalFormat.WriteField(Bytes, FemaleBit, 1, value ? 1 : 0);
     }
 
+    /// <summary>The nature, in whichever encoding this build uses (see <see cref="QuetzalFormat"/>):
+    /// bits 161-165 directly, or nature x 5 split across bits 157-159 and 161-164.</summary>
     public int Nature
     {
-        get => QuetzalFormat.ReadField(Bytes, NatureBit, 5);
-        set => QuetzalFormat.WriteField(Bytes, NatureBit, 5, value);
+        get => Format.PackedNature
+            ? QuetzalFormat.PackedNatureValue(Bytes) / 5
+            : QuetzalFormat.ReadField(Bytes, NatureBit, 5);
+        set
+        {
+            if (Format.PackedNature) QuetzalFormat.WritePackedNature(Bytes, value);
+            else QuetzalFormat.WriteField(Bytes, NatureBit, 5, value);
+        }
     }
 
     public int AbilitySlot

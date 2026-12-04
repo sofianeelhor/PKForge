@@ -56,10 +56,10 @@ public static class AutopilotArt
         return null;
     }
 
-    /// <summary>A PKSM pixel icon, tinted, as a bitmap (decoded once).</summary>
+    /// <summary>A PKSM pixel icon, tinted, as a bitmap (decoded once per color theme: some tints are theme colors).</summary>
     public static SKBitmap? Icon(string name, string tint = PksmIcons.White)
     {
-        var key = $"{name}|{tint}";
+        var key = $"{name}|{tint}|{ColorTheme.Version}";
         lock (Gate)
         {
             if (Icons.TryGetValue(key, out var cached)) return cached;

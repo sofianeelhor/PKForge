@@ -307,7 +307,8 @@ public sealed class CfruBankRoundTripTests : IDisposable
         var terapagos = session.ExportSlot(-1, 0); // Gen 9: no PK3 can hold it
         Assert.Null(EntityBytes.Parse(terapagos.Data, terapagos.Format));
         var refusal = TransferCompatibility.ExplainRefusal(terapagos.Data, "Terapagos", "Gen3", 3, "Emerald", terapagos.Format);
-        Assert.Equal("Terapagos cannot go to Emerald. Terapagos-Terastal does not exist in Generation 3. Only Radical Red can take it.", refusal);
+        Assert.Equal("Terapagos cannot go to Emerald. Terapagos (No. 1024) does not exist in Generation 3 games: " +
+            "their data only knows species No. 1 to 386, so there is nothing to store it as.", refusal);
         Assert.Contains("Radical Red", PksmEntityConversion.Encode(terapagos.Data, terapagos.Format).Reason);
         Assert.Equal("Radical Red", EntityBytes.RomHackGame(terapagos.Format));
         Assert.Null(EntityBytes.RomHackGame("PK3"));

@@ -17,5 +17,7 @@
     <EmbeddedResource Include="Resources/pmdforms.tsv" LogicalName="PKForge.Domain.pmdforms.tsv" />
     <!-- Species -> pre-evolution and evolution family (PokeAPI, BSD-3), built by tools/DexFacts/evolutions.py. -->
     <EmbeddedResource Include="Resources/evolutions.tsv" LogicalName="PKForge.Domain.evolutions.tsv" />
+    <!-- Smogon usage numbers, Pokémon Showdown tiers and random battle sets (MIT); see Resources/ATTRIBUTION.md. -->
+    <EmbeddedResource Include="Resources/strategy.tsv.gz" LogicalName="PKForge.Domain.strategy.tsv.gz" />
   </ItemGroup>
 </Project>

@@ -55,7 +55,19 @@ public sealed record ParkReply(bool Accepted, string? Line, string Emotion, Park
 }
 
 public enum ParkEffectKind { Zap, Burn, Frost, Poison, Ghost, Splash, Pollen, Sting, Bite, Lick, Psychic, Hearts, Coin, Scare, Egg, Rustle, Dirt, Sparkle, Miss, Gust, Shine,
-    Teleport, Smoke, Wave, Barrier, Nightmare, Aura, Crackle, Spray }
+    Teleport, Smoke, Wave, Barrier, Nightmare, Aura, Crackle, Spray,
+    /// <summary>The ground shakes (the screen with it, when animations are on).</summary>
+    Quake,
+    /// <summary>A green streak straight down out of the sky.</summary>
+    Streak,
+    /// <summary>A tear in the air, dark shards round it.</summary>
+    Rift,
+    /// <summary>A sudden cold: ice crystals over the ground.</summary>
+    Glaciate,
+    /// <summary>Feathers of every colour falling.</summary>
+    Rainbow,
+    /// <summary>Three rings, yellow, pink and blue, spreading out.</summary>
+    Mind }
 
 /// <summary>A short burst drawn over the park (sparks, a flame puff, hearts…), at a point in art pixels.</summary>
 public sealed record ParkEffect(ParkEffectKind Kind, float X, float Y, long At);
@@ -224,7 +236,7 @@ public sealed class ParkActor
 /// step by step. The scene advances it with the clock and draws what it says.</summary>
 public sealed partial class ParkLife
 {
-    internal enum Activity { None, Stroll, Nap, Snack, Sit, Statue, Flag, Door, Gate, Greet, PlayFight, Swim, Dance, Train, Bedtime, Quirk, Campfire, Fireside, Fly, Dive, Scene, Habit, Haunt, Meet }
+    internal enum Activity { None, Stroll, Nap, Snack, Sit, Statue, Flag, Door, Gate, Greet, PlayFight, Swim, Dance, Train, Bedtime, Quirk, Campfire, Fireside, Fly, Dive, Scene, Habit, Haunt, Meet, Legend }
 
     internal abstract record Step;
     /// <param name="Moving">How it looks on the way (rolling, for one that rolls); walking otherwise.</param>
@@ -382,7 +394,7 @@ public sealed partial class ParkLife
     private static bool OnTheWay(string label) => OnTheWayStarts.Any(label.StartsWith);
 
     // The everyday things, which need no caption; meetings, scenes, quirks, greetings and quarrels do.
-    private static bool Routine(Activity activity) => activity is not (Activity.Greet or Activity.PlayFight or Activity.Quirk or Activity.Scene or Activity.Meet);
+    private static bool Routine(Activity activity) => activity is not (Activity.Greet or Activity.PlayFight or Activity.Quirk or Activity.Scene or Activity.Meet or Activity.Legend);
 
     private void ClearPlan(ParkActor actor)
     {
@@ -408,6 +420,8 @@ public sealed partial class ParkLife
             if (_actors.TryGetValue(mountId, out var mount) && mount.Carrying == actor.Resident.Id) mount.Carrying = null;
             Dismount(actor);
         }
+        // Up out of sight for a legend (no flight under way): back on the ground where it rose from.
+        if (actor.InFlight && actor.Flight is null) actor.InFlight = false;
         if (!actor.InFlight) actor.Altitude = 0;
         // Whatever it had made of itself (invisible, blended in) it is itself again.
         if (actor.FadeTo < 1) { actor.FadeFrom = actor.FadeTo = 1; actor.FadeMs = 0; }
@@ -489,6 +503,9 @@ public sealed partial class ParkLife
             case Leap leap:
                 actor.StepUntil = now + leap.Milliseconds;
                 break;
+            case Ascend or Descend:
+                StartSky(actor, step, now);
+                break;
             case Act act:
                 actor.StepUntil = now + act.Milliseconds;
                 if (act.Facing is { } facing) actor.Facing = facing;
@@ -529,6 +546,8 @@ public sealed partial class ParkLife
                 return RunMuster(actor, muster, now);
             case Leap leap:
                 return RunLeap(actor, leap, now);
+            case Ascend or Descend:
+                return RunSky(actor, step, now);
             case Act:
                 if (now < actor.StepUntil) return false;
                 actor.Prop = ParkProp.None;
@@ -641,7 +660,7 @@ public sealed partial class ParkLife
             [Activity.Greet] = 12, [Activity.PlayFight] = 6, [Activity.Dance] = 4, [Activity.Train] = 5,
             [Activity.Swim] = resident.Swims ? 28 : 0, [Activity.Bedtime] = 0, [Activity.Quirk] = 0,
             [Activity.Campfire] = 0, [Activity.Fireside] = 0, [Activity.Fly] = 0,
-            [Activity.Dive] = resident.Leviathan ? 30 : 0, [Activity.Scene] = 0
+            [Activity.Dive] = resident.Leviathan ? 30 : 0, [Activity.Scene] = 0, [Activity.Legend] = 0
         };
         void Scale(Activity activity, float factor) => weights[activity] *= factor;
         switch (resident.Personality)
@@ -688,6 +707,7 @@ public sealed partial class ParkLife
         FlightWeights(actor, weights);
         SceneWeights(actor, weights);
         MeetWeights(actor, weights);
+        LegendWeights(actor, weights);
 
         for (var attempt = 0; attempt < 6; attempt++)
         {
@@ -724,6 +744,8 @@ public sealed partial class ParkLife
                 return PlanHabit(actor);
             case Activity.Meet:
                 return PlanMeet(actor, now);
+            case Activity.Legend:
+                return PlanLegend(actor, now);
             case Activity.Haunt:
                 return PlanHaunt(actor);
             case Activity.Stroll:
@@ -944,6 +966,13 @@ public sealed partial class ParkLife
         if (feeling == ParkPairKind.Rivals && Now - _foughtAt.GetValueOrDefault(PairKey(actor, partner), long.MinValue / 2) < FightAgain)
             feeling = ParkPairKind.None;
         if (feeling == ParkPairKind.Rivals) _foughtAt[PairKey(actor, partner)] = Now;
+        // A legend's sworn rivals: if the one who stops their fights is in the park, it does.
+        if (feeling == ParkPairKind.Rivals && Judge(actor, partner) is { } judge)
+        {
+            actor.PartnerId = null; partner.PartnerId = null;
+            if (PlanSettled(actor, partner, judge, now)) return true;
+            actor.PartnerId = partner.Resident.Id; partner.PartnerId = actor.Resident.Id;
+        }
         if (feeling is ParkPairKind.Love or ParkPairKind.Rivals)
         {
             partner.Plan.Enqueue(new Face(actor.Resident.Id));

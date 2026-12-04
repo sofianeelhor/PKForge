@@ -176,3 +176,65 @@ internal sealed class TouchScroller
         _fling.Start();
     }
 }
+
+/// <summary>
+/// Drag and fling for the painted lists that scroll a whole row at a time (the pad menus,
+/// the trainer card, the Hall of Fame): the finger moves a pixel offset through a
+/// <see cref="TouchScroller"/> and the list shows the row it rounds to. These lists keep
+/// their own scroll marks, so no thumb is drawn or grabbed. A press outside the drag area
+/// never scrolls; it comes back as a tap like any other.
+/// </summary>
+internal sealed class RowTouchScroller
+{
+    private readonly TouchScroller _scroller;
+    private readonly Func<int> _row;
+    private readonly Action<int> _setRow;
+    private readonly Func<int> _maxRow;
+    private readonly Func<float> _rowHeight;
+    private readonly Func<SKPoint, bool> _dragArea;
+    private float _offset;
+    private bool _passive;
+
+    /// <param name="row">The first row shown.</param>
+    /// <param name="setRow">Shows another first row (and repaints).</param>
+    /// <param name="maxRow">The last first row the list allows.</param>
+    /// <param name="rowHeight">One row's pitch, in the touch point's units.</param>
+    /// <param name="dragArea">Where a press may start a drag.</param>
+    /// <param name="slop">How far a finger moves before a press becomes a drag.</param>
+    public RowTouchScroller(IDispatcher dispatcher, Func<int> row, Action<int> setRow, Func<int> maxRow,
+        Func<float> rowHeight, Func<SKPoint, bool> dragArea, float slop)
+    {
+        _row = row;
+        _setRow = setRow;
+        _maxRow = maxRow;
+        _rowHeight = rowHeight;
+        _dragArea = dragArea;
+        // The track sits past any touch, so the thumb is never grabbed.
+        _scroller = new TouchScroller(dispatcher, () => _offset, ScrollTo, () => Math.Max(0, _maxRow()) * Pitch,
+            () => Pitch, () => new SKRect(float.MaxValue, 0, float.MaxValue, 1), slop, grabWidth: 0);
+    }
+
+    private float Pitch => Math.Max(1, _rowHeight());
+
+    private void ScrollTo(float offset)
+    {
+        _offset = offset;
+        var row = Math.Clamp((int)MathF.Round(offset / Pitch), 0, Math.Max(0, _maxRow()));
+        if (row != _row()) _setRow(row);
+    }
+
+    public void Stop() => _scroller.Stop();
+
+    /// <summary>Feeds one touch event; returns the point of a tap (a press released without dragging).</summary>
+    public SKPoint? Handle(SKTouchAction action, SKPoint point)
+    {
+        if (action == SKTouchAction.Pressed)
+        {
+            _scroller.Stop();
+            _offset = _row() * Pitch;
+            _passive = _maxRow() <= 0 || !_dragArea(point);
+        }
+        if (!_passive) return _scroller.Handle(action, point);
+        return action == SKTouchAction.Released ? point : null;
+    }
+}

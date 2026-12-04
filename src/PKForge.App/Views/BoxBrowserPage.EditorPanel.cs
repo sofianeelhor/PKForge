@@ -343,20 +343,30 @@ public sealed partial class BoxBrowserPage
             asset = key.Asset;
         else
         {
-            string? stored = null;
-            try
-            {
-                if (Engine.BoxLayoutService.SupportsWallpapers(session) && box < _viewModel.BoxCount)
-                    stored = Engine.BoxLayoutService.GetBox(session, box).WallpaperAsset;
-            }
-            catch (Exception error) when (error is ArgumentException or InvalidOperationException) { }
-            asset = stored ?? $"box_wp{box % 16 + 1:00}e";
+            asset = WallpaperAsset(session, box);
             _wallpaperKey = (session, box, _viewModel.MutationGeneration, asset);
         }
-        if (Wallpapers.TryGetValue(asset, out var art)) return art;
-        if (!WallpapersLoading.Add(asset)) return null;
-        _ = LoadWallpaperAsync(asset);
-        return null;
+        return WallpaperOf(asset, out _);
+    }
+
+    private static string WallpaperAsset(Domain.ISaveEngineSession session, int box)
+    {
+        string? stored = null;
+        try
+        {
+            if (Engine.BoxLayoutService.SupportsWallpapers(session)) stored = Engine.BoxLayoutService.GetBox(session, box).WallpaperAsset;
+        }
+        catch (Exception error) when (error is ArgumentException or InvalidOperationException) { }
+        return stored ?? $"box_wp{box % 16 + 1:00}e";
+    }
+
+    /// <summary>A wallpaper's art, or null while it loads (<paramref name="ready"/> false: what
+    /// shows it repaints when it arrives) and when there is none.</summary>
+    private (SKImage Art, SKColor Average)? WallpaperOf(string asset, out bool ready)
+    {
+        ready = Wallpapers.TryGetValue(asset, out var art);
+        if (!ready && WallpapersLoading.Add(asset)) _ = LoadWallpaperAsync(asset);
+        return art;
     }
 
     private async Task LoadWallpaperAsync(string asset)
@@ -375,6 +385,7 @@ public sealed partial class BoxBrowserPage
         Wallpapers[asset] = art;
         WallpapersLoading.Remove(asset);
         _canvas.InvalidateSurface();
+        _boxOverview?.ArtLoaded();
     }
 
     /// <summary>The ball icon on the Ball row, pixel-sharp, following the pending ball.</summary>

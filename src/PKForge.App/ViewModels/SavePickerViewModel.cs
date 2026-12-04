@@ -81,20 +81,27 @@ public sealed partial class SaveCard(IReadOnlyList<DetectedSave> saves) : Observ
 /// <summary>Shared one-line descriptions of a save for sheets and pickers.</summary>
 public static class SaveDescriptions
 {
+    /// <summary>"Nov 12", with the year when it isn't this one.</summary>
+    private static string Day(DateTimeOffset moment)
+    {
+        var local = moment.ToLocalTime();
+        return local.ToString(local.Year == DateTimeOffset.Now.Year ? "MMM d" : "MMM d, yyyy");
+    }
+
     public static string Detail(DetectedSave save)
     {
         var parts = new List<string> { EmulatorName(save.Emulator) };
         if (!string.IsNullOrEmpty(save.FolderHint)) parts.Add(save.FolderHint!);
-        if (save.LastModified is { } modified) parts.Add(modified.ToLocalTime().ToString("MMM d, yyyy"));
+        if (save.LastModified is { } modified) parts.Add(Day(modified));
         return string.Join(" · ", parts);
     }
 
-    /// <summary>A tile: its emulators and the latest play date ("melonDS, DraStic · Sep 3, 2026").</summary>
+    /// <summary>A tile: its emulators and the latest play date ("melonDS, DraStic · Sep 3").</summary>
     public static string GroupDetail(IReadOnlyList<DetectedSave> saves)
     {
         var emulators = saves.Select(s => EmulatorName(s.Emulator)).Distinct().ToArray();
         var parts = new List<string> { emulators.Length <= 2 ? string.Join(", ", emulators) : $"{emulators.Length} emulators" };
-        if (saves.Max(s => s.LastModified) is { } latest) parts.Add(latest.ToLocalTime().ToString("MMM d, yyyy"));
+        if (saves.Max(s => s.LastModified) is { } latest) parts.Add(Day(latest));
         return string.Join(" · ", parts);
     }
 
@@ -336,6 +343,10 @@ public partial class SavePickerViewModel : ObservableObject
             _scanningRoot = null;
             AppLog.Info("scan", $"{roots.Count} linked folder(s): {Saves.Count} save(s), {filesSeen} file(s) scanned, {_rejectedCandidates.Count} rejected");
             RebuildGroups();
+            // The National Pokédex takes in every game on the shelf: each dex was read by the scan
+            // itself (and is cached with it), so this is a merge in the background, nothing reopened.
+            IPlatformApplication.Current?.Services.GetService<NationalDexService>()?.ObserveScan([.. Saves]);
+            AchievementService.Current?.ObserveShelf([.. Saves]);
             // Copies set aside are said every time, with where they went: nothing found is ever silently dropped.
             var copies = HiddenSaves.Count(save => save.IsCopy);
             var aside = copies == 0 ? "" : $" {copies} backup {(copies == 1 ? "copy is" : "copies are")} set aside in Saves.";
@@ -573,19 +584,17 @@ public partial class SavePickerViewModel : ObservableObject
             var copies = _detected.Count(save => save.IsCopy && save.DocumentId.StartsWith(folder.TreeId, StringComparison.Ordinal));
             // How many of those the shelf set aside, said as a number: the shelf shows fewer cartridges than "found".
             var aside = HiddenSaves.Count(save => save.IsCopy && save.DocumentId.StartsWith(folder.TreeId, StringComparison.Ordinal));
-            var shown = copies - aside;
             LinkReported?.Invoke($"{emulator} linked",
                 $"Found {found} Pokémon save{(found == 1 ? "" : "s")} in {folder.DisplayName}."
-                + (copies == 0 ? " No backup copies among them: every save is on the Home shelf."
-                    : $" {copies} {(copies == 1 ? "is a backup copy" : "are backup copies")}: {aside} set aside off the Home shelf"
-                        + (shown > 0 ? $", {shown} kept on it as you asked" : "")
-                        + ". Find them in Saves, or in Settings › Games and folders › Hidden saves."));
+                + (aside == 0 ? ""
+                    : $" {aside} backup {(aside == 1 ? "copy is" : "copies are")} not on Home"
+                        + ": find them in Saves."));
             return;
         }
         var rejected = _rejectedCandidates.Count(r => r.StartsWith($"{kind}:", StringComparison.Ordinal));
         LinkReported?.Invoke($"No saves found in {folder.DisplayName}",
             (rejected > 0 ? $"{rejected} file(s) looked like saves but could not be read. " : "")
-            + WhereToPoint(kind) + " The folder stays linked; unlink it from Manage linked storage.");
+            + WhereToPoint(kind));
     }
 
     /// <summary>Which folder to pick, per emulator, for the "nothing found" message.</summary>

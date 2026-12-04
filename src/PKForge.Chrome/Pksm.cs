@@ -77,20 +77,94 @@ public static class Pksm
     public static readonly SKColor BandLegal = new(0x38, 0x8A, 0x58);     // Legality green
     public static readonly SKColor RibbonGold = new(0xE2, 0xB6, 0x4A);
 
-    // ---- Events (mystery-gift pink): the gift world keeps its own colors in every theme ----
-    public static readonly SKColor GiftPink = new(0x45, 0x24, 0x46);
-    public static readonly SKColor GiftPinkLight = new(0x8E, 0x45, 0x70);
+    // ---- Events (mystery-gift pink): the gift world keeps its own colors in every theme, as a
+    // pale pink world on a light theme ----
+    public static SKColor GiftPink => T.Light ? new(0xF4, 0xE6, 0xEF) : new(0x45, 0x24, 0x46);
+    public static SKColor GiftPinkLight => T.Light ? new(0xE3, 0xBC, 0xD3) : new(0x8E, 0x45, 0x70);
     public static readonly SKColor GiftRed = new(0xE5, 0x68, 0x86);
 
-    // ---- Reserved signals ----
-    public static readonly SKColor Legal = new(0x54, 0xD6, 0x8A);
-    public static readonly SKColor Illegal = new(0xF0, 0x68, 0x68);
-    public static readonly SKColor ShinyGold = new(0xF2, 0xC1, 0x4E);     // ONLY the shiny mark
-    public static readonly SKColor CursorRed = new(0xF0, 0x68, 0x68);     // pointer + destructive
-    public static readonly SKColor CursorGreen = new(0x54, 0xD6, 0x8A);   // multi-select pointer (the games' green hand)
-    public static readonly SKColor SignalBlue = new(0x42, 0xBF, 0xE8);    // fixed blue: the male glyph, the blue marking, four IV stars
-    public static readonly SKColor Female = new(0xF0, 0x7A, 0x9B);        // the female glyph
+    // ---- Reserved signals: the same hue in every theme, a deeper shade on a light theme's
+    // pale fills (at least 4.5:1 on its page and panels). A theme whose fills these shades are
+    // not tuned for brings its own (ColorTheme.SignalLegal and the rest) ----
+    private static readonly SKColor LegalOnDark = new(0x54, 0xD6, 0x8A);
+    private static readonly SKColor LegalOnLight = new(0x17, 0x70, 0x3B);
+    private static readonly SKColor IllegalOnDark = new(0xF0, 0x68, 0x68);
+    private static readonly SKColor IllegalOnLight = new(0xB8, 0x24, 0x24);
+    private static readonly SKColor GoldOnDark = new(0xF2, 0xC1, 0x4E);
+    private static readonly SKColor GoldOnLight = new(0x84, 0x5A, 0x00);
+    private static readonly SKColor BlueOnDark = new(0x42, 0xBF, 0xE8);
+    private static readonly SKColor BlueOnLight = new(0x17, 0x63, 0x9A);
+    private static readonly SKColor FemaleOnDark = new(0xF0, 0x7A, 0x9B);
+    private static readonly SKColor FemaleOnLight = new(0xB0, 0x2E, 0x56);
+
+    public static SKColor Legal => T.SignalLegal ?? (T.Light ? LegalOnLight : LegalOnDark);
+    public static SKColor Illegal => T.SignalIllegal ?? (T.Light ? IllegalOnLight : IllegalOnDark);
+    public static SKColor ShinyGold => T.SignalGold ?? (T.Light ? GoldOnLight : GoldOnDark);     // ONLY the shiny mark
+    public static SKColor CursorRed => Illegal;                                  // pointer + destructive
+    public static SKColor CursorGreen => Legal;                                  // multi-select pointer (the games' green hand)
+    public static SKColor SignalBlue => T.SignalMale ?? (T.Light ? BlueOnLight : BlueOnDark);    // fixed blue: the male glyph, the blue marking, four IV stars
+    public static SKColor Female => T.SignalFemale ?? (T.Light ? FemaleOnLight : FemaleOnDark);  // the female glyph
     public static SKColor FocusBlue => T.Cyan;
+
+    // ---- Light themes (ColorTheme.Light); in a dark theme each of these is the dark look ----
+
+    /// <summary>
+    /// Ink for text and glyphs on a fill every theme keeps dark (the void title bar, pager keys
+    /// and count plates, type plates): <paramref name="ink"/>, or the pale page in a light theme.
+    /// </summary>
+    public static SKColor OnDark(SKColor ink) => T.Light ? T.Deck : ink;
+
+    /// <summary>Ink on the accent (the key discs): the void, or the pale page where the accent is dark.</summary>
+    public static SKColor AccentInk => T.Light ? T.Deck : T.Void;
+
+    /// <summary>
+    /// The drop under a text: <paramref name="shadow"/>, except that dark ink in a light theme
+    /// wears the theme's pale shadow (a dark drop would only smear it).
+    /// </summary>
+    public static SKColor TextShadow(SKColor ink, SKColor shadow) =>
+        T.Light && shadow.Alpha > 0 && ink.Red * 0.299f + ink.Green * 0.587f + ink.Blue * 0.114f < 128
+            ? T.Shadow.WithAlpha(shadow.Alpha)
+            : shadow;
+
+    /// <summary>
+    /// A fixed signal colour tuned for dark panels, or its deep shade on a light theme's pale
+    /// ones, deepened further where the theme's page needs it (<see cref="Legible"/>).
+    /// </summary>
+    public static SKColor Signal(SKColor onDark, SKColor onLight) => T.Light ? Legible(onLight) : onDark;
+
+    /// <summary>
+    /// The shiny gold on <paramref name="ground"/>: the theme's gold, or the bright one where the
+    /// ground stays dark in every theme (the games' box wallpapers), whichever reads better.
+    /// </summary>
+    public static SKColor ShinyGoldOn(SKColor ground) =>
+        Contrast(GoldOnDark, ground) >= Contrast(ShinyGold, ground) ? GoldOnDark : ShinyGold;
+
+    /// <summary>
+    /// A colour that carries meaning used as text (a learn source, a tag): itself, or on a
+    /// light theme the same hue deepened until it reads at 4.5:1 on the page.
+    /// </summary>
+    public static SKColor Legible(SKColor color)
+    {
+        if (!T.Light) return color;
+        for (var i = 0; i < 20 && Contrast(color, T.Deck) < 4.5; i++)
+            color = new SKColor((byte)(color.Red * 0.9f), (byte)(color.Green * 0.9f), (byte)(color.Blue * 0.9f), color.Alpha);
+        return color;
+    }
+
+    private static double Contrast(SKColor a, SKColor b)
+    {
+        static double Lum(SKColor c)
+        {
+            static double Channel(byte v) => v / 255.0 <= 0.03928 ? v / 255.0 / 12.92 : Math.Pow((v / 255.0 + 0.055) / 1.055, 2.4);
+            return 0.2126 * Channel(c.Red) + 0.7152 * Channel(c.Green) + 0.0722 * Channel(c.Blue);
+        }
+        var (la, lb) = (Lum(a), Lum(b));
+        return (Math.Max(la, lb) + 0.05) / (Math.Min(la, lb) + 0.05);
+    }
+
+    /// <summary>White chrome drawn on the theme's panels (pale icons, hairlines): white, or ink in a light
+    /// theme, or the theme's own icon ink (<see cref="ColorTheme.IconInk"/>).</summary>
+    public static SKColor PanelWhite => T.IconInk ?? (T.Light ? T.Ink : SKColors.White);
 
     /// <summary>Per-box wallpapers in the storage world: dark tinted worlds, cycling.</summary>
     public static readonly SKColor[] BoxWallpapers =

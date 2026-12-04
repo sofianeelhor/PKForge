@@ -35,12 +35,11 @@ public static class SaveIdentitySheet
         var options = new List<PadOption>();
         if (offerOpen) options.Add(new PadOption(OpenOption, IconPath: "play"));
         options.Add(new PadOption(RenameOption, IconPath: "rename"));
-        options.Add(new PadOption(ColorOption, Glyph: "●", Accent: SaveColors.For(resolved?.ColorKey, save.Generation),
-            Detail: "The colour of this save's cartridge on the Home shelf."));
-        if (guess is not null) options.Add(new PadOption(GameOption, IconPath: "game", Detail: "Say which game this is, or which game a ROM hack is built on."));
+        options.Add(new PadOption(ColorOption, Glyph: "●", Accent: SaveColors.For(resolved?.ColorKey, save.Generation)));
+        if (guess is not null) options.Add(new PadOption(GameOption, IconPath: "game", Detail: "Which game it is, or which one the ROM hack is built on."));
         options.Add(new PadOption(ArtOption, Glyph: "▣", Detail: ArtStore?.HasAny(save.CustomArtKey ?? "") == true
-            ? "Your own images are set. Change or reset them."
-            : "Use your own cartridge art, logo and banner for this game."));
+            ? "Your images are set."
+            : "Cartridge, logo and banner."));
         // Only saves the box already warned about as a suspected ROM hack carry the choice.
         var flaggedHack = RomHackNotice.IsFlagged(save.DocumentId);
         var acceptedHack = store.Get(save.DocumentId)?.AcceptedHackRisk == true;
@@ -48,8 +47,8 @@ public static class SaveIdentitySheet
             options.Add(new PadOption(ReadOnlyOption, IconPath: "box", Detail: $"{RomHackNotice.Marker} · editing allowed at your own risk"));
         else if (flaggedHack)
             options.Add(new PadOption(RomHackNotice.EditOption, Glyph: "!", Accent: UiTokens.Bad, Detail: $"{RomHackNotice.Marker} · read-only now"));
-        options.Add(new PadOption(HideOption, IconPath: "hide", Detail: "Remove from Home and pickers. Settings can show it again."));
-        if (resolved is { IsCustomized: true }) options.Add(new PadOption(ResetOption, IconPath: "restore", Detail: "Forget your name, colour and game choices. The file is not touched."));
+        options.Add(new PadOption(HideOption, IconPath: "hide", Detail: "Settings can show it again."));
+        if (resolved is { IsCustomized: true }) options.Add(new PadOption(ResetOption, IconPath: "restore"));
 
         var choice = await PadMenu.ShowAsync(host, save.GameLabel, Describe(save), [.. options]);
         var current = store.Get(save.DocumentId) ?? new SaveIdentity(save.DocumentId);
@@ -81,7 +80,7 @@ public static class SaveIdentitySheet
                 return false;
             case ResetOption:
                 if (await PadMenu.ConfirmAsync(host, "Reset to detected",
-                        "Forget this save's name, color, game choice, your own game art and ROM-hack editing choice, and show it again if hidden? The save file itself is not touched.", "Reset"))
+                        "Forgets its name, color, game, art and ROM hack choice. The save file stays as it is.", "Reset"))
                 {
                     if (current.ArtKey is { } key && ArtStore is { } art)
                         foreach (var kind in CustomGameArt.Kinds) art.Remove(key, kind);
@@ -114,15 +113,15 @@ public static class SaveIdentitySheet
             var key = current.ArtKey;
             var options = CustomGameArt.Kinds.Select(kind => new PadOption(GameArtPaint.KindTitle(kind), Glyph: "▣",
                 Detail: (art.PathOf(key, kind) is not null ? "Your image" : "Default") + " · " + Where(kind))).ToArray();
-            var choice = await PadMenu.ShowAtAsync(host, "Game art", $"{name}\nImages are kept in PKForge's data and travel with the PKForge folder and data exports.", start, options);
+            var choice = await PadMenu.ShowAtAsync(host, "Game art", $"{name}", start, options);
             if (choice is null) return;
             var kindChosen = CustomGameArt.Kinds.First(k => GameArtPaint.KindTitle(k) == choice);
             start = CustomGameArt.Kinds.ToList().IndexOf(kindChosen);
 
             const string pick = "Choose an image…";
             const string reset = "Reset to default";
-            var actions = new List<PadOption> { new(pick, Glyph: "+", Detail: "PNG, JPEG, WebP, GIF or BMP from this device. Large images are scaled down, pixel art stays sharp.") };
-            if (art.PathOf(key, kindChosen) is not null) actions.Add(new(reset, IconPath: "restore", Detail: "Go back to the bundled art (or the cartridge mark)."));
+            var actions = new List<PadOption> { new(pick, Glyph: "+", Detail: "PNG, JPEG, WebP, GIF or BMP.") };
+            if (art.PathOf(key, kindChosen) is not null) actions.Add(new(reset, IconPath: "restore"));
             var action = await PadMenu.ShowAsync(host, GameArtPaint.KindTitle(kindChosen), Where(kindChosen), [.. actions]);
             if (action == pick) await PickArtAsync(host, store, current, save, art, kindChosen, name);
             else if (action == reset && key is not null)
@@ -163,7 +162,7 @@ public static class SaveIdentitySheet
         }
         if (png is null)
         {
-            await PadMenu.ShowAsync(host, "Not a usable image", $"{document.DisplayName} could not be read as an image (or is larger than 24 MB). Nothing was changed.", "OK");
+            await PadMenu.ShowAsync(host, "Not a usable image", $"{document.DisplayName} is not an image PKForge can read, or is larger than 24 MB.", "OK");
             return;
         }
 
@@ -177,7 +176,7 @@ public static class SaveIdentitySheet
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException)
         {
             AppLog.Warn("gameart", $"Could not keep the image: {error.Message}");
-            await PadMenu.ShowAsync(host, "Not saved", "PKForge could not keep this image. Nothing was changed.", "OK");
+            await PadMenu.ShowAsync(host, "Not saved", "The image could not be saved.", "OK");
             return;
         }
         store.Set(current with { ArtKey = key }); // also refreshes the shelf when only the image changed
@@ -206,7 +205,7 @@ public static class SaveIdentitySheet
     private static async Task PickColorAsync(Grid host, ISaveIdentityStore store, SaveIdentity current, int generation)
     {
         const string eraOption = "Console color";
-        var options = new List<PadOption> { new(eraOption, Glyph: "●", Accent: Kit.EraColor(generation), Detail: "The standard colour for this generation.") };
+        var options = new List<PadOption> { new(eraOption, Glyph: "●", Accent: Kit.EraColor(generation)) };
         options.AddRange(SaveIdentityPalette.Swatches.Select(s =>
             new PadOption(s.Key == current.ColorKey ? $"{s.Name} ✓" : s.Name, Glyph: "●", Accent: SaveColors.For(s.Key, generation))));
         var choice = await PadMenu.ShowAsync(host, "Cartridge color", null, [.. options]);
@@ -224,21 +223,21 @@ public static class SaveIdentitySheet
         var message = guess.Family switch
         {
             SaveLayoutFamily.Cfru or SaveLayoutFamily.UnboundCfru or SaveLayoutFamily.GsChroniclesCfru =>
-                "This save uses a CFRU layout. Only games that write it are listed, so PKForge never opens it with the wrong engine.",
+                "Only games that write this kind of save are listed.",
             SaveLayoutFamily.RechargedYellow =>
-                "This save carries Recharged Yellow's repacked SaveBlock1. It is opened with the hack's own engine so the party and bag stay correct.",
+                "PKForge recognized Recharged Yellow.",
             SaveLayoutFamily.Quetzal =>
-                "This save uses Quetzal's 16-section layout and its own party/PC records. It is opened with the hack's engine.",
+                "PKForge recognized Quetzal.",
             SaveLayoutFamily.Expansion =>
-                "This save uses the pokeemerald-expansion mon codec. It is opened with the expansion engine.",
+                "PKForge recognized a pokeemerald-expansion hack.",
             SaveLayoutFamily.SoulGold =>
-                "This save carries Soul Gold's 96-byte party and BX box storage. It is opened with the hack's engine.",
+                "PKForge recognized Soul Gold.",
             SaveLayoutFamily.OriginHeartGold =>
-                "This save carries Origin HeartGold's larger save blocks and 24 boxes. It is opened with the hack's engine.",
+                "PKForge recognized Origin HeartGold.",
             SaveLayoutFamily.EliteRedux =>
-                "This save uses Elite Redux's single rotating save slot and its own Pokémon records. It is opened with the hack's engine.",
-            SaveLayoutFamily.Other => "Pick the retail game, or mark it as a ROM hack built on it.",
-            _ => "Only games that share this save's layout are listed. A ROM hack built on it keeps the retail engine.",
+                "PKForge recognized Elite Redux.",
+            SaveLayoutFamily.Other => "Pick the game, or the one the ROM hack is built on.",
+            _ => "Pick the game, or the one the ROM hack is built on.",
         };
         var choice = await PadMenu.ShowAsync(host, "This game is…", message, options);
         if (choice is null) return;

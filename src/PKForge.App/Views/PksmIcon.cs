@@ -5,7 +5,8 @@ namespace PKForge.App.Views;
 /// <summary>
 /// The bundled PKSM pixel-icon set as MAUI image sources. Icons ship as PNGs under
 /// ui/pksm/ (see Resources/UI/ATTRIBUTION.md); they are tinted once on first use —
-/// native authored color, logo cyan for navy panels, white, or logo-void — and cached until the
+/// native authored color, logo cyan for navy panels, white, the panel ink (white, or dark on a
+/// light theme) or logo-void — and cached until the
 /// color theme changes.
 /// </summary>
 public static class PksmIcons
@@ -26,6 +27,8 @@ public static class PksmIcons
     public const string Cyan = "cyan";
     public const string Dark = "dark";
     public const string White = "white";
+    /// <summary>Pale on the dark themes' panels, ink on a light theme's: an icon that sits on the theme's own panel.</summary>
+    public const string Ink = "ink";
     public const string Native = "native";
 
     /// <summary>Semantic → bundled asset file (the vocabulary lives in <see cref="PksmIconCatalog"/>).</summary>
@@ -62,6 +65,7 @@ public static class PksmIcons
                 Periwinkle => (SKColor?)null, // native
                 Native => (SKColor?)null,
                 White => SKColors.White,
+                Ink => Pksm.PanelWhite,
                 Dark => Pksm.LogoVoid,
                 Cyan => Pksm.LogoCyan,
                 _ => Pksm.LogoCyan,

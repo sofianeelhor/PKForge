@@ -124,11 +124,12 @@ internal static class CfruPk3
     /// <paramref name="game"/>, or null with the reason one of its species, form, moves, held
     /// item, ability or ball has no counterpart there.
     /// </summary>
+    /// <param name="speciesFor">The hack's species id for a national species and form, 0 when it has none.</param>
     /// <param name="abilities">The national ability ids a hack species' two slots and hidden slot hold.</param>
     /// <param name="storeBall">The hack's ball id for a PKHeX ball, -1 when it has none.</param>
     /// <param name="adjustments">Receives what changed to fit the hack (an ability it lacks).</param>
     public static Inbound? FromPkm(PKM pkm, string game,
-        Func<int, int> speciesFromNational, Func<int, int> moveFromNational, Func<int, int> itemFromNational,
+        Func<int, int, int> speciesFor, Func<int, int> moveFromNational, Func<int, int> itemFromNational,
         Func<int, (int A1, int A2, int Hidden)> abilities, Func<int, int> storeBall, out string? refusal,
         List<string>? adjustments = null)
     {
@@ -136,15 +137,17 @@ internal static class CfruPk3
         var name = pkm.Species < strings.specieslist.Length ? strings.specieslist[pkm.Species] : $"#{pkm.Species}";
         refusal = null;
 
-        var species = speciesFromNational(pkm.Species);
+        // A CFRU record stores no form (Unown's letter comes from its PID): a form is a species
+        // of its own there, and one the hack lacks is refused, never landed as the base species.
+        var form = pkm.Format == 3 || pkm.Species == (ushort)Species.Unown ? 0 : pkm.Form;
+        var species = speciesFor(pkm.Species, 0);
         if (species <= 0)
         {
             refusal = $"{name} does not exist in {game}.";
             return null;
         }
-        // A CFRU record stores no form (Unown's letter comes from its PID): a later form would
-        // land as the base species, so it is refused rather than silently changed.
-        if (pkm.Format > 3 && pkm.Form != 0 && pkm.Species != (ushort)Species.Unown)
+        // Generation 6's cosplay Pikachu carry the form numbers later games gave its caps.
+        if (form != 0 && (pkm.Context == EntityContext.Gen6 && pkm.Species == (ushort)Species.Pikachu || (species = speciesFor(pkm.Species, form)) <= 0))
         {
             refusal = $"{name} is in a form {game} cannot store.";
             return null;

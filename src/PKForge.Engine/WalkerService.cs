@@ -120,10 +120,17 @@ public static class WalkerService
         return (copy, growth);
     }
 
-    /// <summary>The homecoming on a Bank Pokémon's bytes.</summary>
+    /// <summary>The homecoming on a Bank Pokémon's bytes, in the format they are in: a ROM hack's
+    /// record stays that record, which its own game takes back.</summary>
     public static (byte[] Data, WalkerGrowth Growth)? ComeHome(byte[] data, string? format, WalkerHomecoming home, out string why)
     {
         why = "It could not be read.";
+        if (RadicalRed.CfruEntity.Recognize(format, data) is { } hack)
+        {
+            if (RadicalRed.CfruEntity.Grow(data, hack, home.Exp, home.Friendship, level => level + 1) is not { } grown) return null;
+            why = "It is already as strong and as close to you as a walk can make it.";
+            return grown is { Exp: 0, Friendship: 0 } ? null : (grown.Data, new WalkerGrowth(grown.LevelBefore, grown.LevelAfter, grown.Exp, grown.Friendship));
+        }
         if (EntityBytes.Parse(data, format) is not { } pk) return null;
         if (ComeHome(pk, home, out why) is not { } done) return null;
         var bytes = new byte[done.Pokemon.SIZE_PARTY];

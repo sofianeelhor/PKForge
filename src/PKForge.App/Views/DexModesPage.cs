@@ -10,16 +10,22 @@ using SkiaSharp.Views.Maui.Controls;
 namespace PKForge.App.Views;
 
 /// <summary>
-/// The Origin Dex, the Extended Living Dex and its box planner on one painted screen
-/// (<see cref="DexModesPaint"/>). Origin: a species counts only through a Pokémon obtained in
+/// The National Pokédex, the Origin Dex, the Extended Living Dex and its box planner on one painted
+/// screen (<see cref="DexModesPaint"/>). National: every species seen or caught in any of your games,
+/// ever (<see cref="NationalDexService"/>), so a Charmander that evolved still counts; the sheet says
+/// which games saw and caught it first. Origin: a species counts only through a Pokémon obtained in
 /// its own generation; the sheet lists where the native and the other candidates are.
 /// Extended: every collectible form, with a switch per category. Boxes: the extended dex laid
 /// out in boxes, applied to the Bank as one placement batch after a confirmation, nothing lost.
-/// Reads the Bank and every save; only "Apply to the Bank" writes, and only slot placements.
+/// Reads the Bank and every save; only "Apply to the Bank" writes, and only slot placements (and
+/// leaving a game out of the National Pokédex, after a confirmation, changes that record alone).
 /// </summary>
 public sealed class DexModesPage : IPadPagingHandler
 {
-    private enum Mode { Origin, Extended, Boxes }
+    private enum Mode { National, Origin, Extended, Boxes }
+
+    /// <summary>The National Pokédex's Y filter, in the order Y walks it.</summary>
+    private enum Shown { All, Missing, SeenOnly, Caught }
 
     private static readonly string[] Romans = ["ALL", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX"];
     private static readonly (DexFormCategories Category, string Label)[] Toggles =
@@ -55,6 +61,10 @@ public sealed class DexModesPage : IPadPagingHandler
     private IReadOnlyList<DexSpeciesForms> _catalog = [];
     private OriginDexReport? _origin;
     private ExtendedDexReport? _extended;
+    private NationalDexBook _book = new();
+    private NationalDexReport? _national;
+    private Shown _shown = Shown.All;
+    private bool _collectionLoaded;
     private IReadOnlyList<DexPlannedBox> _layout = [];
     private readonly List<int> _view = [];   // Origin: entry index; Extended: cell index
     private Mode _mode = Mode.Origin;
@@ -73,12 +83,13 @@ public sealed class DexModesPage : IPadPagingHandler
     private float _dragRows;
     private bool _dragged;
 
-    public static async Task ShowAsync(Grid host, BoxBrowserViewModel viewModel, IGameDataService data, ISpriteService sprites)
+    /// <param name="national">Opens on the National Pokédex (only its record is read: quick); else on the Origin dex.</param>
+    public static async Task ShowAsync(Grid host, BoxBrowserViewModel viewModel, IGameDataService data, ISpriteService sprites, bool national = false)
     {
         var session = IPlatformApplication.Current?.Services.GetService<ISaveSessionService>()?.CurrentSession;
         try
         {
-            await new DexModesPage(host, viewModel, session, data, sprites)._result.Task;
+            await new DexModesPage(host, viewModel, session, data, sprites, national)._result.Task;
         }
         catch (Exception error)
         {
@@ -86,8 +97,9 @@ public sealed class DexModesPage : IPadPagingHandler
         }
     }
 
-    private DexModesPage(Grid host, BoxBrowserViewModel viewModel, ISaveEngineSession? session, IGameDataService data, ISpriteService sprites)
+    private DexModesPage(Grid host, BoxBrowserViewModel viewModel, ISaveEngineSession? session, IGameDataService data, ISpriteService sprites, bool national)
     {
+        _mode = national ? Mode.National : Mode.Origin;
         _host = host;
         _viewModel = viewModel;
         _session = session;
@@ -99,12 +111,7 @@ public sealed class DexModesPage : IPadPagingHandler
 
         _canvas.PaintSurface += PaintGuard.Wrap("DexModesPage.OnPaint", OnPaint);
         _canvas.Touch += OnTouch;
-        _footer.Content = DsChrome.Footer(
-            ("A", "Select", () => OnPadButton(PadButton.A)),
-            ("LR", "Tab", () => OnPadButton(PadButton.R)),
-            ("Y", "Missing only", () => OnPadButton(PadButton.Y)),
-            ("X", "Mode", () => OnPadButton(PadButton.X)),
-            ("B", "Done", () => OnPadButton(PadButton.B)));
+        BuildFooter();
         var screen = new Grid
         {
             Padding = new Thickness(14, 12, 14, 0),
@@ -115,13 +122,17 @@ public sealed class DexModesPage : IPadPagingHandler
         Grid.SetRow(_footer, 1);
         _overlay = Kit.AttachOverlay(host, new Grid { Children = { DsChrome.GridBackground(), screen } });
 
-        var loader = LoadingOverlay.Show(_host, "READING YOUR COLLECTION…", "Every Bank slot and every save on the shelf, with where each Pokémon comes from.");
+        var loader = national
+            ? LoadingOverlay.Show(_host, "OPENING THE NATIONAL POKÉDEX…", "Every species seen or caught in any of your games.")
+            : LoadingOverlay.Show(_host, "READING YOUR COLLECTION…");
         _ = Task.Run(async () =>
         {
             try
             {
-                var collection = await CollectAsync();
-                var catalog = DexModeSources.Catalog();
+                var book = await ReadBookAsync();
+                // The National Pokédex needs its record alone; the other modes read every save, later if asked.
+                var collection = national ? null : await CollectAsync();
+                var catalog = national ? [] : DexModeSources.Catalog();
                 await MainThread.InvokeOnMainThreadAsync(() =>
                 {
                     loader.Close();
@@ -132,8 +143,13 @@ public sealed class DexModesPage : IPadPagingHandler
                         _result.TrySetResult(false);
                         return;
                     }
-                    _collection = collection;
-                    _catalog = catalog;
+                    _book = book;
+                    if (collection is not null)
+                    {
+                        _collection = collection;
+                        _catalog = catalog;
+                        _collectionLoaded = true;
+                    }
                     Recompute();
                     _loaded = true;
                     _router?.Push(this);
@@ -150,6 +166,40 @@ public sealed class DexModesPage : IPadPagingHandler
                 });
             }
         });
+    }
+
+    /// <summary>The National Pokédex as recorded, once the merges already asked for (the Bank's now) are done.</summary>
+    private static async Task<NationalDexBook> ReadBookAsync()
+    {
+        if (IPlatformApplication.Current?.Services.GetService<NationalDexService>() is not { } natdex) return new NationalDexBook();
+        natdex.ObserveBank();
+        await natdex.WhenIdle();
+        return natdex.Store.Read();
+    }
+
+    /// <summary>The other modes read every save: done once, behind the loading screen, the first time one is chosen.</summary>
+    private async Task EnsureCollectionAsync()
+    {
+        if (_collectionLoaded) return;
+        _router?.Remove(this);
+        var loader = LoadingOverlay.Show(_host, "READING YOUR COLLECTION…");
+        try
+        {
+            var collection = await Task.Run(CollectAsync);
+            _catalog = await Task.Run(DexModeSources.Catalog);
+            _collection = collection;
+            _collectionLoaded = true;
+        }
+        catch (Exception error)
+        {
+            AppLog.Error("dex-modes", "Reading the collection failed", error);
+            _status = $"Your collection could not be read. {Domain.ErrorText.Plain(error)}";
+        }
+        finally
+        {
+            loader.Close();
+            _router?.Push(this);
+        }
     }
 
     /// <summary>The Bank, the open save (live) and every other save on the shelf.</summary>
@@ -189,9 +239,13 @@ public sealed class DexModesPage : IPadPagingHandler
     {
         var species = Enumerable.Range(1, Math.Min(CollectionDex.MaxSpecies, _data.SpeciesNames.Count - 1))
             .Where(id => _data.SpeciesNames[id].Length > 0);
-        _origin = OriginDex.Compute(_shiny ? _collection.Where(m => m.Shiny) : _collection, species);
-        _extended = ExtendedDex.Compute(_catalog, _collection, _categories, _shiny);
-        _layout = DexBoxPlanner.Layout(_extended.Cells, _breaks);
+        _national = NationalDex.Compute(_book, species);
+        if (_collectionLoaded)
+        {
+            _origin = OriginDex.Compute(_shiny ? _collection.Where(m => m.Shiny) : _collection, species);
+            _extended = ExtendedDex.Compute(_catalog, _collection, _categories, _shiny);
+            _layout = DexBoxPlanner.Layout(_extended.Cells, _breaks);
+        }
         _plan = null;
         _box = Math.Clamp(_box, 0, Math.Max(0, _layout.Count - 1));
         RefreshView();
@@ -202,7 +256,15 @@ public sealed class DexModesPage : IPadPagingHandler
     private void RefreshView()
     {
         _view.Clear();
-        if (_mode == Mode.Origin && _origin is not null)
+        if (_mode == Mode.National && _national is not null)
+        {
+            for (var i = 0; i < _national.Entries.Count; i++)
+            {
+                var e = _national.Entries[i];
+                if (InGeneration(e.Species) && Passes(e)) _view.Add(i);
+            }
+        }
+        else if (_mode == Mode.Origin && _origin is not null)
         {
             for (var i = 0; i < _origin.Entries.Count; i++)
             {
@@ -220,6 +282,22 @@ public sealed class DexModesPage : IPadPagingHandler
         }
         SetCursor(_cursor);
     }
+
+    private bool Passes(NationalDexEntry entry) => _shown switch
+    {
+        Shown.Missing => entry.State == NationalDexState.Missing,
+        Shown.SeenOnly => entry.State == NationalDexState.Seen,
+        Shown.Caught => entry.State == NationalDexState.Caught,
+        _ => true,
+    };
+
+    private static string Label(Shown shown) => shown switch
+    {
+        Shown.Missing => "Missing",
+        Shown.SeenOnly => "Seen only",
+        Shown.Caught => "Caught",
+        _ => "All",
+    };
 
     private int Count => _mode == Mode.Boxes ? DexModesPaint.BoxColumns * DexModesPaint.BoxRows : _view.Count;
 
@@ -247,9 +325,21 @@ public sealed class DexModesPage : IPadPagingHandler
         SetCursor(target);
     }
 
+    private async Task SetModeAsync(Mode mode)
+    {
+        if (mode != Mode.National && !_collectionLoaded)
+        {
+            await EnsureCollectionAsync();
+            if (!_collectionLoaded) { Invalidate(); return; }
+            Recompute();
+        }
+        SetMode(mode);
+    }
+
     private void SetMode(Mode mode)
     {
         _mode = mode;
+        BuildFooter();
         _cursor = 0;
         _scrollRow = 0;
         _status = "";
@@ -296,6 +386,8 @@ public sealed class DexModesPage : IPadPagingHandler
 
     // ── What sits under the cursor ───────────────────────────────────────────
 
+    private NationalDexEntry? CurrentNational => _mode == Mode.National && _cursor < _view.Count ? _national!.Entries[_view[_cursor]] : null;
+
     private OriginDexEntry? CurrentOrigin => _mode == Mode.Origin && _cursor < _view.Count ? _origin!.Entries[_view[_cursor]] : null;
 
     private ExtendedDexCell? CurrentCell
@@ -320,8 +412,13 @@ public sealed class DexModesPage : IPadPagingHandler
 
     private static string Origin(DexMon mon) => mon.OriginGame.Length > 0 ? $"{mon.Where.Describe()} · {mon.OriginGame}" : mon.Where.Describe();
 
+    private const string GamesAction = "Your games in this dex…";
+
     private List<string> Actions() => _mode switch
     {
+        Mode.National => CurrentNational is not null
+            ? ["How to get it", $"Show: {Label(_shown)}", GamesAction]
+            : [$"Show: {Label(_shown)}", GamesAction],
         Mode.Origin => CurrentOrigin is { } e
             ? [$"How to get it in a Gen {Romans[e.Generation]} game", _shiny ? "Shiny: on" : "Shiny: off"]
             : [_shiny ? "Shiny: on" : "Shiny: off"],
@@ -332,6 +429,29 @@ public sealed class DexModesPage : IPadPagingHandler
     private List<DexModesRow> Rows()
     {
         var rows = new List<DexModesRow>();
+        if (_mode == Mode.National)
+        {
+            if (CurrentNational is not { } n) return rows;
+            if (n.State == NationalDexState.Missing)
+            {
+                rows.Add(new("Your games", "none has seen it yet"));
+                return rows;
+            }
+            // Four lines at most, so the actions keep their place on a short screen.
+            if (n.FirstSeen is { } seen && (n.FirstCaught is not { } c || c.Game != seen.Game || c.At != seen.At))
+                rows.Add(new("First seen", $"{Game(seen.Game)} · {When(seen.At)}"));
+            if (n.FirstCaught is { } caught) rows.Add(new("First caught", $"{Game(caught.Game)} · {When(caught.At)}"));
+            var games = n.Sightings.Where(s => !s.Game.IsBank).ToList();
+            var shown = rows.Count == 1 ? 2 : 1;
+            foreach (var sighting in games.Take(shown))
+                rows.Add(new(NationalDex.Describe(sighting.Game), sighting.Caught ? "caught" : "seen"));
+            var also = new List<string>();
+            if (games.Count > shown) also.Add(games.Count - shown == 1 ? "1 more game" : $"{games.Count - shown} more games");
+            if (n.EverInBank) also.Add("the Bank");
+            if (n.Forms.Count > 0) also.Add(n.Forms.Count == 1 ? "1 other form" : $"{n.Forms.Count} other forms");
+            if (also.Count > 0) rows.Add(new("Also", string.Join(", ", also)));
+            return rows;
+        }
         if (_mode == Mode.Origin)
         {
             if (CurrentOrigin is not { } e) return rows;
@@ -377,8 +497,17 @@ public sealed class DexModesPage : IPadPagingHandler
 
     private async Task RunActionAsync(string action)
     {
+        if (action.StartsWith("Show:", StringComparison.Ordinal)) { CycleShown(); return; }
+        if (action == GamesAction) { await ShowGamesAsync(); return; }
+        if (action == "How to get it" && CurrentNational is { } missing)
+        {
+            _router?.Remove(this);
+            try { await EncounterGallery.ShowAllGamesForSpeciesAsync(_host, _viewModel, _session, missing.Species, Invalidate); }
+            finally { _router?.Push(this); }
+            return;
+        }
         if (action.StartsWith("Shiny:", StringComparison.Ordinal)) { _shiny = !_shiny; Recompute(); return; }
-        if (action == "Plan the boxes") { SetMode(Mode.Boxes); return; }
+        if (action == "Plan the boxes") { await SetModeAsync(Mode.Boxes); return; }
         if (action == "Back to the list") { SetMode(Mode.Extended); return; }
         if (action.StartsWith("How to get", StringComparison.Ordinal) && CurrentOrigin is { } e)
         {
@@ -403,8 +532,7 @@ public sealed class DexModesPage : IPadPagingHandler
         {
             choice = await PadMenu.ShowAsync(_host, "Arrange the Bank?",
                 $"{plan.Placed} Pokémon go into boxes {plan.StartBox + 1:00}-{plan.StartBox + plan.Boxes:00}"
-                + (plan.Displaced > 0 ? $"; {plan.Displaced} already there move after them." : ".")
-                + " Nothing is created or released, locked boxes are left alone.",
+                + (plan.Displaced > 0 ? $"; {plan.Displaced} already there move after them." : "."),
                 "Arrange", "Cancel");
         }
         finally { _router?.Push(this); }
@@ -421,7 +549,7 @@ public sealed class DexModesPage : IPadPagingHandler
             _status = $"Not arranged. {Domain.ErrorText.Plain(error)}";
         }
         // Every save on the shelf is read again: off the UI thread, behind the loading screen.
-        var loader = LoadingOverlay.Show(_host, "READING YOUR COLLECTION…", "Every Bank slot and every save on the shelf, with where each Pokémon comes from.");
+        var loader = LoadingOverlay.Show(_host, "READING YOUR COLLECTION…");
         try { _collection = await Task.Run(CollectAsync); }
         catch (Exception error)
         {
@@ -439,17 +567,21 @@ public sealed class DexModesPage : IPadPagingHandler
         try
         {
             choice = await PadMenu.ShowAsync(_host, "Dex mode", null,
+                new PadOption("National dex", Detail: "All your games ever saw or caught."),
                 new PadOption("Origin dex", Detail: "A species counts only from a game of its own generation."),
-                new PadOption("Extended living dex", Detail: "Every form, with a switch for each kind."),
-                new PadOption("Box planner", Detail: "The extended dex laid out in boxes, appliable to the Bank."),
-                new PadOption(_shiny ? "Shiny: on" : "Shiny: off", Detail: "Only shiny Pokémon count."));
+                new PadOption("Extended living dex", Detail: "Every form."),
+                new PadOption("Box planner", Detail: "Lay out the Bank in dex order."),
+                new PadOption(_shiny ? "Shiny: on" : "Shiny: off", Detail: "Not in the National dex."),
+                new PadOption(GamesAction, Detail: "Leave one out or start over."));
         }
         finally { _router?.Push(this); }
         switch (choice)
         {
-            case "Origin dex": SetMode(Mode.Origin); break;
-            case "Extended living dex": SetMode(Mode.Extended); break;
-            case "Box planner": SetMode(Mode.Boxes); break;
+            case "National dex": SetMode(Mode.National); break;
+            case "Origin dex": await SetModeAsync(Mode.Origin); break;
+            case "Extended living dex": await SetModeAsync(Mode.Extended); break;
+            case "Box planner": await SetModeAsync(Mode.Boxes); break;
+            case GamesAction: if (_mode != Mode.National) SetMode(Mode.National); await ShowGamesAsync(); break;
             case { } shiny when shiny.StartsWith("Shiny", StringComparison.Ordinal): _shiny = !_shiny; Recompute(); break;
         }
     }
@@ -457,6 +589,79 @@ public sealed class DexModesPage : IPadPagingHandler
     private void Activate()
     {
         if (_mode == Mode.Origin && CurrentOrigin is not null) _ = RunActionAsync(Actions()[0]);
+        else if (CurrentNational is not null) _ = RunActionAsync("How to get it");
+    }
+
+    private void CycleShown()
+    {
+        _shown = (Shown)(((int)_shown + 1) % 4);
+        _cursor = 0;
+        _scrollRow = 0;
+        _status = "";
+        RefreshView();
+    }
+
+    private void BuildFooter() => _footer.Content = DsChrome.Footer(
+        ("A", _mode == Mode.National ? "How to get" : "Select", () => OnPadButton(PadButton.A)),
+        ("LR", "Tab", () => OnPadButton(PadButton.R)),
+        ("Y", _mode == Mode.National ? "Filter" : "Missing only", () => OnPadButton(PadButton.Y)),
+        ("X", "Mode", () => OnPadButton(PadButton.X)),
+        ("B", "Done", () => OnPadButton(PadButton.B)));
+
+    private static string Game(NationalDexGame game) => game.IsBank ? "Bank" : game.Label.Length > 0 ? game.Label : "a game";
+
+    private static string When(DateTimeOffset at) => at.ToLocalTime().ToString("d MMM yyyy", System.Globalization.CultureInfo.InvariantCulture);
+
+    /// <summary>
+    /// The games this dex is made of, each with what it brought; one can be left out (after a
+    /// confirmation: its sightings are forgotten and it is not read again) or counted again.
+    /// </summary>
+    private async Task ShowGamesAsync()
+    {
+        if (IPlatformApplication.Current?.Services.GetService<NationalDexService>() is not { } natdex) return;
+        _router?.Remove(this);
+        try
+        {
+            var games = _book.Games.OrderBy(g => g.IsBank ? 1 : 0).ThenBy(g => g.Generation).ThenBy(g => g.Label, StringComparer.OrdinalIgnoreCase).ToList();
+            var options = games.Select(g =>
+            {
+                var (seen, caught) = NationalDex.Tally(g);
+                return new PadOption(NationalDex.Describe(g), Detail: g.IsBank
+                    ? $"{caught} species ever held in the Bank"
+                    : $"Gen {Romans[Math.Clamp(g.Generation, 0, 9)]} · {seen} seen · {caught} caught");
+            }).ToList();
+            var leftOut = _book.Excluded.Count;
+            if (leftOut > 0) options.Add(new PadOption("Count left-out games again", Detail: $"{leftOut} left out."));
+            options.Add(new PadOption("Start over…", Detail: "It fills again at the next scan."));
+            var choice = await PadMenu.ShowAsync(_host, "Your games in this dex",
+                games.Count == 0 ? "No game read yet: link an emulator folder or open a save." : "Choose one to leave it out.", [.. options]);
+            if (choice is null) return;
+            if (choice == "Count left-out games again")
+            {
+                natdex.Store.Update(book => book.Excluded.ToList().Aggregate(false, (changed, id) => NationalDex.Include(book, id) | changed));
+                // Read again at once from what the last scan already knows of the shelf.
+                if (IPlatformApplication.Current?.Services.GetService<SavePickerViewModel>() is { } picker) natdex.ObserveScan([.. picker.Saves]);
+                await natdex.WhenIdle();
+                _status = "Left-out games count again.";
+            }
+            else if (choice == "Start over…")
+            {
+                if (!await PadMenu.ConfirmAsync(_host, "Start the National Pokédex over?",
+                    "What every game saw is forgotten, then read again at the next scan. Dates of first sightings are lost.", "Start over")) return;
+                natdex.Store.Update(book => { var had = book.Games.Count > 0 || book.Excluded.Count > 0; book.Games.Clear(); book.Excluded.Clear(); return had; });
+                _status = "It fills again at the next scan.";
+            }
+            else if (games.FirstOrDefault(g => NationalDex.Describe(g) == choice) is { } game)
+            {
+                if (!await PadMenu.ConfirmAsync(_host, $"Leave {NationalDex.Describe(game)} out?",
+                    "What this game saw and caught no longer counts here.", "Leave out")) return;
+                natdex.Store.Update(book => NationalDex.Exclude(book, game.Id));
+                _status = $"{NationalDex.Describe(game)} is left out.";
+            }
+            _book = natdex.Store.Read();
+            Recompute();
+        }
+        finally { _router?.Push(this); }
     }
 
     private void TearDown()
@@ -495,7 +700,22 @@ public sealed class DexModesPage : IPadPagingHandler
         string title, progress;
         IReadOnlyList<(string, string)> tabs;
         var tab = _generation;
-        if (_mode == Mode.Origin)
+        if (_mode == Mode.National)
+        {
+            for (var i = 0; i < _view.Count; i++)
+            {
+                var e = _national!.Entries[_view[i]];
+                var (sheet, source) = i >= first && i < last ? Icon(e.Species, 0) : (null, SKRect.Empty);
+                cells.Add(new DexModesCell(e.Species, sheet, source, e.State == NationalDexState.Caught, e.State == NationalDexState.Seen));
+            }
+            var segment = _national!.Segments.FirstOrDefault(s => s.Generation == _generation);
+            title = _generation == 0 ? $"National dex · {_national.Caught}/{_national.Total}" : $"National dex · Gen {Romans[_generation]} · {segment?.Caught}/{segment?.Total}";
+            tabs = [.. Romans.Select((r, g) => (r, g == 0 ? $"{_national.Caught}/{_national.Total}"
+                : _national.Segments.FirstOrDefault(s => s.Generation == g) is { } s ? $"{s.Caught}/{s.Total}" : ""))];
+            var games = _book.Games.Count(g => !g.IsBank);
+            progress = $"Seen {_national.Seen} · caught {_national.Caught} · {games} {(games == 1 ? "game" : "games")}" + (_shown == Shown.All ? "" : $" · {Label(_shown).ToLowerInvariant()}");
+        }
+        else if (_mode == Mode.Origin)
         {
             for (var i = 0; i < _view.Count; i++)
             {
@@ -550,7 +770,22 @@ public sealed class DexModesPage : IPadPagingHandler
         string name = "", line = "";
         SKImage? sprite = null;
         var owned = false;
-        if (CurrentOrigin is { } o)
+        if (CurrentNational is { } nat)
+        {
+            number = nat.Species;
+            name = Name(nat.Species, 0, "");
+            var games = nat.Sightings.Count(s => !s.Game.IsBank);
+            var caughtIn = nat.Sightings.Count(s => s.Caught && !s.Game.IsBank);
+            line = nat.State switch
+            {
+                NationalDexState.Caught => caughtIn > 0 ? $"Caught in {caughtIn} of your games · seen in {games}" : "Caught: held in the Bank",
+                NationalDexState.Seen => $"Seen in {games} of your games · never caught",
+                _ => $"Generation {Romans[nat.Generation]} species · not seen yet",
+            };
+            sprite = Big(nat.Species, 0, false);
+            owned = nat.State != NationalDexState.Missing;
+        }
+        else if (CurrentOrigin is { } o)
         {
             number = o.Species;
             name = Name(o.Species, 0, "");
@@ -569,10 +804,17 @@ public sealed class DexModesPage : IPadPagingHandler
             owned = cell.Owned;
         }
         var canPrevious = _mode == Mode.Boxes ? _layout.Count > 1 : true;
-        var empty = _missingOnly ? "Nothing missing here." : "No entry here.";
-        var hint = _mode == Mode.Boxes ? "Nothing is lost: every Pokémon keeps a slot." : "";
+        var empty = _mode == Mode.National
+            ? _book.Games.Count == 0 ? "No game read yet: link an emulator folder or open a save." : _shown switch
+            {
+                Shown.Missing => "Nothing missing here.",
+                Shown.SeenOnly => "Everything seen here was caught too.",
+                Shown.Caught => "Nothing caught here yet.",
+                _ => "No entry here.",
+            }
+            : _missingOnly ? "Nothing missing here." : "No entry here.";
         return new DexModesScene(title, canPrevious, canPrevious, tabs, tab, cells, _cursor, _scrollRow, _mode == Mode.Boxes,
-            number, name, line, sprite, owned, Rows(), Actions(), progress, _status.Length > 0 ? _status : hint, empty);
+            number, name, line, sprite, owned, Rows(), Actions(), progress, _status, empty);
     }
 
     private static string CategoryName(DexFormCategories category) => category switch
@@ -684,7 +926,8 @@ public sealed class DexModesPage : IPadPagingHandler
             case PadButton.X: _ = ShowModeMenuAsync(); return true;
             case PadButton.Start: _ = RunActionAsync(Actions()[0]); return true;
             case PadButton.Y:
-                if (_mode != Mode.Boxes) { _missingOnly = !_missingOnly; _cursor = 0; RefreshView(); }
+                if (_mode == Mode.National) CycleShown();
+                else if (_mode != Mode.Boxes) { _missingOnly = !_missingOnly; _cursor = 0; RefreshView(); }
                 return true;
             default: return true;
         }

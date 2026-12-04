@@ -22,10 +22,8 @@ public static class HardcoreMode
 
     /// <summary>The settings-screen explanation; the HaX-mode relationship is stated, not implied.</summary>
     public const string SettingExplanation =
-        "For RetroAchievements-style play. Browsing, organising, moving, sending to another game, " +
-        "bank deposit and withdrawal as a MOVE, restore points and exports stay available; " +
-        "anything that edits, generates or duplicates Pokémon data is blocked, and a Pokémon can be moved but never copied. " +
-        "Hardcore wins over HaX mode: while it is on, HaX mode options cannot be written either.";
+        "You can move Pokémon, restore points and export. " +
+        "You can't edit, create or copy a Pokémon.";
 
     public static bool IsOn => Preferences.Default.Get(Key, false);
 

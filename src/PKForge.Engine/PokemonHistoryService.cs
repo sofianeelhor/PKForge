@@ -36,8 +36,9 @@ public static class PokemonHistoryService
     private static readonly Lazy<GameStrings> Strings = new(() => GameInfo.GetStrings("en"));
 
     /// <summary>The identity history keys a Pokémon by (the Poképark's, from its own data).</summary>
-    public static string Soul(PKM pk) =>
-        ParkIdentity.Soul(pk.PID, pk.Format >= 6 ? pk.EncryptionConstant : null, pk.OriginalTrainerName, pk.TID16);
+    public static string Soul(PKM pk) => pk is GBPKM gb
+        ? ParkIdentity.GameBoySoul(gb.DV16, pk is ICaughtData2 caught ? caught.CaughtData : (ushort)0, pk.OriginalTrainerName, pk.TID16)
+        : ParkIdentity.Soul(pk.PID, pk.Format >= 6 ? pk.EncryptionConstant : null, pk.OriginalTrainerName, pk.TID16);
 
     /// <summary>True for the Pokémon history can follow: hatched, Gen 3 format or later.</summary>
     public static bool Covers(PKM pk) => pk is { Species: > 0, IsEgg: false, Format: >= 3 };

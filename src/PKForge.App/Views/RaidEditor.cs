@@ -37,7 +37,7 @@ public static class RaidEditor
             var areas = RaidService.GetAreas(session);
             var options = areas.Select(a => new PadOption($"{a.Name} · {RaidService.GetDens(session, a.Index).Count(d => d.Active)}/{a.Count} active")).ToList();
             if (RaidService.HasSevenStar(session))
-                options.Add(new PadOption(SevenStar, Accent: UiTokens.Green, Detail: "Distribution raids already fought or caught."));
+                options.Add(new PadOption(SevenStar, Accent: UiTokens.Green));
             var choice = await EditorMenu.ShowAsync(host, "Raids", null, options.ToArray());
             if (choice is null) return;
             if (choice == SevenStar)
@@ -60,7 +60,7 @@ public static class RaidEditor
             var dens = RaidService.GetDens(session, area.Index);
             var options = new List<PadOption>
             {
-                new(ActivateAll, Accent: UiTokens.Green, Detail: "Every den gets a raid, with watts to collect."),
+                new(ActivateAll, Accent: UiTokens.Green),
                 new(DeactivateAll),
             };
             options.AddRange(dens.Select(d => new PadOption(DenLabel(d), Accent: d.Active ? UiTokens.Green : null)));
@@ -99,7 +99,7 @@ public static class RaidEditor
             return true;
         }
         var choice = await EditorMenu.ShowAsync(host, title, detail,
-            new PadOption(Activate, Accent: UiTokens.Green, Detail: "A new raid here, watts or League Points ready again."),
+            new PadOption(Activate, Accent: UiTokens.Green, Detail: "A new raid."),
             new PadOption(Deactivate));
         return choice switch
         {

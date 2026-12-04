@@ -52,13 +52,23 @@ public sealed class MusicPlayer : IMusicPlayer, IDisposable
         if (_player is { } player) Apply(player, _level);
     }
 
+    private const float SteppedBack = 0.25f;
     private float _level = 1;
+    private bool _steppedBack;
+
+    /// <summary>Lowers the music under a short sound (an achievement), then brings it back.</summary>
+    public void StepBack(bool on)
+    {
+        if (_steppedBack == on) return;
+        _steppedBack = on;
+        if (_player is { } player) Apply(player, _level);
+    }
 
     // Fades work in 0..1 and the user's volume scales them.
     private void Apply(MediaPlayer player, float level)
     {
         _level = level;
-        var gain = level * MusicPlaces.Gain(Volume);
+        var gain = level * MusicPlaces.Gain(Volume) * (_steppedBack ? SteppedBack : 1);
         player.SetVolume(gain, gain);
     }
 

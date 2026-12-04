@@ -23,10 +23,10 @@ public static class CompareFlow
     /// <summary>The menu entry for the Pokémon at <paramref name="place"/>, worded for whether a
     /// first Pokémon waits, and whether it is this one (then choosing it again cancels).</summary>
     public static PadOption Option(string place) => Pick.Waiting is not { } waiting
-        ? new PadOption("Compare with…", IconPath: "info", Detail: "Pick this one, then choose the Pokémon to compare it with, here, in another game or in the Bank.")
+        ? new PadOption("Compare with…", IconPath: "info", Detail: "Then pick another Pokémon.")
         : Pick.Holds(place)
-            ? new PadOption(CancelLabel, IconPath: "close", Detail: $"{waiting} stops waiting to be compared.")
-            : new PadOption($"Compare with {waiting}", IconPath: "info", Detail: "Opens both side by side.");
+            ? new PadOption(CancelLabel, IconPath: "close")
+            : new PadOption($"Compare with {waiting}", IconPath: "info");
 
     /// <summary>Whether a menu choice is the compare entry.</summary>
     public static bool Is(string? choice) => choice is not null
@@ -38,7 +38,7 @@ public static class CompareFlow
     {
         if (Pick.Waiting is not { } waiting) return null;
         Pick.Clear();
-        return $"Compare cancelled · {waiting} is no longer picked.";
+        return "Compare cancelled.";
     }
 
     /// <summary>Takes this Pokémon as the first or second pick; the second opens the comparison,
@@ -50,7 +50,7 @@ public static class CompareFlow
         var summary = await load();
         if (summary is null) return "That Pokémon could not be read.";
         var first = Pick.Choose(new CompareCandidate(summary, where), summary.DisplayName, place);
-        if (first is null) return $"{summary.DisplayName} picked · choose Compare on another Pokémon, or press B to cancel.";
+        if (first is null) return $"{summary.DisplayName} picked. Choose Compare on another Pokémon, or B to cancel.";
         await MonCompareScreen.ShowAsync(host, sprites, first, new CompareCandidate(summary, where));
         return $"Compared {first.Summary.DisplayName} with {summary.DisplayName}.";
     }

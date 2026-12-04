@@ -93,7 +93,13 @@ public sealed class LivingDexAutopilotPage : IPadHandler
     private CancellationTokenSource? _applyCts;
     private LivingDexOptions _options = new(LivingDexPlanner.BankId);
     private int _cursor;
-    private int _top;
+    // The list's scroll, in canvas pixels. The pad moves it a whole row at a time (it follows
+    // the cursor); a finger drags and flings it freely.
+    private float _scroll;
+    private bool _followCursor = true;
+    private float _rowPx = 1;
+    private float _listUnit = 1;
+    private readonly TouchScroller _scroller;
     private long _routeSequence;
     private bool _busy;
     private bool _applying;
@@ -107,8 +113,8 @@ public sealed class LivingDexAutopilotPage : IPadHandler
         if (HardcoreMode.IsOn)
         {
             await PadMenu.ShowAsync(host, "Living Dex Autopilot",
-                "Hardcore mode is on. The Autopilot evolves by trade and rearranges boxes, which Hardcore forbids; " +
-                "turn Hardcore off in Settings to use it.", "OK");
+                "Hardcore mode forbids the Autopilot's trade evolutions. " +
+                "Turn it off in Settings.", "OK");
             return;
         }
         try
@@ -145,6 +151,9 @@ public sealed class LivingDexAutopilotPage : IPadHandler
         _list = new SKCanvasView { EnableTouchEvents = true, VerticalOptions = LayoutOptions.Fill };
         _list.PaintSurface += PaintGuard.Wrap("LivingDexAutopilotPage.PaintList", PaintList);
         _list.Touch += TouchList;
+        // Drag, flick with momentum, and a thumb you can grab, in canvas pixels.
+        _scroller = new TouchScroller(_list.Dispatcher, () => _scroll, offset => { _scroll = offset; _list.InvalidateSurface(); },
+            () => MaxScroll, () => (float)_list.CanvasSize.Height, ListTrack, slop: 10 * ListDensity, grabWidth: 36 * ListDensity);
         _listFrame = new Border
         {
             Stroke = UiTokens.ShellEdge, StrokeThickness = 1.5, BackgroundColor = UiTokens.Paper,
@@ -220,9 +229,9 @@ public sealed class LivingDexAutopilotPage : IPadHandler
             Children =
             {
                 Head("What the Autopilot does"),
-                Line("move", "Gathers one of each Pokémon you already own, from all your games and the Bank, into one place you choose."),
-                Line("evolve", "Evolves spare Pokémon that only evolve by trading (like Kadabra) on the way."),
-                Line("map", "Tells you what is left to catch, and in which of your games."),
+                Line("move", "Gathers one of each Pokémon you own into one place."),
+                Line("evolve", "Evolves spares that need a trade, like Kadabra."),
+                Line("map", "Lists what is left to catch, and in which game."),
             },
         };
         var never = new VerticalStackLayout
@@ -231,10 +240,10 @@ public sealed class LivingDexAutopilotPage : IPadHandler
             Children =
             {
                 Head("What it never does"),
-                Line("copy", "Copy: every Pokémon moves, none is duplicated.", PksmIcons.White),
-                Line("padlock", "Take a game's only one of a species, or your party, unless you allow it.", PksmIcons.White),
-                Line("hardcore", "Touch Hardcore, ROM hack or read-only saves.", PksmIcons.White),
-                Line("history", "Write before you press Apply. Each game gets a restore point first.", PksmIcons.White),
+                Line("copy", "Duplicate a Pokémon.", PksmIcons.Ink),
+                Line("padlock", "Take your party or a game's only one, unless you allow it.", PksmIcons.Ink),
+                Line("hardcore", "Touch Hardcore, ROM hack or read-only saves.", PksmIcons.Ink),
+                Line("history", "Write before you press Apply.", PksmIcons.Ink),
             },
         };
         var columns = new Grid { ColumnDefinitions = [new(GridLength.Star), new(GridLength.Star)], ColumnSpacing = 18, Children = { does, never } };
@@ -246,7 +255,7 @@ public sealed class LivingDexAutopilotPage : IPadHandler
             Children =
             {
                 Head("What is a living dex?"),
-                Line("pokedex", "One of every Pokémon, each in its own box space, in Pokédex order: a Pokédex you can open and see."),
+                Line("pokedex", "One of every Pokémon, boxed in Pokédex order."),
                 columns,
             },
         };
@@ -277,7 +286,9 @@ public sealed class LivingDexAutopilotPage : IPadHandler
     {
         _stage = stage;
         _cursor = 0;
-        _top = 0;
+        _scroller.Stop();
+        _scroll = 0;
+        _followCursor = true;
         var index = stage switch { Stage.Destination => 0, Stage.Review => 1, Stage.Confirm or Stage.Running => 2, Stage.Result => 3, _ => -1 };
         for (var i = 0; i < _steps.Length; i++) Kit.SetTab(_steps[i], i == index);
         _intro.IsVisible = stage == Stage.Intro;
@@ -302,6 +313,7 @@ public sealed class LivingDexAutopilotPage : IPadHandler
         if (stage == Stage.Destination && _rows.FindIndex(r => r.Key == $"dest:{_options.DestinationId}") is var current and > 0)
         {
             _cursor = current;
+            _followCursor = true;
             RefreshDetail();
             _list.InvalidateSurface();
         }
@@ -433,7 +445,7 @@ public sealed class LivingDexAutopilotPage : IPadHandler
         if (_shelf is null) return;
         if (!plan.HasWork)
         {
-            _stageLine = plan.Guides > 0 ? "Nothing you own can move in: the rest has to be caught." : "This living dex is complete.";
+            _stageLine = plan.Guides > 0 ? "You have to catch the rest." : "This living dex is complete.";
             _dryRunDone = true;
             RebuildRows();
             return;
@@ -444,9 +456,9 @@ public sealed class LivingDexAutopilotPage : IPadHandler
         var progress = new Progress<LivingDexProgress>(p =>
         {
             if (cts.IsCancellationRequested || _closed) return;
-            _stageLine = $"Checking every move in memory ({p.Done} of {p.Total}). Nothing is written.";
+            _stageLine = $"Checking every move ({p.Done} of {p.Total})";
             if (p.Step is { } step && p.Phase == LivingDexPhase.Staging && step.Kind != LivingDexStepKind.Arrange)
-                PublishRoute("Checking each move (nothing is written)", running: true, done: false, travelers: [Traveler(step)]);
+                PublishRoute("Checking each move", running: true, done: false, travelers: [Traveler(step)]);
             RefreshChrome();
         });
         try
@@ -460,8 +472,8 @@ public sealed class LivingDexAutopilotPage : IPadHandler
             _staging = staging;
             _outcomes = ByStep(staging.StepOutcomes);
             _stageLine = staging.Failed == 0
-                ? $"Checked: all {staging.Staged} can move safely. Nothing is written yet."
-                : $"Checked: {staging.Staged} can move, {staging.Failed} can't (they stay put). Nothing is written yet.";
+                ? $"All {staging.Staged} can move."
+                : $"{staging.Staged} can move, {staging.Failed} can't.";
             PublishRoute("Checked: press + to continue", running: false, done: false, travelers: []);
         }
         catch (OperationCanceledException)
@@ -489,6 +501,7 @@ public sealed class LivingDexAutopilotPage : IPadHandler
     private void RebuildRows()
     {
         var key = _cursor < _rows.Count ? _rows[_cursor].Key : null;
+        var before = _cursor;
         _rows.Clear();
         switch (_stage)
         {
@@ -499,6 +512,9 @@ public sealed class LivingDexAutopilotPage : IPadHandler
         }
         if (key is not null && _rows.FindIndex(r => r.Key == key) is var kept and >= 0) _cursor = kept;
         _cursor = Math.Clamp(_cursor, 0, Math.Max(0, _rows.Count - 1));
+        // Keep the view where a finger left it unless the cursor itself moved (a hint that
+        // arrives while scrolling rebuilds the rows but must not pull the list back).
+        if (_cursor != before) _followCursor = true;
         RefreshChrome();
         RefreshDetail();
         _list.InvalidateSurface();
@@ -532,7 +548,7 @@ public sealed class LivingDexAutopilotPage : IPadHandler
             };
             var id = source.Id;
             _rows.Add(new Row(RowKind.Card, $"dest:{id}", bank ? "PKForge Bank" : source.Label,
-                bank ? "Living dex boxes in Pokédex order. Every generation fits."
+                bank ? "Every generation fits."
                      : $"Gen {source.Generation} game{Trainer(id)} · {source.FreeSlots?.Count ?? 0} free box spaces")
             {
                 Game = BadgeOf(id),
@@ -540,8 +556,8 @@ public sealed class LivingDexAutopilotPage : IPadHandler
                 RightSub = rightSub,
                 RightColor = color,
                 Detail = bank
-                    ? "Your Pokémon from every game gather in new Bank boxes, sorted by Pokédex number. Nothing is lost if a game can't hold a species."
-                    : $"Your Pokémon gather in {source.Label}'s free box spaces. Only Pokémon that exist in {source.Label} can go there.",
+                    ? "Your Pokémon from every game move into new Bank boxes."
+                    : $"Only Pokémon that exist in {source.Label} can go there.",
                 Activate = () => ChooseDestinationAsync(id),
             });
         }
@@ -554,7 +570,7 @@ public sealed class LivingDexAutopilotPage : IPadHandler
                 Muted = true,
                 Right = "Left out",
                 RightIcon = "padlock",
-                Detail = $"{source.Label} is left out and never touched: {reason}",
+                Detail = $"{source.Label} is left out: {reason}",
             });
         }
     }
@@ -613,18 +629,16 @@ public sealed class LivingDexAutopilotPage : IPadHandler
                     _rows.Add(new Row(RowKind.Info, $"skip:{skipped.Id}", skipped.Label, skipped.Reason) { Game = BadgeOf(skipped.Id), Indent = 1, Muted = true });
         }
 
-        _rows.Add(new Row(RowKind.Section, "options", "Options", "Each one changes the plan right away. Nothing is written."));
+        _rows.Add(new Row(RowKind.Section, "options", "Options", ""));
         _rows.Add(OptionRow("opt:shiny", "Shiny living dex", _options.Shiny,
-            _options.Shiny ? "Only shiny Pokémon count and move." : "Any Pokémon counts, shiny or not.", ToggleShiny));
+            _options.Shiny ? "Only shiny Pokémon count." : "", ToggleShiny));
         _rows.Add(OptionRow("opt:forms", "Every form", _options.Forms,
-            _options.Forms ? "One of every form (Alolan Vulpix, each Unown…): more spaces to fill." : "One per species; forms don't need their own space.", ToggleForms));
+            _options.Forms ? "Like Alolan Vulpix and each Unown." : "One per species.", ToggleForms));
         _rows.Add(OptionRow("opt:last", "Take a game's only one", _options.AllowLastCopies,
-            _options.AllowLastCopies ? "A game may give away its only one of a species." : "Each game keeps at least one of every species it has.", ToggleLastCopiesAsync));
-        _rows.Add(OptionRow("opt:party", "Use party Pokémon", _options.IncludeParty,
-            _options.IncludeParty ? "Party Pokémon may move too." : "Your party stays exactly as it is.", ToggleParty));
+            _options.AllowLastCopies ? "" : "Each game keeps one of every species it has.", ToggleLastCopiesAsync));
+        _rows.Add(OptionRow("opt:party", "Use party Pokémon", _options.IncludeParty, "", ToggleParty));
         _rows.Add(OptionRow("opt:older", "Send to older games", _options.AllowDowngrades,
-            _options.AllowDowngrades ? "Pokémon may go back to an older game; moves, Ability or Ball may change to fit."
-                                     : "Pokémon only move to the same or a newer game.", ToggleDowngrades));
+            _options.AllowDowngrades ? "Moves, Ability or Ball may change to fit." : "", ToggleDowngrades));
         if (plan.DestinationKind == LivingDexSourceKind.Bank)
         {
             var first = plan.BankStartBox + 1;
@@ -634,11 +648,11 @@ public sealed class LivingDexAutopilotPage : IPadHandler
                 Icon = "box",
                 Right = $"Box {first}",
                 RightColor = Pksm.Indigo,
-                Detail = $"The living dex fills Bank boxes {first} to {last}. Press A to choose where it starts.",
+                Detail = "Press A to choose where it starts.",
                 Activate = PickBankStartAsync,
             });
         }
-        _rows.Add(new Row(RowKind.Info, "how", "How it works", "What the Autopilot does, and what it never does.")
+        _rows.Add(new Row(RowKind.Info, "how", "How it works", "")
         {
             Icon = "info",
             Activate = () => { ShowIntro(); return Task.CompletedTask; },
@@ -654,7 +668,7 @@ public sealed class LivingDexAutopilotPage : IPadHandler
         const string automatic = "First empty boxes";
         var choices = new List<PadOption>
         {
-            new(automatic, Detail: $"Box {LivingDexPlanner.FirstEmptyStretch(bank, span) + 1}: nothing you keep is in the way."),
+            new(automatic, Detail: $"From box {LivingDexPlanner.FirstEmptyStretch(bank, span) + 1}"),
         };
         for (var box = 0; box <= bank.BoxCount; box++)
         {
@@ -664,7 +678,7 @@ public sealed class LivingDexAutopilotPage : IPadHandler
         }
 
         var choice = await PadMenu.ShowAsync(_host, "Start the living dex at…",
-            "Pokémon already in those boxes that belong to the dex are sorted into their space. Any other Pokémon stays put and keeps its space blocked.",
+            "Pokémon already there that are not part of the dex stay and block their space.",
             [.. choices]);
         if (choice is null) return;
         LivingDexAutopilot.BankStartBox = choice == automatic ? null : int.Parse(choice.AsSpan(4), CultureInfo.InvariantCulture) - 1;
@@ -703,7 +717,7 @@ public sealed class LivingDexAutopilotPage : IPadHandler
         var outcome = _outcomes.GetValueOrDefault(step);
         var key = $"step:{step.Kind}:{step.Species}:{step.Form}:{step.Ordinal}";
         if (group == LivingDexGroupKind.Catch)
-            return new Row(RowKind.Step, key, MonName(step), _guideHints.GetValueOrDefault((step.Species, step.Form)) ?? "Pick it to see where to find it.")
+            return new Row(RowKind.Step, key, MonName(step), _guideHints.GetValueOrDefault((step.Species, step.Form)) ?? "")
             {
                 Step = step, Indent = 1, Detail = DetailLine(step),
                 Activate = () => ShowDetailsAsync(step),
@@ -751,16 +765,15 @@ public sealed class LivingDexAutopilotPage : IPadHandler
                 Game = BadgeOf(id), Right = $"-{count}", RightColor = Pksm.Ink,
             });
         if (plan.Evolutions > 0)
-            _rows.Add(new Row(RowKind.Info, "c:evolve", $"{plan.Evolutions} evolve by trade on the way", "A spare one evolves first, then moves in.") { Icon = "evolve" });
+            _rows.Add(new Row(RowKind.Info, "c:evolve", $"{plan.Evolutions} evolve by trade on the way", "") { Icon = "evolve" });
         if (plan.Arranges > 0)
-            _rows.Add(new Row(RowKind.Info, "c:sort", $"{plan.Arranges} already in the Bank are sorted", "They move to their own space in Pokédex order.") { Icon = "sort" });
+            _rows.Add(new Row(RowKind.Info, "c:sort", $"{plan.Arranges} already in the Bank are sorted", "") { Icon = "sort" });
         if (staging.Failed > 0)
-            _rows.Add(new Row(RowKind.Info, "c:failed", $"{staging.Failed} can't move", "They stay exactly where they are.") { Icon = "warning" });
+            _rows.Add(new Row(RowKind.Info, "c:failed", $"{staging.Failed} can't move", "They stay where they are.") { Icon = "warning" });
         if (staging.IllegalResults > 0)
             _rows.Add(new Row(RowKind.Info, "c:illegal", $"{staging.IllegalResults} would be flagged as illegal", "The game still loads them.") { Icon = "warning" });
         if (plan.Downgrades > 0)
             _rows.Add(new Row(RowKind.Info, "c:older", $"{plan.Downgrades} go back to an older game", "Their moves, Ability or Ball may change to fit.") { Icon = "reverse" });
-        _rows.Add(new Row(RowKind.Info, "c:backup", "A restore point first", "Each game gets its own restore point before it is written.") { Icon = "history" });
         _rows.Add(new Row(RowKind.Info, "c:all", "All or nothing", "If any game can't be written, every game is put back as it was.") { Icon = "check" });
         var cautions = plan.Sources.Where(s => s.Caution is not null && plan.TouchedSaves.Contains(s.Id)).ToList();
         if (cautions.Count > 0)
@@ -798,7 +811,7 @@ public sealed class LivingDexAutopilotPage : IPadHandler
             _rows.Add(new Row(RowKind.Info, "r:backup", $"{LivingDexPlanSummary.Count(run.BackupIds.Count, "restore point", "restore points")} made",
                 "Home › Restore points (R) puts any game back as it was.") { Icon = "history" });
         if (plan.Guides > 0)
-            _rows.Add(new Row(RowKind.Info, "r:catch", $"Still to catch: {plan.Guides}", "Open the Autopilot again to see where to find each one.") { Icon = "ball" });
+            _rows.Add(new Row(RowKind.Info, "r:catch", $"Still to catch: {plan.Guides}", "Open the Autopilot again to see where.") { Icon = "ball" });
     }
 
     // ── Chrome and detail ──────────────────────────────────────────────────
@@ -812,8 +825,8 @@ public sealed class LivingDexAutopilotPage : IPadHandler
             case Stage.Intro:
                 _lead.Text = "How the Living Dex Autopilot works";
                 _status.Text = Preferences.Default.Get(IntroSeenKey, false)
-                    ? "Press A to go back to where you were."
-                    : "Press A to start. \"How it works\" (the − button) opens this again any time.";
+                    ? "Press A to go back."
+                    : "Press A to start.";
                 break;
             case Stage.Destination:
                 _lead.Text = "Where should your living dex live?";
@@ -825,14 +838,14 @@ public sealed class LivingDexAutopilotPage : IPadHandler
                 break;
             case Stage.Confirm:
                 _lead.Text = "Ready. Press + to write these changes.";
-                _status.Text = "Nothing has been written yet. B goes back to the plan.";
+                _status.Text = "";
                 break;
             case Stage.Running:
                 _lead.Text = "Moving your Pokémon…";
-                _status.Text = "Keep PKForge open. B stops after the current game (the rest is put back).";
+                _status.Text = "Keep PKForge open. B stops and puts everything back.";
                 break;
             case Stage.Result:
-                _lead.Text = _run?.Committed == true ? "Done! Your living dex is updated." : "Nothing was changed.";
+                _lead.Text = _run?.Committed == true ? "Your living dex is updated." : "Nothing was changed.";
                 _status.Text = "Press A to see the updated plan.";
                 break;
         }
@@ -902,7 +915,7 @@ public sealed class LivingDexAutopilotPage : IPadHandler
             }
             catch (Exception)
             {
-                hint = "Pick it to see where to get it.";
+                hint = "";
             }
             MainThread.BeginInvokeOnMainThread(() =>
             {
@@ -940,9 +953,17 @@ public sealed class LivingDexAutopilotPage : IPadHandler
             return;
         }
         var visible = VisibleRows(info);
-        if (_cursor < _top) _top = _cursor;
-        if (_cursor >= _top + visible) _top = _cursor - visible + 1;
-        _top = Math.Clamp(_top, 0, Math.Max(0, _rows.Count - visible));
+        _rowPx = rowH;
+        _listUnit = unit;
+        if (_followCursor)
+        {
+            // The pad: the cursor's row comes into view a whole row at a time, as before.
+            _followCursor = false;
+            if (_cursor * rowH < _scroll) _scroll = _cursor * rowH;
+            else if ((_cursor + 1) * rowH > _scroll + visible * rowH) _scroll = (_cursor - visible + 1) * rowH;
+        }
+        _scroll = Math.Clamp(_scroll, 0, MaxScroll);
+        var first = (int)(_scroll / rowH);
 
         if (_rows.Count == 0)
         {
@@ -950,24 +971,58 @@ public sealed class LivingDexAutopilotPage : IPadHandler
             return;
         }
 
-        for (var i = 0; i < visible + 1 && _top + i < _rows.Count; i++)
+        for (var index = first; index < _rows.Count; index++)
         {
-            var index = _top + i;
+            var top = index * rowH - _scroll;
+            if (top >= info.Height) break;
             var row = _rows[index];
             if (row.Step is { Kind: LivingDexStepKind.Guide } guide) WarmGuideHint(guide);
-            var r = new SKRect(0, i * rowH, info.Width, (i + 1) * rowH);
+            var r = new SKRect(0, top, info.Width, top + rowH);
             PaintRow(c, r, row, index == _cursor, unit, font, small, big);
         }
 
-        // Scroll position, PKSM-style: a thin bar on the right edge.
-        if (_rows.Count > visible)
+        if (MaxScroll <= 0) return;
+        if (_scroller.Visibility is var shown and > 0)
         {
-            var track = info.Height - 8f;
-            var length = Math.Max(18, track * visible / _rows.Count);
-            var offset = 4 + (track - length) * _top / Math.Max(1, _rows.Count - visible);
-            using var bar = new SKPaint { Color = Pksm.SelectBorder, IsAntialias = true };
-            c.DrawRoundRect(new SKRect(info.Width - 5, offset, info.Width - 2, offset + length), 1.5f, 1.5f, bar);
+            // A finger is on the list: the thumb it can grab, fading out once the list rests.
+            var held = _scroller.HoldingThumb;
+            var thumbRect = _scroller.Thumb();
+            if (held) thumbRect = new SKRect(thumbRect.Left - 4 * unit, thumbRect.Top, thumbRect.Right, thumbRect.Bottom);
+            using var trackPaint = new SKPaint { Color = Pksm.PaperShade.WithAlpha((byte)(0xD0 * shown)), IsAntialias = true };
+            using var thumb = new SKPaint { Color = Pksm.SelectBorder.WithAlpha((byte)((held ? 0xFF : 0xC0) * shown)), IsAntialias = true };
+            var trackRect = ListTrack();
+            c.DrawRoundRect(trackRect, trackRect.Width / 2, trackRect.Width / 2, trackPaint);
+            c.DrawRoundRect(thumbRect, thumbRect.Width / 2, thumbRect.Width / 2, thumb);
+            return;
         }
+        // Scroll position, PKSM-style: a thin bar on the right edge.
+        var barTrack = info.Height - 8f;
+        var length = Math.Max(18, barTrack * info.Height / (MaxScroll + info.Height));
+        var offset = 4 + (barTrack - length) * Math.Clamp(_scroll / MaxScroll, 0, 1);
+        using var bar = new SKPaint { Color = Pksm.SelectBorder, IsAntialias = true };
+        c.DrawRoundRect(new SKRect(info.Width - 5, offset, info.Width - 2, offset + length), 1.5f, 1.5f, bar);
+    }
+
+    /// <summary>How far the list scrolls: the pad's last page starts on a whole row, as it always has.</summary>
+    private float MaxScroll
+    {
+        get
+        {
+            var height = _list.CanvasSize.Height;
+            if (_stage == Stage.Running || _rowPx <= 1 || height <= 0) return 0;
+            var visible = Math.Max(1, (int)(height / _rowPx));
+            return Math.Max(0, (_rows.Count - visible) * _rowPx);
+        }
+    }
+
+    /// <summary>Canvas pixels per device-independent unit, for touch distances.</summary>
+    private static float ListDensity => DeviceDisplay.Current.MainDisplayInfo.Density is var d and > 0 ? (float)d : 1f;
+
+    /// <summary>The touch scrollbar's track along the list's right edge, in canvas pixels.</summary>
+    private SKRect ListTrack()
+    {
+        var size = _list.CanvasSize;
+        return new SKRect(size.Width - 10 * _listUnit, 4 * _listUnit, size.Width - 3 * _listUnit, size.Height - 4 * _listUnit);
     }
 
     private void PaintRow(SKCanvas c, SKRect r, Row row, bool selected, float unit, SKFont font, SKFont small, SKFont big)
@@ -1022,7 +1077,7 @@ public sealed class LivingDexAutopilotPage : IPadHandler
         if (row.RightIcon is { } rightIcon)
         {
             var iconSize = 16 * unit;
-            AutopilotArt.DrawIcon(c, rightIcon, new SKRect(right - iconSize, r.MidY - iconSize / 2, right, r.MidY + iconSize / 2), PksmIcons.White, alpha);
+            AutopilotArt.DrawIcon(c, rightIcon, new SKRect(right - iconSize, r.MidY - iconSize / 2, right, r.MidY + iconSize / 2), PksmIcons.Ink, alpha);
             right -= iconSize + 8 * unit;
         }
 
@@ -1112,13 +1167,20 @@ public sealed class LivingDexAutopilotPage : IPadHandler
 
     private void TouchList(object? sender, SKTouchEventArgs args)
     {
-        if (args.ActionType == SKTouchAction.Pressed) { _pressed = true; args.Handled = true; return; }
-        // A release without its press is the tail of the tap that opened the window.
-        if (args.ActionType != SKTouchAction.Released || !_pressed || _rows.Count == 0 || _stage == Stage.Running) return;
-        _pressed = false;
+        if (args.ActionType == SKTouchAction.Pressed) _pressed = true;
+        // A move or release without its press is the tail of the tap that opened the window.
+        if (!_pressed || _stage == Stage.Running) return;
         args.Handled = true;
+        if (args.ActionType is SKTouchAction.Released or SKTouchAction.Cancelled) _pressed = false;
+        // Drag and fling scroll the list; a press that neither drags nor grabs the thumb is a tap.
+        if (_scroller.Handle(args.ActionType, args.Location) is not { } tap)
+        {
+            if (args.ActionType is SKTouchAction.Pressed or SKTouchAction.Released) _list.InvalidateSurface();
+            return;
+        }
+        if (_rows.Count == 0) return;
         var info = new SKImageInfo((int)_list.CanvasSize.Width, (int)_list.CanvasSize.Height);
-        var index = _top + (int)(args.Location.Y / RowHeight(info));
+        var index = (int)((tap.Y + _scroll) / RowHeight(info));
         if (index < 0 || index >= _rows.Count) return;
         if (index == _cursor) { _ = ActivateAsync(); return; }
         _cursor = index;
@@ -1129,7 +1191,9 @@ public sealed class LivingDexAutopilotPage : IPadHandler
     private void MoveCursor(int delta)
     {
         if (_rows.Count == 0) return;
+        _scroller.Stop();
         _cursor = Math.Clamp(_cursor + delta, 0, _rows.Count - 1);
+        _followCursor = true;
         RefreshDetail();
         _list.InvalidateSurface();
     }
@@ -1169,7 +1233,7 @@ public sealed class LivingDexAutopilotPage : IPadHandler
     private async Task ToggleLastCopiesAsync()
     {
         if (!_options.AllowLastCopies && !await PadMenu.ConfirmAsync(_host, "Take a game's only one?",
-                "A game may then give away the only Pokémon of a species it has. It stays safe in your living dex, and every game gets a restore point.", "Allow"))
+                "A game may give away the only Pokémon of a species it has.", "Allow"))
             return;
         _options = _options with { AllowLastCopies = !_options.AllowLastCopies };
         await ReplanAsync();
@@ -1196,13 +1260,13 @@ public sealed class LivingDexAutopilotPage : IPadHandler
         if (_applying || _busy || _stage != Stage.Review || _plan is not { } plan) return;
         if (!plan.HasWork)
         {
-            await PadMenu.ShowAsync(_host, "Nothing to move", "Nothing you own can move in right now: the rest has to be caught.", "OK");
+            await PadMenu.ShowAsync(_host, "Nothing to move", "You have to catch the rest.", "OK");
             return;
         }
         if (_staging is not { } staging || !ReferenceEquals(staging.Plan, plan))
         {
             await PadMenu.ShowAsync(_host, "One moment", _dryRunDone
-                ? _stageLine : "The Autopilot is still checking every move. Try again in a moment.", "OK");
+                ? _stageLine : "Still checking. Try again in a moment.", "OK");
             return;
         }
         if (staging.Staged == 0 && plan.Arranges == 0)

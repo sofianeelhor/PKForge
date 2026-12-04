@@ -119,7 +119,7 @@ public static class DaycarePaint
         {
             // Whole steps up to about half the stage: a small sprite (a box icon while the full
             // sprite is not cached, 20 px tall) used to stop at ×4 and float tiny over the floor
-            // line (QA 2026-11-12). Big art still shrinks to fit.
+            // line. Big art still shrinks to fit.
             var target = Math.Min(stage.Width, stage.Height) * .55f;
             var steps = MathF.Max(4f, MathF.Floor(target / Math.Max(1, Math.Max(sprite.Width, sprite.Height))));
             var fit = Fit(sprite, stage, maxScale: steps);

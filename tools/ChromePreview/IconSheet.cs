@@ -3,7 +3,7 @@ using SkiaSharp;
 
 namespace ChromePreview;
 
-/// <summary>Writes the px_* icon PNGs from <see cref="PixelIcons"/> and renders the vocabulary review sheet.</summary>
+/// <summary>Writes the px_* icon PNGs from <see cref="PixelIcons"/> and draws every menu icon on one sheet.</summary>
 internal static class IconSheet
 {
     public static void Generate(string pksmDir)
@@ -26,7 +26,7 @@ internal static class IconSheet
         Console.WriteLine($"wrote {PixelIcons.Maps.Count} pixel icons to {pksmDir}");
     }
 
-    /// <summary>Every vocabulary entry as a menu row: unselected (white on the black button) and
+    /// <summary>Every menu icon as a menu row: unselected (white on the black button) and
     /// selected (cyan on the selected button), at the on-device 22dp icon size (x2), plus a 4x zoom.</summary>
     public static void Render(string pksmDir, string fontPath, string output)
     {

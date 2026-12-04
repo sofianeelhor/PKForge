@@ -111,6 +111,9 @@ public sealed class MainActivity : MauiAppCompatActivity
     {
         base.OnResume();
         ClaimFocusIfFree();
+        // In front: the one moment Android always lets the Pokéwalker's step service start. It
+        // starts for a walk in progress (counting with the app closed on), and stops without one.
+        _ = Task.Run(Services.WalkerClosedCounting.Sync);
         OpenFromIntent();
         SecondaryDisplayHost()?.ResumeAfterActivityPause();
     }
@@ -249,7 +252,7 @@ public sealed class MainActivity : MauiAppCompatActivity
             if (view is null || insets is null) return insets!;
             var types = AndroidX.Core.View.WindowInsetsCompat.Type.DisplayCutout() | AndroidX.Core.View.WindowInsetsCompat.Type.SystemBars();
             // The soft keyboard is an inset too. Consuming everything below used to swallow it,
-            // so the keyboard covered a text popup and its Set button (QA 2026-11-12): the
+            // so the keyboard covered a text popup and its Set button: the
             // window's bottom padding now grows by the keyboard's height while it is up, and
             // every centred popup moves above it. A hardware pad (the Thor) shows no keyboard
             // and gets no IME inset: nothing changes there.
@@ -319,7 +322,7 @@ public sealed class MainActivity : MauiAppCompatActivity
     {
         // Enter typed into a text field belongs to the field (it finishes the text), not to the
         // page as A: in the editor's Nickname field it opened "Unsaved changes" and then picked
-        // the Pokémon up (QA 2026-11-12). The pad's own A button still acts as A everywhere.
+        // the Pokémon up. The pad's own A button still acts as A everywhere.
         if (e is { KeyCode: Keycode.Enter or Keycode.NumpadEnter } && CurrentFocus is Android.Widget.EditText)
             return base.DispatchKeyEvent(e);
         if (e?.Action == KeyEventActions.Down && ResolveButton(e.KeyCode) is { } button)
@@ -481,6 +484,7 @@ public sealed class MainActivity : MauiAppCompatActivity
         Keycode.ButtonSelect => Services.PadButton.Select,
         Keycode.ButtonL1 or Keycode.Button5 => Services.PadButton.L,
         Keycode.ButtonR1 or Keycode.Button6 => Services.PadButton.R,
+        Keycode.ButtonThumbr => Services.PadButton.R3,
         Keycode.DpadUp => Services.PadButton.Up,
         Keycode.DpadDown => Services.PadButton.Down,
         Keycode.DpadLeft => Services.PadButton.Left,

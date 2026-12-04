@@ -155,7 +155,7 @@ public static class PickerPaint
         if (scene.Count == 0)
         {
             Centered(c, scene.Query.Length > 0 ? $"Nothing matches “{scene.Query}”." : "Nothing to pick here.", well.MidX, well.MidY - 22f, name, T.Value);
-            Centered(c, scene.Chips.Count > 0 ? "Change the search, or a toggle beside it." : "Change the search, or B to leave.", well.MidX, well.MidY + 26f, detail, T.SubInk);
+            Centered(c, scene.Chips.Count > 0 ? "Change the search or the toggle." : "Change the search.", well.MidX, well.MidY + 26f, detail, T.SubInk);
         }
         else
         {
@@ -273,7 +273,7 @@ public static class PickerPaint
         {
             var w = CheckedWidth(tag, small) + 32f;
             var plate = new SKRect(right - w, row.MidY - 20f, right, row.MidY + 20f);
-            var color = line.TagColor ?? T.Rim;
+            var color = Pksm.Legible(line.TagColor ?? T.Rim);
             using (var fill = new SKPaint { Color = focused ? Pksm.Ink.WithAlpha(60) : color.WithAlpha(46), IsAntialias = true })
                 c.DrawRoundRect(plate, 8f, 8f, fill);
             using (var rim = new SKPaint { Color = color, IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = 2.5f })

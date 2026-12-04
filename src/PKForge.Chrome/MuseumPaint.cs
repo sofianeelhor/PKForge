@@ -32,7 +32,6 @@ public sealed record MuseumScene(
     int TeamIndex,
     int TeamCount,
     string NoTeam,
-    string Hint,
     string Empty,
     // The game's Hall of Fame ribbon, the stop on the timeline: in colour once crowned.
     SKImage? Medal = null);
@@ -54,7 +53,6 @@ public static class MuseumPaint
     private const float BannerHeight = 92f;
     private const float TotalsHeight = 86f;
     private const float TimelineHeight = 170f;
-    private const float FooterHeight = 70f;
     private const float PlaqueWidth = 660f;
     private const float StopPitch = 250f;
 
@@ -158,7 +156,7 @@ public static class MuseumPaint
         }
 
         var bodyTop = timeline.Bottom + 16f;
-        var bodyBottom = height - FooterHeight - 16f;
+        var bodyBottom = height;
         var prev = SKRect.Empty;
         var next = SKRect.Empty;
         if (count > 0 && scene.Cursor >= 0 && scene.Cursor < count)
@@ -167,13 +165,6 @@ public static class MuseumPaint
             PaintPlaque(c, new SKRect(0, bodyTop, PlaqueWidth, bodyBottom), hall, face);
             (prev, next) = PaintStage(c, new SKRect(PlaqueWidth + 20f, bodyTop, DesignWidth, bodyBottom), scene, face);
         }
-
-        // What the buttons do here.
-        var footer = new SKRect(0, height - FooterHeight, DesignWidth, height);
-        using (var band = new SKPaint { Color = T.Band.WithAlpha(170), IsAntialias = true }) c.DrawRoundRect(footer, 16f, 16f, band);
-        using (var frame = new SKPaint { Color = T.Rim.WithAlpha(120), IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = 2f })
-            c.DrawRoundRect(SKRect.Inflate(footer, -1f, -1f), 16f, 16f, frame);
-        Text(c, scene.Hint, footer.Left + 28f, footer.MidY, small, T.Value, footer.Width - 56f);
 
         c.Restore();
         SKRect Px(SKRect r) => new(r.Left * unit, r.Top * unit, r.Right * unit, r.Bottom * unit);

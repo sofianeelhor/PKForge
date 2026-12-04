@@ -30,4 +30,13 @@ public sealed class ParkSpritesTests
     [InlineData(0, 0, false)]
     public void Without_a_drawing_it_keeps_the_still_sprite(int species, int form, bool shiny) =>
         Assert.Null(ParkSprites.Key(species, form, shiny));
+
+    [Theory]
+    [InlineData(25, 0, false, "0025")]
+    [InlineData(25, 0, true, "0025/0000/0001")]
+    [InlineData(26, 1, true, "0026/0001/0001")]          // Alolan Raichu
+    [InlineData(902, 1, true, "0902/0000/0001/0002")]    // female Basculegion
+    [InlineData(774, 7, true, "0774/0001/0001")]         // looked for even where no shiny sprite is drawn
+    public void A_shiny_finds_its_own_portrait(int species, int form, bool shiny, string key) =>
+        Assert.Equal(key, ParkSprites.PortraitKey(species, form, shiny));
 }

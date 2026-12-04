@@ -21,18 +21,30 @@ public static class TransferCompatibility
     {
         ArgumentNullException.ThrowIfNull(entityBytes);
         var context = Enum.TryParse<EntityContext>(targetFormat, out var parsed) ? parsed : EntityContext.None;
-        var entity = EntityBytes.Parse(entityBytes, format, context);
-        if ((entity is null || entity.Species == 0) && RadicalRed.CfruEntity.Recognize(format) is { } cfru)
-            return $"{nickname} cannot go to {targetLabel}. " + (RadicalRed.CfruEntity.Pk3Refusal(entityBytes, cfru) is { } why
-                ? $"{why} Only {RadicalRed.CfruEntity.GameName(cfru)} can take it."
-                : $"It is a {RadicalRed.CfruEntity.GameName(cfru)} Pokémon with no Generation 3 counterpart, so only {RadicalRed.CfruEntity.GameName(cfru)} can take it.");
+        var hack = RadicalRed.CfruEntity.Recognize(format, entityBytes);
+        // Between two CFRU games the record crosses as it is, so only the target's own tables can refuse it.
+        if (hack is not null && RadicalRed.CfruEntity.FormatOfSnapshot(targetFormat) is { } other)
+        {
+            if (RadicalRed.CfruEntity.Arrive(entityBytes, hack, other, out var lacks) is not null) return null;
+            return lacks is null ? $"{nickname} is not a readable Pokémon file." : $"{nickname} cannot go to {targetLabel}. {lacks}";
+        }
+        var target = TargetFor(context, targetGeneration);
+        PKM? entity;
+        if (hack is not null && target is not null)
+        {
+            entity = RadicalRed.CfruTraveler.For(entityBytes, hack, target, out var why)?.Entity;
+            if (why is not null) return $"{nickname} cannot go to {targetLabel}. {why}";
+        }
+        else
+        {
+            entity = EntityBytes.Parse(entityBytes, format, context);
+        }
         if (entity is null || entity.Species == 0)
             return $"{nickname} is not a readable Pokémon file.";
         // A CFRU game takes a Pokémon only when every id has a twin in its own tables.
         if (RadicalRed.CfruEntity.ImportRefusal(entity, targetFormat) is { } hackRefusal)
             return $"{nickname} cannot go to {targetLabel}. {hackRefusal}";
 
-        var target = TargetFor(context, targetGeneration);
         if (target is null)
             return null;
         return CrossFormatConverter.ExplainImpossible(entity, target) is { } reason

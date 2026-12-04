@@ -90,6 +90,9 @@ internal sealed class QuetzalEngineSession : ISaveEngineSession
     /// <summary>The detected record size (21, 31 or 38), or 0 when none was identified.</summary>
     internal int BoxRecordSize => _boxFormat?.RecordSize ?? 0;
 
+    /// <summary>Whether the PC stores natures in the later builds' packed encoding (nature x 5).</summary>
+    internal bool BoxNatureIsPacked => _boxFormat?.PackedNature ?? false;
+
     private int PartyCount => QuetzalFormat.PartyCount(_data, _sections);
 
     // ── Slot plumbing ──
@@ -186,7 +189,7 @@ internal sealed class QuetzalEngineSession : ISaveEngineSession
             BinaryPrimitives.ReadUInt16LittleEndian(record[(PartyMoves + 6)..]),
             ivs, evs,
             (record[PartyFlags] & ShinyFlag) != 0,
-            record[PartyBall],
+            ExpansionBalls.ToNational(record[PartyBall]),
             ReadText(record.Slice(PartyOtName, PartyOtNameLength)),
             QuetzalFormat.TypesOf(species),
             QuetzalFormat.GenderOf(pid, species),
@@ -222,7 +225,7 @@ internal sealed class QuetzalEngineSession : ISaveEngineSession
             nickname.Length > 0 ? nickname : QuetzalFormat.SpeciesName(species),
             record.Level, record.Nature, QuetzalFormat.AbilityAt(species, record.AbilitySlot), record.HeldItem,
             record.Move(0), record.Move(1), record.Move(2), record.Move(3),
-            record.Ivs(), record.Evs(), record.IsShiny, record.Ball, string.Empty,
+            record.Ivs(), record.Evs(), record.IsShiny, ExpansionBalls.ToNational(record.Ball), string.Empty,
             QuetzalFormat.TypesOf(species),
             record.Female ? 1 : 0,
             0, // the packed PC record has no friendship byte
@@ -279,7 +282,7 @@ internal sealed class QuetzalEngineSession : ISaveEngineSession
         if (edit.Nature is { } nature) RequireRange(nature, 0, 24, "Nature");
         if (edit.Ability is { } ability) RequireRange(ability, 0, 2, "Ability slot");
         if (edit.HeldItem is { } item) RequireRange(item, 0, ushort.MaxValue, "Held item");
-        if (edit.Ball is { } ball) RequireRange(ball, 0, byte.MaxValue, "Ball");
+        int? newBall = edit.Ball is { } ball && ball != ExpansionBalls.ToNational(record[PartyBall]) ? ExpansionBalls.FromNational(ball, "Quetzal") : null;
         if (edit.OriginalTrainer is { } ot) RequireText(ot, PartyOtNameLength, "Original trainer");
         if (edit.Friendship is { } friendship) RequireRange(friendship, 0, byte.MaxValue, "Friendship");
         if (edit.Gender is { } gender) RequireRange(gender, 0, 2, "Gender");
@@ -353,7 +356,7 @@ internal sealed class QuetzalEngineSession : ISaveEngineSession
                 ? (byte)(record[PartyFlags] | ShinyFlag)
                 : (byte)(record[PartyFlags] & ~ShinyFlag);
         }
-        if (edit.Ball is { } wantedBall && record[PartyBall] != wantedBall)
+        if (newBall is { } wantedBall)
             record[PartyBall] = (byte)wantedBall;
         if (edit.OriginalTrainer is { Length: > 0 } wantedOt &&
             wantedOt != ReadText(record.Slice(PartyOtName, PartyOtNameLength)))
@@ -388,7 +391,7 @@ internal sealed class QuetzalEngineSession : ISaveEngineSession
         if (edit.Nature is { } nature) RequireRange(nature, 0, 24, "Nature");
         if (edit.Ability is { } ability) RequireRange(ability, 0, 2, "Ability slot");
         if (edit.HeldItem is { } item) RequireRange(item, 0, 1023, "Held item");
-        if (edit.Ball is { } ball) RequireRange(ball, 0, 63, "Ball");
+        int? newBall = edit.Ball is { } ball && ball != ExpansionBalls.ToNational(record.Ball) ? ExpansionBalls.FromNational(ball, "Quetzal") : null;
         if (edit.Gender is { } gender) RequireRange(gender, 0, 2, "Gender");
         RequireMoves(edit);
         RequireIvsEvs(edit);
@@ -423,7 +426,7 @@ internal sealed class QuetzalEngineSession : ISaveEngineSession
                 if (record.Ev(i) != wantedEvs[i]) record.SetEv(i, wantedEvs[i]);
         if (edit.IsShiny is { } shiny && record.IsShiny != shiny)
             record.IsShiny = shiny;
-        if (edit.Ball is { } wantedBall && record.Ball != wantedBall)
+        if (newBall is { } wantedBall)
             record.Ball = wantedBall;
         if (edit.Gender is 0 or 1 && record.Female != (edit.Gender == 1))
             record.Female = edit.Gender == 1;
@@ -911,6 +914,7 @@ internal sealed class QuetzalEngineSession : ISaveEngineSession
     public int SortBoxes(SortCriteria criteria, IReadOnlyList<int>? boxes = null, bool reverse = false) => throw NotYet("Box sorting");
     public int BatchApply(IReadOnlyList<string> instructions, IReadOnlyList<int>? boxes = null) => throw NotYet("The batch editor");
     public int BatchApplySlots(IReadOnlyList<(int Box, int Slot)> slots, IReadOnlyList<string> instructions) => throw NotYet("The batch editor");
+    public bool CanArrangeBoxes => false;
     public void SwapBoxes(int a, int b) => throw NotYet("Box swapping");
     public void DeleteBox(int box) => throw NotYet("Box management");
     public void ClearBox(int box) => throw NotYet("Box management");

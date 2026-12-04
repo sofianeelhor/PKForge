@@ -312,9 +312,9 @@ public sealed partial class BoxBrowserPage
             var directionNote = reverse ? " (reversed)" : "";
             var scopeText = _scope switch
             {
-                0 => "This box's Pokémon are reordered and compacted to the top.",
-                1 => $"Boxes {Math.Min(_from, _to) + 1:00} to {Math.Max(_from, _to) + 1:00} are pooled, ordered, and compacted from the first. Locked boxes stay as they are.",
-                _ => "Every box's Pokémon are pooled, ordered, and compacted from box 1. Empties gather at the end. Locked boxes stay as they are.",
+                0 => "This box only.",
+                1 => $"Pokémon move between boxes {Math.Min(_from, _to) + 1:00} and {Math.Max(_from, _to) + 1:00}. Locked boxes stay as they are.",
+                _ => "Pokémon move between boxes. Locked boxes stay as they are.",
             };
             var confirmed = await PadMenu.ConfirmAsync(Host, "Sort now?", $"{Keys[_key].Label}, {(reverse ? Keys[_key].Reversed : Keys[_key].Normal).ToLowerInvariant()}. {scopeText}", "Sort");
             if (!confirmed) return;
@@ -371,7 +371,7 @@ public sealed partial class BoxBrowserPage
             _page = page;
             _session = session;
             _caps = session.GetTrainingCaps();
-            // Hyper Training exists from Sun/Moon on: older games never offer it (QA 2026-11-12).
+            // Hyper Training exists from Sun/Moon on: older games never offer it.
             _hyperTraining = session.Generation >= 7;
             try { _itemNames = session.GetItemNames(); }
             catch (Exception e) when (e is InvalidOperationException or NotSupportedException) { _itemNames = []; }
@@ -648,7 +648,7 @@ public sealed partial class BoxBrowserPage
         {
             var plan = Plan();
             if (plan.Count == 0) { _status = "Tick something first"; return; }
-            var name = await TextPopup.ShowAsync(Host, "Save as preset", "A name for these changes (it appears in Presets):");
+            var name = await TextPopup.ShowAsync(Host, "Save as preset", "Preset name:");
             if (string.IsNullOrWhiteSpace(name)) return;
             try
             {
@@ -680,7 +680,7 @@ public sealed partial class BoxBrowserPage
             BatchDryRun? dryRun = null;
             if (InfoPickers.Info is { } info)
             {
-                var rehearsal = LoadingOverlay.Show(Host, "Checking…", "Trying the batch edit on copies first.");
+                var rehearsal = LoadingOverlay.Show(Host, "Checking…");
                 try { dryRun = await Task.Run(() => info.DryRunBatch(_session, plan, boxes, slots)); }
                 catch (Exception e) when (e is ArgumentException or InvalidOperationException) { }
                 finally { rehearsal.Close(); }
@@ -691,19 +691,19 @@ public sealed partial class BoxBrowserPage
                 return;
             }
             var impact = dryRun is null
-                ? $"Will apply {plan.Count} operation(s) to {_mons.Count} Pokémon in {scopeText}."
+                ? $"{_mons.Count} Pokémon in {scopeText} will change."
                 : $"{dryRun.Affected} of {dryRun.Targeted} Pokémon in {scopeText} would change." +
                   (dryRun.BecomeIllegal > 0 ? $"\n⚠ {dryRun.BecomeIllegal} would become ILLEGAL." : "\nNone would become illegal.") +
                   (dryRun.AlreadyIllegal > 0 ? $"\n{dryRun.AlreadyIllegal} of them are already illegal." : "");
             var confirmed = await PadMenu.ConfirmAsync(Host, dryRun is { BecomeIllegal: > 0 } ? "Apply? some would turn illegal" : "Apply batch edit?",
-                $"{impact}\n{string.Join(" · ", plan)}\nOne backed-up write.", "Apply");
+                $"{impact}\n{string.Join(" · ", plan)}", "Apply");
             if (!confirmed) return;
 
             var ok = await vm.RunMutationAsync(s =>
             {
                 var touched = slots is not null ? s.BatchApplySlots(slots, plan) : s.BatchApply(plan, boxes);
                 return touched > 0
-                    ? new GenerationOutcome(true, $"Batch applied to {touched} Pokémon (legality not re-checked).")
+                    ? new GenerationOutcome(true, $"Batch applied to {touched} Pokémon. Their legality was not checked again.")
                     : new GenerationOutcome(false, "Nothing to edit in that scope.");
             }, Math.Max(0, vm.SelectedSlot), refreshSlot: false, action: SaveAction.BatchEdit);
             if (!ok) { _status = vm.Status; return; }
@@ -774,8 +774,8 @@ public sealed partial class BoxBrowserPage
             {
                 _status = "Your presets could not be read";
             }
-            _entries.Add(new("Export box (Showdown)", "Share this box as a Showdown text file.", [], PresetKind.Other, Short: "Export box"));
-            _entries.Add(new("Import Showdown sets to this box", "Paste Showdown sets, see their legality, then place them in empty slots.", [], PresetKind.Other, Short: "Import Showdown"));
+            _entries.Add(new("Export box (Showdown)", "", [], PresetKind.Other, Short: "Export box"));
+            _entries.Add(new("Import Showdown sets to this box", "Into empty slots.", [], PresetKind.Other, Short: "Import Showdown"));
             _entries.Add(new("New preset", "Your own lines", [], PresetKind.New));
         }
 
@@ -931,7 +931,7 @@ public sealed partial class BoxBrowserPage
 
         private async Task CreateAsync()
         {
-            var name = await TextPopup.ShowAsync(Host, "New preset", "A name for it (Trick Room team, Level 5 breeders…):");
+            var name = await TextPopup.ShowAsync(Host, "New preset", "Preset name:");
             if (string.IsNullOrWhiteSpace(name)) return;
             var lines = await TextPopup.ShowAsync(Host, "Preset lines",
                 $"One per line, PKHeX style:\nLevel=50\nIV_SPE=0\nFriendship=255\nEV_ATK={_caps.EvMax}");
@@ -982,7 +982,7 @@ public sealed partial class BoxBrowserPage
                     if (!string.IsNullOrWhiteSpace(lines)) Save(preset with { Lines = Split(lines) }, "Lines changed");
                     break;
                 case "Delete":
-                    if (!await PadMenu.ConfirmAsync(Host, "Delete preset?", $"“{preset.Name}” leaves this device's presets. Pokémon it was applied to keep their changes.", "Delete")) return;
+                    if (!await PadMenu.ConfirmAsync(Host, "Delete preset?", preset.Name, "Delete")) return;
                     try
                     {
                         _store.Delete(preset.Id);

@@ -15,7 +15,7 @@ public sealed class PokeparkCardOverlay : IPadHandler
     public static float CoveredHeight(float width) => (ParkCardPaint.DesignHeight + 80) * width / 1920f + ReservedPixels;
 
     /// <summary>The park's footer height (device-independent units), set by the page: the panel sits
-    /// above it instead of covering its button hints (QA 2026-11-12).</summary>
+    /// above it instead of covering its button hints.</summary>
     public static double ReservedBottom { get; set; }
 
     private static float ReservedPixels => (float)(ReservedBottom * DeviceDisplay.Current.MainDisplayInfo.Density);

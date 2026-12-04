@@ -17,8 +17,12 @@ namespace PKForge.App.Views;
 /// </summary>
 public static class GenerateWizard
 {
-    /// <summary>Runs the flow and returns the request, or null if the user backed out.</summary>
-    public static async Task<GenerationRequest?> RunAsync(Grid host, IGameDataService data, ISaveEngineSession session)
+    /// <summary>Runs the flow and returns the request, or null if the user backed out.
+    /// <paramref name="sessionFor"/>, when given, swaps in the session of the game that has the
+    /// picked species and form (the Bank's Gen 8 era: a Hisuian form is a Legends: Arceus one),
+    /// so the features (abilities, moves, the card's stats) are that game's.</summary>
+    public static async Task<GenerationRequest?> RunAsync(Grid host, IGameDataService data, ISaveEngineSession session,
+        Func<int, int, ISaveEngineSession>? sessionFor = null)
     {
         // Step 1 - the Pokémon, picked in the floating Pokédex.
         var species = await PokedexPicker.ShowAsync(host, data, session);
@@ -38,13 +42,14 @@ public static class GenerateWizard
         if (formOptions.Count > 1)
         {
             var chosen = await PadMenu.ShowAsync(host, $"Form of {species.Name}",
-                "This species has multiple forms in this game.", [.. formOptions]);
+                null, [.. formOptions]);
             if (chosen is null) return null;
             var index = formOptions.FindIndex(o => o.Label == chosen);
             form = Math.Max(0, index);
         }
 
-        // Step 2 - the features.
+        // Step 2 - the features, in the game that has this form.
+        if (sessionFor is not null) session = sessionFor(species.Id, form);
         return await ShowFeaturesFormAsync(host, data, session, species, form);
     }
 
@@ -89,6 +94,8 @@ public static class GenerateWizard
         var sprites = IPlatformApplication.Current?.Services.GetService<ISpriteService>();
 
         int? nature = null, ability = null, ball = null;
+        // Left on "auto", the IVs and ribbons follow Settings › Editing.
+        int? ivMode = null, ribbons = null;
         var moves = new int?[4];
         var shiny = false;
 
@@ -109,6 +116,9 @@ public static class GenerateWizard
         PadOverlay pad = null!;
         void Close(GenerationRequest? request)
         {
+            // The level's keyboard goes first: it stayed up over the screen behind.
+            if (level.IsSoftInputShowing()) _ = level.HideSoftInputAsync(CancellationToken.None);
+            level.Unfocus();
             host.Remove(overlay);
             pad?.Dispose();
             result.TrySetResult(request);
@@ -195,6 +205,22 @@ public static class GenerateWizard
         var abilityRow = Chooser("Ability", true, AbilityItems, () => ability, v => ability = v);
         var ballRow = Chooser("Ball", false, BallItems, () => ball, v => ball = v,
             leading: id => id is { } b && sprites is not null ? BallArt(sprites, b) : null);
+        // The generator options: perfect, random or minimum IVs; awarded ribbons or none.
+        List<PickItem> IvItems() => Enum.GetValues<GeneratedIvMode>()
+            .Select(mode => new PickItem((int)mode, TrainerProfileStore.IvLabel(mode), Detail: mode switch
+            {
+                GeneratedIvMode.Random => "Guaranteed perfect IVs stay.",
+                GeneratedIvMode.LegalMinimum => "0, except guaranteed perfect IVs.",
+                _ => "31 where legal.",
+            })).ToList();
+        List<PickItem> RibbonItems() =>
+        [
+            new(1, "Add ribbons", Detail: "All it could have earned."),
+            new(0, "No ribbons", Detail: "An event Pokémon keeps its own."),
+        ];
+        var ivRow = Chooser("IVs", true, IvItems, () => ivMode, v => ivMode = v);
+        var ribbonRow = Chooser("Ribbons", false, RibbonItems, () => ribbons, v => ribbons = v);
+        ribbonRow.IsVisible = session.Generation >= 3; // Gen 1/2 have no ribbons
         var moveRows = new View[4];
         for (var i = 0; i < 4; i++)
         {
@@ -211,7 +237,8 @@ public static class GenerateWizard
             int? parsedLevel = int.TryParse(level.Text?.Trim(), out var lv) ? lv : null;
             var pickedMoves = moves.Where(m => m is > 0).Select(m => m!.Value).ToList();
             Close(new GenerationRequest(species.Id, parsedLevel, shiny, nature, ability, ball,
-                pickedMoves.Count > 0 ? pickedMoves : null, form, Services.HaXMode.IsOn));
+                pickedMoves.Count > 0 ? pickedMoves : null, form, Services.HaXMode.IsOn,
+                ivMode is { } iv ? (GeneratedIvMode)iv : null, ribbons is { } r ? r != 0 : null));
         }
 
         var generate = EditorTool("Generate", primary: true);
@@ -229,7 +256,7 @@ public static class GenerateWizard
 
         var note = new Label
         {
-            Text = "Everything left on \"auto\" is chosen by the legalizer, so the Pokémon comes out legal.",
+            Text = "\"Auto\" picks what is legal.",
             FontFamily = DsChrome.PixelFont,
             FontSize = EditorText * 0.8,
             TextColor = EditorPaint.ExpInk.ToMauiColor(),
@@ -240,7 +267,7 @@ public static class GenerateWizard
         {
             Children =
             {
-                EditorSection("Features"), note, levelShiny, natureRow, abilityRow, ballRow,
+                EditorSection("Features"), note, levelShiny, natureRow, abilityRow, ballRow, ivRow, ribbonRow,
                 EditorSection("Moves"), moveRows[0], moveRows[1], moveRows[2], moveRows[3],
                 buttons,
             },

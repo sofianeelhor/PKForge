@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Pokéwalker shell's dark screen window (shell.png), round the notification's LCD plate:
+     the same in the light and the dark shade. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <solid android:color="#404552" />
+    <corners android:radius="9dp" />
+</shape>

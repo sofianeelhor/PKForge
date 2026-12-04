@@ -289,7 +289,19 @@ public sealed class PokeparkScene(ISpriteService sprites, PokeparkSpriteService 
                 ParkEmotes.Draw(c, p, actor.Emote, actor.X + 5, heads[k] - 1, time - actor.EmoteSince);
             if (labels && actor.Resident.Id == selectedId) named = actor;
         }
+        // A legend shakes the ground and flashes the screen, in whole pixels and steps, only with
+        // Animations on Full and only when it happens in view.
+        var legendary = !ambient && MotionSetting.Decorative;
+        var (shakeX, shakeY) = legendary ? ParkEffects.Shake(_life.Effects, time, visible) : (0, 0);
+        screen.Save();
+        screen.Translate(shakeX * camera.Scale, shakeY * camera.Scale);
         lowRes.End(screen, camera);
+        screen.Restore();
+        if (legendary && ParkEffects.ScreenFlash(_life.Effects, time, visible) is { Alpha: > 0 } legendFlash)
+        {
+            p.Color = legendFlash;
+            screen.DrawRect(0, 0, width, height, p);
+        }
         // The name tag is text: drawn at the screen's own resolution, over the scaled-up world.
         if (named is not null && !Screensaver)
             DrawLabel(screen, p, named.Resident.Name, (named.X - camera.Left) * camera.Scale, (named.Y - named.Altitude - camera.Top) * camera.Scale, width, height);
@@ -345,6 +357,8 @@ public sealed class PokeparkScene(ISpriteService sprites, PokeparkSpriteService 
     // The ground under a flyer: its shadow, smaller and fainter the higher it flies.
     private void DrawFlightShadow(SKCanvas c, SKPaint p, ParkActor actor, bool selected)
     {
+        // Up out of sight (a legend gone up into the sky): no shadow either.
+        if (actor.OpacityAt(_life.Now) < .02f) return;
         var mon = _residents.FirstOrDefault(r => r.Id == actor.Resident.Id) ?? Visitor(actor);
         var size = mon is null ? 1 : walking.GetShadowSize(mon.Species, mon.Form, mon.Shiny) ?? 1;
         var shrink = 1 - Math.Clamp(actor.Altitude / 60f, 0, .5f);

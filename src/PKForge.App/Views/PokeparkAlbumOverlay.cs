@@ -92,7 +92,7 @@ public sealed class PokeparkAlbumOverlay : IPadHandler
         }
     }
 
-    private static string Where => $"Kept in PKForge's private folder {PokeparkAlbum.Folder}. Share sends a copy out.";
+    private static string Where => "Use Share to save a copy.";
 
     private static string Fit(string text, SKFont font, float width)
     {
@@ -162,7 +162,7 @@ public sealed class PokeparkAlbumOverlay : IPadHandler
         {
             var caption = string.IsNullOrWhiteSpace(photo.Caption) ? "" : $" \u201c{photo.Caption}\u201d";
             if (!await PadMenu.ConfirmAsync(_host, "Delete this photo?",
-                    $"The photo{caption} from {photo.TakenAt:d MMM yyyy, HH:mm} will be deleted from the album. This cannot be undone.", "Delete") || _closed) return;
+                    $"The photo{caption} from {photo.TakenAt:d MMM yyyy, HH:mm}. This can't be undone.", "Delete") || _closed) return;
             PokeparkAlbum.Delete(photo);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)

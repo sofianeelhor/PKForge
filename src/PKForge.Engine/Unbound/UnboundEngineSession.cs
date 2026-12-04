@@ -240,6 +240,7 @@ internal sealed class UnboundEngineSession : ISaveEngineSession
         var mon = TryMon(box, slot) ?? throw new InvalidOperationException("Cannot edit an empty slot.");
         var location = box == -1 ? null : ResolveSlot(box, slot);
         var before = mon.Buffer.AsSpan(mon.Offset, mon.Size).ToArray();
+        var statsBefore = mon.Party ? UnboundData.ComputeStats(mon) : null;
 
         // Edits arrive in PKHeX ids (the editor echoes every field it was shown), so a
         // field only writes when it differs from the bridged current value, and then
@@ -296,6 +297,10 @@ internal sealed class UnboundEngineSession : ISaveEngineSession
         // party mirrors the live sector over the rotating backup copy, rewriting the file.
         if (mon.Buffer.AsSpan(mon.Offset, mon.Size).SequenceEqual(before))
             return;
+        // The party's stored stats follow a species, nature, IV or EV edit, as they follow a
+        // level edit: the game shows and battles with the stored ones.
+        if (statsBefore is not null && !UnboundData.ComputeStats(mon).SequenceEqual(statsBefore))
+            RecomputePartyStats(mon);
         if (box == -1) CommitParty();
         else CommitPc(location);
     }
@@ -353,42 +358,9 @@ internal sealed class UnboundEngineSession : ISaveEngineSession
     /// </summary>
     internal static void RerollPid(UnboundMon mon, int? nature = null, bool? shiny = null, int? gender = null, int? abilitySlot = null)
     {
-        var targetNature = nature is >= 0 and < 25 ? nature.Value : mon.Nature;
-        var wantShiny = shiny ?? mon.IsShiny;
-        var threshold = UnboundData.GenderThreshold(mon.Species);
-        var targetGender = gender ?? UnboundData.GenderOf(mon.Pid, mon.Species);
-        var keepAbility = !mon.HiddenAbility;
-        var targetAbilityBit = abilitySlot is { } slot ? (uint)(slot & 1) : mon.Pid & 1;
-        var otid = mon.Otid;
-        var rnd = Random.Shared;
-
-        for (var attempt = 0; attempt < 100_000; attempt++)
-        {
-            var low = (byte)rnd.Next(256);
-            if (threshold is not (0 or 254 or 255))
-            {
-                var isFemale = low < threshold;
-                if (isFemale != (targetGender == 1)) continue;
-            }
-            if (keepAbility && (low & 1) != targetAbilityBit) continue;
-
-            var free = (byte)rnd.Next(256);
-            var variant = (byte)rnd.Next(16); // PID bit 0 comes from the low byte, not here
-            var partial = (int)(otid & 0xFFFF) ^ (int)(otid >> 16) ^ low ^ (free << 8);
-            int hi;
-            if (wantShiny)
-                hi = (partial & 0xFFF0) | (variant & 0x0F);
-            else
-                hi = ((partial ^ 0x0010) & 0xFFF0) | (variant & 0x0F);
-
-            var pid = (uint)hi << 16 | (uint)free << 8 | low;
-            if (pid % 25 != (uint)targetNature) continue;
-
-            mon.Pid = pid;
-            return;
-        }
-
-        throw new InvalidOperationException("Could not solve a matching personality for this Pokémon.");
+        var gendered = gender ?? UnboundData.GenderOf(mon.Pid, mon.Species);
+        mon.Pid = CfruPid.Solve(mon.Otid, nature is >= 0 and < 25 ? nature.Value : mon.Nature, shiny ?? mon.IsShiny,
+            UnboundData.GenderThreshold(mon.Species), gendered == 1, mon.HiddenAbility ? null : abilitySlot ?? (int)(mon.Pid & 1));
     }
 
     /// <summary>
@@ -617,8 +589,8 @@ internal sealed class UnboundEngineSession : ISaveEngineSession
 
     public bool ImportSlot(int box, int slot, byte[] fileBytes, string? format = null)
     {
-        if (EntityBytes.Normalize(format) == CfruEntity.Unbound)
-            return ImportOwn(box, slot, fileBytes);
+        if (CfruEntity.Recognize(format, fileBytes) is { } hack)
+            return CfruEntity.Arrive(fileBytes, hack, CfruEntity.Unbound, out _) is { } record && ImportOwn(box, slot, record);
         var entity = EntityBytes.Parse(fileBytes, format);
         if (entity is null || entity.Species == 0) return false;
         if (CfruPk3.Source(entity) is not { } pkm) return false;
@@ -674,10 +646,8 @@ internal sealed class UnboundEngineSession : ISaveEngineSession
     /// <summary>The Unbound ids <paramref name="pkm"/> lands with, or null with the reason one
     /// of its national ids has no counterpart in Unbound's tables.</summary>
     internal static CfruPk3.Inbound? Landing(PKM pkm, out string? refusal, List<string>? adjustments = null) =>
-        CfruPk3.FromPkm(pkm, "Unbound", UnboundData.SpeciesFromNational, UnboundData.MoveFromNational, UnboundData.ItemFromNational,
-            species => UnboundData.AbilityIds(species) is var (a1, a2, hidden)
-                ? (UnboundData.AbilityToNational(a1), UnboundData.AbilityToNational(a2), UnboundData.AbilityToNational(hidden))
-                : default,
+        CfruPk3.FromPkm(pkm, "Unbound", (national, form) => CfruForms.Find(CfruHack.Unbound, national, form),
+            UnboundData.MoveFromNational, UnboundData.ItemFromNational, CfruHack.UnboundAbilities,
             ball => UnboundMon.TryStoreBall(ball, out var stored) ? stored : -1, out refusal, adjustments);
 
     /// <summary>
@@ -700,7 +670,9 @@ internal sealed class UnboundEngineSession : ISaveEngineSession
     {
         target.Species = ids.Species;
         target.HeldItem = ids.HeldItem;
-        target.Experience = Math.Max(pkm.EXP, 1u);
+        // Unbound grows a few lines on another curve (Larvitar, Gible, Beldum): the level stays, not the EXP.
+        target.Experience = Math.Max(1, UnboundData.LevelForExperience(ids.Species, pkm.EXP) == pkm.CurrentLevel ? pkm.EXP
+            : UnboundData.ExperienceAtLevel(UnboundData.GrowthRateFor(ids.Species), pkm.CurrentLevel));
         target.Pid = pkm.PID;
         target.Otid = pkm.ID32;
         target.Nickname = pkm.Nickname.Length > 0 ? pkm.Nickname : UnboundData.SpeciesName(target.Species);
@@ -779,12 +751,14 @@ internal sealed class UnboundEngineSession : ISaveEngineSession
         pk3.Nickname = mon.Nickname;
         pk3.IsNicknamed = true;
         pk3.EXP = mon.Experience;
+        if (pk3.CurrentLevel != mon.Level) pk3.CurrentLevel = (byte)mon.Level; // a line Unbound grows on another curve
         pk3.OriginalTrainerName = mon.OriginalTrainerName;
         pk3.Language = (int)LanguageID.English;
+        if (!CfruTraveler.IsNicknamed(mon.Nickname, UnboundData.SpeciesName(mon.Species), national)) pk3.ClearNickname();
         pk3.Version = GameVersion.FR;
         var ivs = mon.IVs;
         pk3.SetIVs([ivs[0], ivs[1], ivs[2], ivs[5], ivs[3], ivs[4]]); // storage -> PKHeX order
-        pk3.SetEVs([mon.EVs[0], mon.EVs[1], mon.EVs[2], mon.EVs[5], mon.EVs[4], mon.EVs[3]]);
+        pk3.SetEVs([mon.EVs[0], mon.EVs[1], mon.EVs[2], mon.EVs[5], mon.EVs[3], mon.EVs[4]]);
         pk3.RefreshChecksum();
         return pk3;
     }
@@ -802,14 +776,14 @@ internal sealed class UnboundEngineSession : ISaveEngineSession
         {
             var mon = TryMon(box, slot);
             slots.Add(mon is { LooksValid: true } valid
-                ? new SlotSummary(box, slot, UnboundData.NationalIdOf(valid.Species), valid.Nickname, valid.IsShiny, true, HeldItem: HeldItemId(valid))
+                ? new SlotSummary(box, slot, UnboundData.NationalIdOf(valid.Species), valid.Nickname, valid.IsShiny, true, IsEgg: valid.IsEgg, HeldItem: HeldItemId(valid))
                 : new SlotSummary(box, slot, null, null, false, true));
         }
         for (var slot = 0; slot < 6; slot++)
         {
             var mon = TryMon(-1, slot);
             slots.Add(mon is { LooksValid: true } valid
-                ? new SlotSummary(-1, slot, UnboundData.NationalIdOf(valid.Species), valid.Nickname, valid.IsShiny, true, HeldItem: HeldItemId(valid))
+                ? new SlotSummary(-1, slot, UnboundData.NationalIdOf(valid.Species), valid.Nickname, valid.IsShiny, true, IsEgg: valid.IsEgg, HeldItem: HeldItemId(valid))
                 : new SlotSummary(-1, slot, null, null, false, true));
         }
         return new SaveSnapshot(SnapshotTag, 3, _originalBytes.ToArray(), slots, displayName);
@@ -945,6 +919,7 @@ internal sealed class UnboundEngineSession : ISaveEngineSession
 
     public string GetBoxName(int box) => $"BOX {box + 1}";
 
+    public bool CanArrangeBoxes => false;
     public void SwapBoxes(int a, int b) => throw NotYet("Unbound box swapping");
     public void DeleteBox(int box) => throw NotYet("Unbound box management");
 
@@ -988,7 +963,7 @@ internal sealed class UnboundEngineSession : ISaveEngineSession
         return new GenerationOutcome(true, $"{mon.Nickname} now belongs to {name}.");
     }
 
-    // ── Bag (ground truth: PUSE's pocket map plus the owner's save) ──
+    // ── Bag (ground truth: PUSE's pocket map plus a real save) ──
     // The Items pocket lives in SECTION 13 at +0xAD8 in every rotating copy; balls,
     // TMs, and berries live at fixed offsets in the 0x1E000-area sector. Entries are
     // 4-byte slots (item u16, count u16) terminated by a zero id. Section 13's

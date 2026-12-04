@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The walk's unfolded notification: the Pokéwalker's whole walk page, its facts and the bar to the
+     next milestone (WalkerNoticePaint.Expanded), on the same plate and window as the folded strip
+     (walker_notice_small). -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="wrap_content"
+    android:layout_marginTop="4dp" android:layout_marginBottom="4dp"
+    android:padding="3dp"
+    android:background="@drawable/walker_notice_bezel">
+    <FrameLayout
+        android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:clipToOutline="true"
+        android:background="@drawable/walker_notice_plate">
+        <ImageView android:id="@+id/walker_notice_fill"
+            android:layout_width="match_parent" android:layout_height="match_parent"
+            android:scaleType="fitXY" android:importantForAccessibility="no" />
+        <ImageView android:id="@+id/walker_notice_lcd"
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:layout_gravity="center"
+            android:paddingTop="3dp" android:paddingBottom="3dp"
+            android:scaleType="centerInside" />
+    </FrameLayout>
+</FrameLayout>

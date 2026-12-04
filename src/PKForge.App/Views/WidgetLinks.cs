@@ -80,6 +80,8 @@ public static class WidgetLinks
         {
             case "pokepark": await ParkAsync(null); break;
             case "walker": await ParkAsync("walker"); break;
+            // The walk notification's "Come home": the Pokéwalker, asking to bring the Pokémon home.
+            case "walkerhome": await ParkAsync("walkerhome"); break;
             case "partner": await PartnerAsync(); break;
             case "egg": await EggAsync(); break;
             case "bank": await BankAsync(); break;
@@ -183,7 +185,7 @@ public static class WidgetLinks
         {
             var data = Convert.FromBase64String(base64);
             // Released or moved since it was picked: the copy taken then, said as such.
-            if (partner.BankId is not null) caption = "Partner · as it was when picked (no longer in the Bank)";
+            if (partner.BankId is not null) caption = "Partner · no longer in the Bank";
             load = (_, legality) => Task.Run(() =>
             {
                 using var session = engine.OpenEntitySession(data, partner.Name, partner.Format);
@@ -192,7 +194,7 @@ public static class WidgetLinks
         }
         else
         {
-            await PadMenu.ShowAsync(host, "Partner", $"{partner.Name}'s details are not kept any more. Pick it again from its box.", "OK");
+            await PadMenu.ShowAsync(host, "Partner", $"Pick {partner.Name} again from its box.", "OK");
             return;
         }
         var deck = new SummaryDeck(1, slot => slot == 0, 0, load, caption);

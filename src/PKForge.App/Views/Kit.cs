@@ -58,13 +58,10 @@ public static class Kit
     }
 
     /// <summary>The hard pixel drop shadow every floating panel wears (3 dp, no blur, no glow).</summary>
-    private static Shadow FloatShadow => new()
-    {
-        Brush = new SolidColorBrush(UiTokens.PanelShadow),
-        Opacity = 0.55f,
-        Radius = 1,
-        Offset = new Point(3, 3),
-    };
+    private static Shadow FloatShadow => ColorTheme.Current.Light
+        // A light theme drops its own pale shadow, crisp, instead of a smudge of the void.
+        ? new() { Brush = new SolidColorBrush(UiTokens.DropShadow), Opacity = 1f, Radius = 0, Offset = new Point(3, 3) }
+        : new() { Brush = new SolidColorBrush(UiTokens.PanelShadow), Opacity = 0.55f, Radius = 1, Offset = new Point(3, 3) };
 
     /// <summary>The hard pixel drop shadow, for surfaces built outside <see cref="Panel"/>.</summary>
     public static Shadow HardShadow() => FloatShadow;
@@ -451,9 +448,9 @@ public static class Kit
         Text = glyph switch { "<" => "‹", ">" => "›", _ => glyph },
         FontFamily = "Rounded",
         BackgroundColor = UiTokens.MenuBlueDeep,
-        BorderColor = UiTokens.Ink0.WithAlpha(0.85f),
+        BorderColor = UiTokens.OnVoid.WithAlpha(0.85f),
         BorderWidth = UiTokens.ControlEdge,
-        TextColor = UiTokens.Ink0,
+        TextColor = UiTokens.OnVoid,
         FontAttributes = FontAttributes.Bold,
         FontSize = 16,
         CornerRadius = (int)UiTokens.PanelRadius,
@@ -566,7 +563,7 @@ public static class Kit
         if (tab.Content is Label label) label.TextColor = active ? UiTokens.Bright : UiTokens.InkSoft;
     }
 
-    /// <summary>A blinky device indicator light (static for now; animation comes later).</summary>
+    /// <summary>A blinky device indicator light (static).</summary>
     public static Ellipse StatusLight(Color color, double size = 12) => new()
     {
         Fill = new SolidColorBrush(color),
@@ -613,7 +610,7 @@ public static class Kit
                 FontSize = UiTokens.TextTitle + 1,
                 VerticalTextAlignment = TextAlignment.Center,
                 LineBreakMode = LineBreakMode.TailTruncation,
-                Shadow = new Shadow { Brush = new SolidColorBrush(UiTokens.PanelShadow), Opacity = 0.56f, Radius = 0, Offset = new Point(1, 1) },
+                Shadow = new Shadow { Brush = new SolidColorBrush(UiTokens.TextShadow(UiTokens.Bright)), Opacity = 0.56f, Radius = 0, Offset = new Point(1, 1) },
             },
         };
     }
@@ -784,7 +781,7 @@ public static class Kit
     /// disposed. Skia answers a crop covering the whole image with the image itself, and
     /// SkiaSharp hands back the same managed object: <c>using var whole … whole.Subset(…)</c>
     /// then disposed the result and the next paint crashed natively in sk_image_get_width
-    /// (seen 2026-11-12 on the Bank's actions menu, an icon with no transparent border).
+    /// (an icon with no transparent border).
     /// </summary>
     public static SKImage SubsetOf(SKImage whole, SKRectI rect)
     {
@@ -797,7 +794,7 @@ public static class Kit
     /// <summary>
     /// The dimmed layer under a modal window. It always carries a tap recognizer, even when a
     /// tap does nothing: on Android a view without one lets the touch fall through to the page
-    /// underneath (QA 2026-11-12: an empty spot of the Tools hub's footer opened the box page's
+    /// underneath (an empty spot of the Tools hub's footer opened the box page's
     /// slot menu, another left the save).
     /// </summary>
     public static BoxView Scrim(Action? onTap = null, Color? color = null)

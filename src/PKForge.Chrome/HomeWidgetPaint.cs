@@ -204,6 +204,8 @@ public static class HomeWidgetPaint
             };
             if (v.Walking) facts.Add(($"This walk {Steps(v.WalkSteps)}", PanelText));
             facts.Add(($"{Num(v.Watts)} watts", PanelText));
+            // Why steps do not count comes right under the name, so even the four-line panel shows it.
+            if (v.StepProblem is { } problem) facts.Insert(1, ("! " + problem, Alert));
             if (showBang) facts.Add((v.CanRadar ? "! Poké Radar ready" : "! Dowsing ready", Alert));
             else if (!v.Walking) facts.Add(("Tap to send a Pokémon", SubText));
 
@@ -217,7 +219,8 @@ public static class HomeWidgetPaint
                     Device(c, p, shell, lcd, lx, ly);
                     Panel(c, p, 0, h - strip, w, strip);
                     Rect(c, p, Ink, 0, h - 1, w, 1);
-                    words.Add(v.Walking ? $"{Num(big)} {(bigToday ? "today" : "steps")}" : "No walk", 3, h - 3.5f, PanelText, w * 0.62f);
+                    words.Add(v.StepProblem ?? (v.Walking ? $"{Num(big)} {(bigToday ? "today" : "steps")}" : "No walk"), 3, h - 3.5f,
+                        v.StepProblem is null ? PanelText : Alert, w * 0.62f);
                     words.Add($"{Num(v.Watts)}W", w - 3, h - 3.5f, PanelText, w * 0.35f, right: true);
                     if (showBang) Bang(c, p, lx + WalkerLcd.Width - 8, Math.Max(1, ly - 13), frame);
                     break;

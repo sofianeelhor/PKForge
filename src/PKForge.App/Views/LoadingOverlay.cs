@@ -16,9 +16,9 @@ public sealed class LoadingOverlay
 
     public CancellationTokenSource Cancellation { get; } = new();
 
-    public static LoadingOverlay Show(Grid host, string title, string subtitle) => new(host, title, subtitle);
+    public static LoadingOverlay Show(Grid host, string title, string? subtitle = null) => new(host, title, subtitle);
 
-    private LoadingOverlay(Grid host, string title, string subtitle)
+    private LoadingOverlay(Grid host, string title, string? subtitle)
     {
         _host = host;
         _progress = new Label
@@ -41,7 +41,7 @@ public sealed class LoadingOverlay
             Children =
             {
                 Kit.HeaderBar(title),
-                new Label { Text = subtitle, TextColor = UiTokens.InkSoft, FontSize = UiTokens.TextBody, HorizontalTextAlignment = TextAlignment.Center, LineBreakMode = LineBreakMode.WordWrap },
+                new Label { Text = subtitle, IsVisible = !string.IsNullOrEmpty(subtitle), TextColor = UiTokens.InkSoft, FontSize = UiTokens.TextBody, HorizontalTextAlignment = TextAlignment.Center, LineBreakMode = LineBreakMode.WordWrap },
                 Kit.WalkerStrip(34),
                 _bar,
                 _progress,

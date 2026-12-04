@@ -13,7 +13,7 @@ namespace PKForge.App.Views;
 /// Unseen species are silhouettes; the cursor is the box's light pool and pointer. Touch
 /// drags and flings the list, a tap picks a species; the pad moves the cursor (the list
 /// follows it) and <see cref="JumpSection"/> hops a generation. Sizes are design pixels of
-/// the 1920×1080 mockup, scaled with the display.
+/// the 1920×1080 design, scaled with the display.
 /// </summary>
 public sealed class DexGridView : SKCanvasView
 {
@@ -37,7 +37,7 @@ public sealed class DexGridView : SKCanvasView
     private readonly List<(SKRect Band, DexRegions.Region Region, int FirstIndex)> _sections = [];
     private float _contentHeight, _unit = 1, _laidOutWidth = -1;
 
-    private float _scroll;
+    private float _scroll, _paintedHeight;
     private readonly TouchScroller _scroller;
 
     /// <summary>A species was tapped (its index in the list).</summary>
@@ -199,6 +199,15 @@ public sealed class DexGridView : SKCanvasView
         c.Clear(SKColors.Transparent);
         var bounds = new SKRect(0, 0, args.Info.Width, args.Info.Height);
         EnsureLayout();
+        // The view changes height under the list (a search's keyboard opening, then going
+        // away): the scroll set for the old height could sit past the new end, leaving the
+        // list painted above the window, blank. Follow the cursor again and stay in range.
+        if (Math.Abs(args.Info.Height - _paintedHeight) > 0.5f)
+        {
+            _paintedHeight = args.Info.Height;
+            EnsureVisible();
+        }
+        _scroll = Math.Clamp(_scroll, 0, MaxScroll);
         StoragePaint.WellPanel(c, bounds, _unit);
         if (_ids.Count == 0) return;
 

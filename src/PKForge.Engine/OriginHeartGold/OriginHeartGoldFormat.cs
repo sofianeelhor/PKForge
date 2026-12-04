@@ -6,8 +6,7 @@ namespace PKForge.Engine.OriginHeartGold;
 /// <summary>
 /// Pokémon Origin HeartGold (口袋妖怪 起源心金, a Chinese binary hack of HeartGold by
 /// 雁南飞TB, later "Alex") save layout. No source or table dump of the hack is public;
-/// every offset here was read on the real sample
-/// (romhacks/batch-2026-11-12/loose/Pokemon - Origin HeartGold Version.sav) and is
+/// every offset here was read on a real save and is
 /// pinned by OriginHeartGoldTests.
 ///
 /// The envelope is HeartGold's: a 512 KB flash holding two 0x40000 partitions, each with

@@ -16,8 +16,8 @@ public static class RomHackNotice
     public const string Title = "UNSUPPORTED ROM HACK";
 
     public const string Warning =
-        "This looks like a ROM hack. PKForge detected it but its engine is not built for this game: " +
-        "Pokémon, moves or items may show wrong and editing can damage the save. Continue at your own risk.";
+        "This looks like a ROM hack PKForge doesn't support. " +
+        "Pokémon, moves or items may show wrong, and editing can damage the save.";
 
     public const string ReadOnlyOption = "Browse read-only";
     public const string EditOption = "Edit at my own risk";

@@ -170,7 +170,7 @@ public sealed class PalParkEditor : IPadHandler
         var index = _cursor;
         var current = _state.Slots[index];
         if (current.Occupied && !await PadMenu.ConfirmAsync(_host, "REPLACE?",
-                $"{current.Nickname} is in place {index + 1}. The new Pokémon takes its place.", "Replace"))
+                $"{current.Nickname} leaves place {index + 1}.", "Replace"))
             return;
         var source = await PickSourceAsync();
         if (source is null) return;
@@ -183,8 +183,7 @@ public sealed class PalParkEditor : IPadHandler
         }
         var lines = new List<string>
         {
-            $"{preview.SpeciesName} Lv. {preview.Level} goes to place {index + 1} as a copy; the original stays.",
-            preview.FromGba ? "Converted like a real migration: met at the Pal Park, origin game kept." : "",
+            $"{preview.SpeciesName} Lv. {preview.Level} is copied to place {index + 1}.",
             $"Legality: {preview.Verdict}",
         };
         lines.AddRange(preview.Warnings);
@@ -206,7 +205,7 @@ public sealed class PalParkEditor : IPadHandler
         var slot = _state.Slots[index];
         if (!slot.Occupied) { Say("This place is already empty."); return; }
         if (!await PadMenu.ConfirmAsync(_host, "CLEAR THIS PLACE?",
-                $"{slot.Nickname} leaves the Pal Park; the place is left empty as the game leaves it. Restore points can undo it.", "Clear"))
+                $"{slot.Nickname} leaves the Pal Park.", "Clear"))
             return;
         await WriteAsync(s =>
         {
@@ -221,8 +220,8 @@ public sealed class PalParkEditor : IPadHandler
         const string All = "Clear the lock and the history";
         var choice = await PadMenu.ShowAsync(_host, "TRANSFER LOCK",
             (_state.Lock.Armed
-                ? "The game allows one migration a day from each GBA game. Clearing the stored console address skips that check."
-                : "There is no lock now: the next migration is allowed at once.") +
+                ? "The game allows one migration a day from each GBA game. Clearing the lock allows another now."
+                : "There is no lock.") +
             " The history is the list of GBA trainers that migrated already.",
             Lock, All, "Cancel");
         if (choice is not (Lock or All)) return;
@@ -230,7 +229,7 @@ public sealed class PalParkEditor : IPadHandler
         // Nothing to clear is not a failure: the write finds no change and makes no restore point,
         // and the screen stays (a failed outcome would reopen the save and close it).
         await WriteAsync(s => new GenerationOutcome(true, PalParkService.ClearLock(s, history)
-            ? history ? "Lock and history cleared." : "Lock cleared: the next migration is allowed at once."
+            ? history ? "Lock and history cleared." : "Lock cleared."
             : "There was nothing to clear."), SaveAction.EditTrainer);
     });
 
@@ -242,7 +241,7 @@ public sealed class PalParkEditor : IPadHandler
         if (sources is null) return;
         var hax = HaXMode.IsOn;
         if (!await PadMenu.ConfirmAsync(_host, "FILL THE PAL PARK?",
-                $"Copies of the box's Pokémon go into the {free} empty places, in order." +
+                $"Copies this box's Pokémon into the {free} empty places." +
                 (hax ? " HaX mode: Pokémon not from a GBA game go in too, and will not be legal." : " Only Pokémon from a GBA game go in."),
                 "Fill"))
             return;

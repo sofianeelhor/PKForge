@@ -3,7 +3,7 @@ using Xunit;
 
 namespace PKForge.Engine.Tests;
 
-/// <summary>QA 2026-11-12: a FireRed mon sent to Platinum showed "Met location: #55" instead of Pal Park.</summary>
+/// <summary>A FireRed Pokémon sent to Platinum was met in Pal Park, not at "#55".</summary>
 public sealed class LocationNamesTests
 {
     [Fact]

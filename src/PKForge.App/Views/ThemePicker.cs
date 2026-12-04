@@ -1,5 +1,6 @@
 using PKForge.App.Services;
 using PKForge.Chrome;
+using PKForge.Domain.Achievements;
 using SkiaSharp;
 using SkiaSharp.Views.Maui;
 using SkiaSharp.Views.Maui.Controls;
@@ -8,7 +9,10 @@ namespace PKForge.App.Views;
 
 /// <summary>
 /// Chooses the color scheme: every theme as a small preview of the box and the editor in its own
-/// colors. D-pad moves, A picks, B cancels; tap picks.
+/// colors. D-pad moves, A picks, B cancels; tap picks. A theme an achievement unlocks
+/// (<see cref="ColorTheme.RewardKey"/>) shows under a flat veil until it is earned, its name
+/// replaced by what it asks for ("Have a Gengar", "???" for a secret); A on it says which
+/// achievement opens it, in the hint bar's place for a moment, and picks nothing.
 /// </summary>
 public sealed class ThemePicker : IPadPagingHandler
 {
@@ -24,11 +28,20 @@ public sealed class ThemePicker : IPadPagingHandler
     private readonly IReadOnlyList<ColorTheme> _themes = ColorThemes.All;
     private readonly string _currentId;
     private readonly Spring _scroll = new(0);
+    // A finger drags and flings the grid; the pad (and a tap) bring the cursor's tile into view.
+    private readonly TouchScroller _touchScroll;
+    private bool _follow = true;
+    private float _maxScroll;
+    private float _viewHeight = 1;
     private int _cursor;
     private int _columns = 4;
     private float _density = 1;
     private readonly List<(SKRect Rect, int Index)> _hits = [];
     private (SKRect Rect, PadButton Button)[] _hintHits = [];
+    // The short notice A gives on a locked theme, shown in the hint bar's place until it expires.
+    private string? _notice;
+    private long _noticeUntil;
+    private const int NoticeMs = 2800;
 
     public static Task<ColorTheme?> ShowAsync(Grid host) => new ThemePicker(host)._result.Task;
 
@@ -43,6 +56,8 @@ public sealed class ThemePicker : IPadPagingHandler
         _canvas.PaintSurface += PaintGuard.Wrap("ThemePicker.Paint", Paint);
         _canvas.Touch += Touch;
         _pacer = new FramePacer(new FrameInvalidator(_canvas));
+        _touchScroll = new TouchScroller(_canvas.Dispatcher, () => _scroll.Value, offset => { _scroll.Snap(offset); _pacer.Kick(); },
+            () => _maxScroll, () => _viewHeight, () => new SKRect(float.MaxValue, 0, float.MaxValue, 1), slop: 10 * (float)Math.Max(1, DeviceDisplay.Current.MainDisplayInfo.Density), grabWidth: 0);
         var window = new Border { Content = _canvas, StrokeThickness = 0, BackgroundColor = Colors.Transparent, Margin = new Thickness(40, 16) };
         _overlay = Kit.AttachOverlay(host, window, () => Close(null));
         _router?.Push(this);
@@ -56,7 +71,7 @@ public sealed class ThemePicker : IPadPagingHandler
             case PadButton.Right: Move(_cursor + 1); return true;
             case PadButton.Up: Move(_cursor >= _columns ? _cursor - _columns : _cursor); return true;
             case PadButton.Down: Move(Math.Min(_themes.Count - 1, _cursor + _columns)); return true;
-            case PadButton.A: Close(_themes[_cursor]); return true;
+            case PadButton.A: Choose(_cursor); return true;
             case PadButton.B: Close(null); return true;
             default: return true;
         }
@@ -65,6 +80,22 @@ public sealed class ThemePicker : IPadPagingHandler
     private void Move(int index)
     {
         _cursor = Math.Clamp(index, 0, _themes.Count - 1);
+        _touchScroll.Stop();
+        _follow = true;
+        _pacer.Kick();
+    }
+
+    /// <summary>Picks the theme at <paramref name="index"/>, or says what a locked one asks for.</summary>
+    private void Choose(int index)
+    {
+        var theme = _themes[index];
+        if (RewardGate.IsUnlocked(theme))
+        {
+            Close(theme);
+            return;
+        }
+        _notice = "Locked · " + (RewardGate.Requirement(theme.RewardKey) ?? "an achievement opens it.");
+        _noticeUntil = Environment.TickCount64 + NoticeMs;
         _pacer.Kick();
     }
 
@@ -78,9 +109,9 @@ public sealed class ThemePicker : IPadPagingHandler
     private void Touch(object? sender, SKTouchEventArgs args)
     {
         args.Handled = true;
-        if (args.ActionType != SKTouchAction.Released) return;
         // Touch locations arrive in canvas pixels, like the tile rects.
-        var point = args.Location;
+        if (args.ActionType == SKTouchAction.Pressed) _follow = false;
+        if (_touchScroll.Handle(args.ActionType, args.Location) is not { } point) return;
         foreach (var (rect, button) in _hintHits)
         {
             if (!rect.Contains(point)) continue;
@@ -90,7 +121,7 @@ public sealed class ThemePicker : IPadPagingHandler
         foreach (var (rect, index) in _hits)
         {
             if (!rect.Contains(point)) continue;
-            if (index == _cursor) Close(_themes[index]);
+            if (index == _cursor) Choose(index);
             else Move(index);
             return;
         }
@@ -119,12 +150,14 @@ public sealed class ThemePicker : IPadPagingHandler
         var rowH = tileH + caption + gap;
         var rows = (_themes.Count + _columns - 1) / _columns;
 
-        // Scroll so the cursor's row stays in view.
+        // Scroll so the cursor's row stays in view (unless a finger moved the grid since).
         var cursorTop = _cursor / _columns * rowH;
         var top = _scroll.Target;
-        if (cursorTop < top) top = cursorTop;
-        else if (cursorTop + rowH > top + area.Height) top = cursorTop + rowH - area.Height + gap;
-        _scroll.Target = Math.Clamp(top, 0, Math.Max(0, rows * rowH + gap - area.Height));
+        if (_follow && cursorTop < top) top = cursorTop;
+        else if (_follow && cursorTop + rowH > top + area.Height) top = cursorTop + rowH - area.Height + gap;
+        _maxScroll = Math.Max(0, rows * rowH + gap - area.Height);
+        _viewHeight = area.Height;
+        _scroll.Target = Math.Clamp(top, 0, _maxScroll);
         var offset = area.Top + gap * 0.5f - _scroll.Value;
 
         canvas.Save();
@@ -135,18 +168,25 @@ public sealed class ThemePicker : IPadPagingHandler
             var tile = SKRect.Create(gap + i % _columns * (tileW + gap), offset + i / _columns * rowH, tileW, tileH);
             if (tile.Bottom + caption < area.Top || tile.Top > area.Bottom) continue;
             var theme = _themes[i];
+            var locked = !RewardGate.IsUnlocked(theme);
             ThemePreviewPaint.Paint(canvas, tile, theme, _face);
+            if (locked)
+            {
+                // A flat veil of the picker's own void: the theme shows through, dim, until it is earned.
+                using var veil = new SKPaint { Color = Pksm.LogoVoid.WithAlpha(0xC4), IsAntialias = true };
+                canvas.DrawRoundRect(tile, tileH * 0.04f, tileH * 0.04f, veil);
+            }
             using var border = new SKPaint
             {
-                Color = i == _cursor ? Pksm.ShinyGold : SKColors.White.WithAlpha(0x50),
+                Color = i == _cursor ? Pksm.ShinyGold : Pksm.PanelWhite.WithAlpha(0x50),
                 Style = SKPaintStyle.Stroke,
                 StrokeWidth = (i == _cursor ? 4 : 1.5f) * _density,
                 IsAntialias = true,
             };
             canvas.DrawRoundRect(tile, tileH * 0.04f, tileH * 0.04f, border);
-            var name = theme.Id == _currentId ? $"{theme.Name} (in use)" : theme.Name;
+            var name = locked ? Hint(theme) : theme.Id == _currentId ? $"{theme.Name} (in use)" : theme.Name;
             PksmPaint.CenterText(canvas, name, tile.MidX, tile.Bottom + caption * 0.6f, small,
-                i == _cursor ? Pksm.ShinyGold : ColorTheme.Current.Bright, SKColors.Black, SKTextAlign.Center);
+                i == _cursor ? Pksm.ShinyGold : locked ? ColorTheme.Current.InkSoft : ColorTheme.Current.Bright, SKColors.Black, SKTextAlign.Center);
             _hits.Add((SKRect.Create(tile.Left, tile.Top, tile.Width, tile.Height + caption), i));
         }
         canvas.Restore();
@@ -156,6 +196,22 @@ public sealed class ThemePicker : IPadPagingHandler
         PksmPaint.HintBar(canvas, hintBar, prompts, small);
         PadButton[] buttons = [PadButton.A, PadButton.B];
         _hintHits = [.. PksmPaint.HintBarHitRects(hintBar, prompts, small).Select((r, i) => (r, buttons[i]))];
-        _pacer.Continue(!_scroll.Settled);
+        var noticing = _notice is not null && Environment.TickCount64 < _noticeUntil;
+        if (noticing)
+        {
+            // The notice takes the hint bar's place: one flat line, gone after a moment.
+            var inset = SKRect.Inflate(hintBar, -6 * _density, -4 * _density);
+            using var plate = new SKPaint { Color = Pksm.LogoVoid, IsAntialias = true };
+            canvas.DrawRoundRect(inset, 6 * _density, 6 * _density, plate);
+            using var rim = new SKPaint { Color = Pksm.SelectBorder, IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = 2 * _density };
+            canvas.DrawRoundRect(inset, 6 * _density, 6 * _density, rim);
+            PksmPaint.CenterText(canvas, _notice!, hintBar.MidX, hintBar.MidY, small, Pksm.OnDark(ColorTheme.Current.Bright), SKColors.Black, SKTextAlign.Center);
+        }
+        else _notice = null;
+        _pacer.Continue(!_scroll.Settled || noticing);
     }
+
+    /// <summary>What a locked theme asks for, in its name's place: "???" while its achievement is a secret.</summary>
+    private static string Hint(ColorTheme theme) =>
+        AchievementRewards.Find(theme.RewardKey) is { } reward ? reward.Secret ? "???" : reward.Hint : "???";
 }

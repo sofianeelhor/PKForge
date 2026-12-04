@@ -33,7 +33,7 @@ public sealed class SaveEngine : IFormatAwareSaveEngine
             return OpenHack(route.Value, bytes, displayName);
         throw new InvalidDataException(
             $"This save was set to open as {FormatName(format)}, but its bytes carry the {LayoutName(route)} layout. " +
-            "Change the game from the save's menu on the home screen. The file was not touched.");
+            "Change the game from the save's menu on the home screen.");
     }
 
     private static string LayoutName(SaveFormat? route) => route switch
@@ -157,7 +157,7 @@ public sealed class SaveEngine : IFormatAwareSaveEngine
     public BankEntryInfo? TryDescribeEntity(byte[] bytes, string sourceName, string? format = null)
     {
         // A CFRU mon is described from its own game's tables: most of its species have no PK3 at all.
-        if (RadicalRed.CfruEntity.Recognize(format) is { } name)
+        if (RadicalRed.CfruEntity.Recognize(format, bytes) is { } name)
             return RadicalRed.CfruEntity.Describe(bytes, name, sourceName);
         var entity = EntityBytes.Parse(bytes, format);
         if (entity is null || entity.Species == 0) return null;
@@ -170,7 +170,7 @@ public sealed class SaveEngine : IFormatAwareSaveEngine
     {
         // A CFRU mon is read in its own game's session, never as its PK3 view: an edit
         // saved from that view would replace the exact record with the lossy conversion.
-        if (RadicalRed.CfruEntity.Recognize(format) is { } cfru)
+        if (RadicalRed.CfruEntity.Recognize(format, entityBytes) is { } cfru)
             return RadicalRed.CfruEntity.Host(entityBytes, cfru, displayName);
         var entity = EntityBytes.Parse(entityBytes, format);
         if (entity is null || entity.Species == 0)
@@ -225,7 +225,48 @@ public sealed class SaveEngine : IFormatAwareSaveEngine
         ArgumentOutOfRangeException.ThrowIfGreaterThan(generation, 9);
         var blank = BlankSaveFile.Get(VersionFor(generation), "PKForge", LanguageID.English);
         InitializeGameBoyLists(blank);
-        return new SaveEngineSession(blank, displayName);
+        // Remembered so the generator can pick the generation's right game per form: "Gen 8"
+        // opens as Sword/Shield, but Hisuian forms only exist in Legends: Arceus.
+        return new SaveEngineSession(blank, displayName) { BlankGeneration = generation };
+    }
+
+    public ISaveEngineSession OpenBlankSessionFor(int generation, int species, int form, string? displayName = null)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(generation, 1);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(generation, 9);
+        return species is > 0 and <= ushort.MaxValue && form is >= 0 and <= byte.MaxValue
+            && BlankGameFor(generation, (ushort)species, (byte)form) is { } game
+            ? OpenBlankSession(game, displayName)
+            : OpenBlankSession(generation, displayName);
+    }
+
+    /// <summary>
+    /// The games a blank "generation" session stands for, in the order the generator tries
+    /// them: the first whose data has the species and form wins. Gen 8 is three games with
+    /// three formats: Sword/Shield, Brilliant Diamond/Shining Pearl, Legends: Arceus.
+    /// </summary>
+    internal static IReadOnlyList<GameVersion> BlankGames(int generation) => generation switch
+    {
+        8 => [GameVersion.SW, GameVersion.BD, GameVersion.PLA],
+        _ => [VersionFor(generation)],
+    };
+
+    /// <summary>The game of <paramref name="generation"/> that has this species and form, or null
+    /// when the generation's main game already has it (or none of its games does).</summary>
+    internal static GameVersion? BlankGameFor(int generation, ushort species, byte form)
+    {
+        var games = BlankGames(generation);
+        if (IsPresent(games[0], species, form)) return null;
+        foreach (var game in games.Skip(1))
+            if (IsPresent(game, species, form))
+                return game;
+        return null;
+
+        static bool IsPresent(GameVersion game, ushort species, byte form)
+        {
+            var table = GameData.GetPersonal(game);
+            return species <= table.MaxSpeciesID && table.IsPresentInGame(species, form);
+        }
     }
 
     /// <summary>A blank save of one exact game (tools/DexGen builds the Legends: Arceus,
@@ -275,49 +316,49 @@ public sealed class SaveEngine : IFormatAwareSaveEngine
             {
                 using var quetzal = new Quetzal.QuetzalEngineSession(bytes, displayName);
                 var trainer = quetzal.GetTrainer();
-                return new SaveDescription("Quetzal", 3, trainer.Name, quetzal.PlayTimeText(), TrainerId: trainer.TID);
+                return new SaveDescription("Quetzal", 3, trainer.Name, quetzal.PlayTimeText(), TrainerId: trainer.TID, Dex: NationalDexReader.FromSession(quetzal));
             }
             case SaveFormat.SoulGold:
             {
                 using var soulgold = new SoulGold.SoulGoldEngineSession(bytes, displayName);
                 var trainer = soulgold.GetTrainer();
-                return new SaveDescription("Soul Gold", 3, trainer.Name, soulgold.PlayTimeText(), TrainerId: trainer.TID);
+                return new SaveDescription("Soul Gold", 3, trainer.Name, soulgold.PlayTimeText(), TrainerId: trainer.TID, Dex: NationalDexReader.FromSession(soulgold));
             }
             case SaveFormat.Expansion when Exceeded.ExceededFormat.Matches(SramPadding.Trim(raw)):
             {
                 using var exceeded = new Exceeded.ExceededEngineSession(bytes, displayName);
                 var trainer = exceeded.GetTrainer();
-                return new SaveDescription(exceeded.GameNames[0], 3, trainer.Name, exceeded.PlayTimeText(), TrainerId: trainer.TID);
+                return new SaveDescription(exceeded.GameNames[0], 3, trainer.Name, exceeded.PlayTimeText(), TrainerId: trainer.TID, Dex: NationalDexReader.FromSession(exceeded));
             }
             case SaveFormat.Expansion:
             {
                 using var expansion = new Expansion.ExpansionEngineSession(bytes, displayName);
                 var trainer = expansion.GetTrainer();
-                return new SaveDescription(expansion.GameNames[0], 3, trainer.Name, expansion.PlayTimeText(), TrainerId: trainer.TID);
+                return new SaveDescription(expansion.GameNames[0], 3, trainer.Name, expansion.PlayTimeText(), TrainerId: trainer.TID, Dex: NationalDexReader.FromSession(expansion));
             }
             case SaveFormat.OriginHeartGold:
             {
                 using var origin = new OriginHeartGold.OriginHeartGoldEngineSession(bytes, displayName);
                 var trainer = origin.GetTrainer();
-                return new SaveDescription(OriginHeartGold.OriginHeartGoldEngineSession.GameName, 4, trainer.Name, origin.PlayTimeText(), TrainerId: trainer.TID);
+                return new SaveDescription(OriginHeartGold.OriginHeartGoldEngineSession.GameName, 4, trainer.Name, origin.PlayTimeText(), TrainerId: trainer.TID, Dex: NationalDexReader.FromSession(origin));
             }
             case SaveFormat.EliteRedux:
             {
                 using var eliteRedux = new EliteRedux.EliteReduxEngineSession(bytes, displayName);
                 var trainer = eliteRedux.GetTrainer();
-                return new SaveDescription(EliteRedux.EliteReduxEngineSession.GameName, 3, trainer.Name, eliteRedux.PlayTimeText(), TrainerId: trainer.TID);
+                return new SaveDescription(EliteRedux.EliteReduxEngineSession.GameName, 3, trainer.Name, eliteRedux.PlayTimeText(), TrainerId: trainer.TID, Dex: NationalDexReader.FromSession(eliteRedux));
             }
             case SaveFormat.FireRedExtended or SaveFormat.CrystalAdvanceRedux:
             {
                 using var fireRed = new FireRedHacks.FireRedHackEngineSession(bytes, displayName);
                 var trainer = fireRed.GetTrainer();
-                return new SaveDescription(fireRed.GameNames[0], 3, trainer.Name, fireRed.PlayTimeText(), TrainerId: trainer.TID);
+                return new SaveDescription(fireRed.GameNames[0], 3, trainer.Name, fireRed.PlayTimeText(), TrainerId: trainer.TID, Dex: NationalDexReader.FromSession(fireRed));
             }
         }
         if (!SaveParser.TryGetSaveFile(raw, out var save) || save is null)
             return null;
         // The trainer ID tells two playthroughs under one name apart (the Saves list groups by it).
-        return Describe(raw, save) with { TrainerId = save.TID16 };
+        return Describe(raw, save) with { TrainerId = save.TID16, Dex = NationalDexReader.FromSave(save) };
     }
 
     public string? DescribeRejection(ReadOnlyMemory<byte> bytes)

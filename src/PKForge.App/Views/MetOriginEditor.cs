@@ -30,10 +30,10 @@ public static class MetOriginEditor
             {
                 // PKHeX's suggest buttons, preview-first: nothing changes until "Apply".
                 options.Add(new(SuggestMet, Glyph: "●", Accent: UiTokens.Blueprint,
-                    Detail: "Location, level and date from a legal encounter; the ball too if it no longer fits"));
-                options.Add(new(SuggestBall, Glyph: "●", Accent: UiTokens.Blueprint, Detail: "A ball its encounter allows"));
+                    Detail: "Location, level, date and ball"));
+                options.Add(new(SuggestBall, Glyph: "●", Accent: UiTokens.Blueprint));
                 if (m.IsEgg || m.WasEgg)
-                    options.Add(new(SuggestEgg, Glyph: "●", Accent: UiTokens.Blueprint, Detail: "The egg location and date its origin expects"));
+                    options.Add(new(SuggestEgg, Glyph: "●", Accent: UiTokens.Blueprint));
             }
             options.AddRange(new PadOption[]
             {
@@ -161,7 +161,7 @@ internal sealed class EditorMenu : IPadHandler
         new EditorMenu(host, title, message, options)._result.Task;
 
     /// <summary>Two-option confirm box; true when the user picks <paramref name="confirmLabel"/>.</summary>
-    public static async Task<bool> ConfirmAsync(Grid host, string title, string message, string confirmLabel = "OK")
+    public static async Task<bool> ConfirmAsync(Grid host, string title, string? message, string confirmLabel = "OK")
     {
         var choice = await ShowAsync(host, title, message, confirmLabel, "Cancel");
         return choice == confirmLabel;

@@ -35,7 +35,7 @@ public static class TransferPreviewPrompt
         if (detail.Warnings.Count > 0)
         {
             lines.Add(string.Empty);
-            lines.Add(detail.Backwards ? "Warnings (backwards transfer)" : "Warnings");
+            lines.Add("Warnings");
             lines.AddRange(detail.Warnings.Take(MaxWarningLines).Select(w => $"• {w}"));
             if (detail.Warnings.Count > MaxWarningLines)
                 lines.Add($"… and {detail.Warnings.Count - MaxWarningLines} more warnings");

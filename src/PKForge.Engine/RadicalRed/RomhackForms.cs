@@ -19,6 +19,27 @@ internal static class RomhackForms
     private static readonly Dictionary<(int, string), (int Form, SpriteTraits Traits)> Cache = [];
     private static readonly Lock Gate = new();
 
+    /// <summary>GS Chronicles' names for forms PKHeX names otherwise; species 0 stands for any.</summary>
+    private static readonly Dictionary<(int National, string Suffix), string> OtherNames = new()
+    {
+        [(0, "fight")] = "fighting", // Arceus, Silvally
+        [(0, "female")] = "f",
+        [(0, "exclamation")] = "!",
+        [(0, "question")] = "?",
+        [(0, "caporiginal")] = "original", [(0, "caphoenn")] = "hoenn", [(0, "capsinnoh")] = "sinnoh", [(0, "capunova")] = "unova",
+        [(0, "capkalos")] = "kalos", [(0, "capalola")] = "alola", [(0, "cappartner")] = "partner",
+        [((int)Species.Cherrim, "sun")] = "sunshine",
+        [((int)Species.Furfrou, "pharoah")] = "pharaoh",
+        [((int)Species.Oricorio, "y")] = "pompom", [((int)Species.Oricorio, "paldea")] = "pau", [((int)Species.Oricorio, "s")] = "sensu",
+        [((int)Species.Lycanroc, "n")] = "midnight",
+        [((int)Species.Wishiwashi, "s")] = "school",
+        [((int)Species.Sinistea, "chipped")] = "antique", [((int)Species.Polteageist, "chipped")] = "antique",
+        [((int)Species.Urshifu, "rapid")] = "rapidstrike",
+        [((int)Species.Calyrex, "icerider")] = "ice", [((int)Species.Calyrex, "shadowrider")] = "shadow",
+        [((int)Species.Tauros, "paldea")] = "paldeacombat",
+        [((int)Species.Tauros, "blazepaldea")] = "paldeablaze", [((int)Species.Tauros, "aquapaldea")] = "paldeaaqua",
+    };
+
     /// <param name="national">The national id <paramref name="romName"/> bridged to.</param>
     /// <param name="romName">The hack's species name, e.g. "Charizard-Mega-Y".</param>
     public static (int Form, SpriteTraits Traits) Resolve(int national, string romName)
@@ -37,9 +58,11 @@ internal static class RomhackForms
         if (national <= 0) return (0, default);
         var strings = GameInfo.GetStrings("en");
         var baseName = strings.specieslist[national];
-        if (!romName.StartsWith(baseName + "-", StringComparison.OrdinalIgnoreCase)) return (0, default);
+        // PKHeX writes Farfetch’d with a curly apostrophe, the hacks with a straight one.
+        if (!romName.Replace('\'', '’').StartsWith(baseName + "-", StringComparison.OrdinalIgnoreCase)) return (0, default);
         var suffix = Normalize(romName[(baseName.Length + 1)..]);
         if (suffix.Length == 0) return (0, default);
+        if (OtherNames.TryGetValue((national, suffix), out var known) || OtherNames.TryGetValue((0, suffix), out known)) suffix = known;
         if (suffix == "gmax") return (0, new SpriteTraits(Gigantamax: true));
 
         foreach (var context in Contexts)
@@ -63,6 +86,7 @@ internal static class RomhackForms
     /// <summary>Case- and punctuation-blind, keeping Unown's '!' and '?'.</summary>
     private static string Normalize(string text)
     {
+        text = text.Normalize(System.Text.NormalizationForm.FormD); // "Poké Ball" is the hacks' "Pokeball"
         Span<char> buffer = stackalloc char[text.Length];
         var n = 0;
         foreach (var ch in text)

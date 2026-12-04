@@ -464,6 +464,9 @@ public static class ParkLoot
         ("a Moon Stone", 2, 2), ("a Nugget", 3, 2), ("a Helix Fossil", 3, 1), ("a Dome Fossil", 3, 1), ("an Old Amber", 3, 1)
     ];
 
+    /// <summary>The real treasures a dig can turn up (worms and pebbles are not), by name.</summary>
+    public static IReadOnlyList<string> Treasures { get; } = [.. Table.Where(t => t.Rarity > 0).Select(t => t.Name)];
+
     public static (ParkTreasure Treasure, string Line) Dig(ParkLifeResident digger, Random random)
     {
         // Diggers by nature skip most of the worms.

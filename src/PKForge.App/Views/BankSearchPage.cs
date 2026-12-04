@@ -262,29 +262,27 @@ public sealed class BankSearchPage : IPadPagingHandler
         while (true)
         {
             var choice = await PadMenu.ShowAsync(_host, $"Bank filters · {Count} match",
-                "Pick a filter, set it, and this menu comes back. RESET clears everything.",
+                null,
                 new PadOption($"Shiny only: {OnOff(_filter.ShinyOnly)}", IconPath: "shiny"),
                 new PadOption($"Generation: {(_filter.Generation is { } gen ? Roman(gen) : "All")}", IconPath: "generation",
-                    Detail: "The generation of its data, not the game it was caught in."),
-                new PadOption($"Source game: {_filter.SourceName ?? "ALL"}", IconPath: "game",
-                    Detail: "The game it was deposited from."),
-                new PadOption($"Type: {(_filter.TypeId is { } type ? TypeNames[type] : "All")}", IconPath: "type",
-                    Detail: "Matches either of its types."),
+                    Detail: "Of its data, not where it was caught."),
+                new PadOption($"Source game: {_filter.SourceName ?? "ALL"}", IconPath: "game"),
+                new PadOption($"Type: {(_filter.TypeId is { } type ? TypeNames[type] : "All")}", IconPath: "type"),
                 new PadOption($"Rarity: {_filter.Rarity switch
                 {
                     BankRarity.Legendary => "Legendary",
                     BankRarity.Mythical => "Mythical",
                     BankRarity.LegendaryOrMythical => "Legendary or mythical",
                     _ => "ALL",
-                }}", IconPath: "rarity", Detail: "Legendary, mythical, or both."),
+                }}", IconPath: "rarity"),
                 new PadOption($"Eggs: {OnOff(_filter.EggOnly)}", IconPath: "egg"),
                 new PadOption($"Gender: {GenderName(_filter.Gender)}", IconPath: "gender"),
-                new PadOption($"Held item: {HeldItemLabel()}", IconPath: "item", Detail: "Anything holding an item, or one item in particular."),
+                new PadOption($"Held item: {HeldItemLabel()}", IconPath: "item"),
                 new PadOption($"Default names only: {OnOff(_filter.DefaultNamedOnly)}", IconPath: "rename",
                     Detail: "Hides nicknamed Pokémon."),
-                new PadOption($"Lowest level: {_filter.LevelMin?.ToString() ?? "ANY"}", IconPath: "level", Detail: "Hides anything below this level."),
-                new PadOption($"Highest level: {_filter.LevelMax?.ToString() ?? "ANY"}", IconPath: "level", Detail: "Hides anything above this level."),
-                new PadOption("Reset all filters", IconPath: "restore", Detail: "Also clears the search text."),
+                new PadOption($"Lowest level: {_filter.LevelMin?.ToString() ?? "ANY"}", IconPath: "level"),
+                new PadOption($"Highest level: {_filter.LevelMax?.ToString() ?? "ANY"}", IconPath: "level"),
+                new PadOption("Reset all filters", IconPath: "restore"),
                 new PadOption("Done", IconPath: "confirm"));
 
             switch (choice)
@@ -344,7 +342,7 @@ public sealed class BankSearchPage : IPadPagingHandler
         var generations = _all.Select(e => e.Info.Generation).Distinct().Order().ToList();
         var options = new List<PadOption> { new("All generations") };
         options.AddRange(generations.Select(gen => new PadOption($"GEN {Roman(gen)}")));
-        var choice = await PadMenu.ShowAsync(_host, "Generation", "Which era's storage format?", options.ToArray());
+        var choice = await PadMenu.ShowAsync(_host, "Generation", "Of its data, not where it was caught.", options.ToArray());
         if (choice is null) return false;
         _filter = _filter with { Generation = choice == "All generations" ? null : RomanToNumber(choice) };
         return true;
@@ -365,7 +363,7 @@ public sealed class BankSearchPage : IPadPagingHandler
             .ToList();
         var options = new List<PadOption> { new("All sources") };
         options.AddRange(sources.Select(source => new PadOption(source)));
-        var choice = await PadMenu.ShowAsync(_host, "Source game", "Which game did they come from?", options.ToArray());
+        var choice = await PadMenu.ShowAsync(_host, "Source game", null, options.ToArray());
         if (choice is null) return false;
         _filter = _filter with
         {
@@ -379,7 +377,7 @@ public sealed class BankSearchPage : IPadPagingHandler
         var options = new List<PadOption> { new("All types") };
         for (var type = ParkType.Normal; type <= ParkType.Max; type++)
             options.Add(new PadOption(TypeNames[type]));
-        var choice = await PadMenu.ShowAsync(_host, "Type", "Either of a mon's types may match.", options.ToArray());
+        var choice = await PadMenu.ShowAsync(_host, "Type", null, options.ToArray());
         if (choice is null) return false;
         _filter = _filter with
         {
@@ -461,7 +459,7 @@ public sealed class BankSearchPage : IPadPagingHandler
 
     private async Task<bool> PickGenderAsync()
     {
-        var choice = await PadMenu.ShowAsync(_host, "Gender", "Read from each stored Pokémon.",
+        var choice = await PadMenu.ShowAsync(_host, "Gender", null,
             new PadOption("Any gender"), new PadOption("Male"), new PadOption("Female"), new PadOption("Genderless"));
         if (choice is null) return false;
         _filter = _filter with
@@ -476,7 +474,7 @@ public sealed class BankSearchPage : IPadPagingHandler
         var options = new List<PadOption> { new(lowest ? "Any lowest level" : "Any highest level") };
         options.AddRange(Enumerable.Range(1, MaxLevel).Select(level => new PadOption($"Lv.{level}")));
         var choice = await PadMenu.ShowAsync(_host, lowest ? "Lowest level" : "Highest level",
-            lowest ? "Hide anything below this level." : "Hide anything above this level.", options.ToArray());
+            null, options.ToArray());
         if (choice is null) return false;
         var level = choice.StartsWith("Lv.", StringComparison.Ordinal) ? int.Parse(choice[3..]) : (int?)null;
         if (lowest) _filter = _filter with { LevelMin = level };
@@ -518,13 +516,13 @@ public sealed class BankSearchPage : IPadPagingHandler
     /// order, whether it is reversed, and the human label for the confirmation line.
     /// </summary>
     public static async Task<(BankSortOrder Order, bool Reverse, string Label)?> PickSortAsync(
-        Grid host, string title, string? note)
+        Grid host, string title, string? note = null)
     {
         var key = await PadMenu.ShowAsync(host, title, note,
             SortKeys.Select(k => new PadOption(k.Label, IconPath: k.Icon)).ToArray());
         if (key is null) return null;
         var picked = SortKeys.First(k => k.Label == key);
-        var direction = await PadMenu.ShowAsync(host, picked.Label, "Which way round?",
+        var direction = await PadMenu.ShowAsync(host, picked.Label, null,
             new PadOption(picked.Forward, IconPath: "sort"), new PadOption(picked.Reversed, IconPath: "reverse"));
         if (direction is null) return null;
         var reverse = direction == picked.Reversed;
@@ -613,7 +611,7 @@ public sealed class BankSearchPage : IPadPagingHandler
             }
             if (entry.Info.Shiny)
                 BoxGridRenderer.DrawSparkle(canvas, rect.Right - rect.Width * 0.14f, rect.Top + rect.Height * 0.16f,
-                    Math.Min(rect.Width, rect.Height) * 0.09f, BoxGridRenderer.SparklePaint);
+                    Math.Min(rect.Width, rect.Height) * 0.09f, BoxGridRenderer.SparklePaint(wallpaper));
             if (_facts.HeldItem(entry) != 0)
                 BoxGridRenderer.DrawHeldItemBadge(canvas, rect);
             if (index == _cursor)

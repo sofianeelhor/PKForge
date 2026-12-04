@@ -77,7 +77,10 @@ internal static class PaintKit
         // Proportions kept, and whole steps either way (×2, ×3 or ÷2, ÷3): every source pixel
         // lands on the same number of screen pixels, so the pixel art stays even and crisp.
         var scale = Math.Min(box.Width / image.Width, box.Height / image.Height);
-        scale = scale >= 1f ? MathF.Floor(MathF.Min(scale, maxScale)) : 1f / MathF.Ceiling(1f / scale);
+        // A box made of float sums can be a hair under its real size (79.9999 for 80): that hair
+        // must not cost the art a whole step.
+        const float hair = 0.002f;
+        scale = scale >= 1f - hair ? MathF.Floor(MathF.Min(scale + hair, maxScale)) : 1f / MathF.Ceiling(1f / scale - hair);
         var w = image.Width * scale;
         var h = image.Height * scale;
         return new SKRect(box.MidX - w / 2, box.MidY - h / 2, box.MidX + w / 2, box.MidY + h / 2);

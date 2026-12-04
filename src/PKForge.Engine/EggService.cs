@@ -83,7 +83,7 @@ public static class EggService
         if (pk.Format == 3 && save.Language > 0) pk.Language = save.Language;
         pk.ForceHatchPKM(save);
         pk.OriginalTrainerFriendship = EggStateLegality.GetEggHatchFriendship(pk.Context);
-        if (box == -1) pk.ResetPartyStats();
+        if (engine.CarriesStats(box)) pk.ResetPartyStats();
         pk.RefreshChecksum();
         var legality = new LegalityAnalysis(pk);
         engine.SetEntity(box, slot, pk, registerDex: true);
@@ -143,7 +143,7 @@ public static class EggService
             if (!legality.Info.Moves[i].Valid) bad.Add(GameInfo.Strings.movelist[set[i]]);
         if (bad.Count == 0 && legality.Info.Relearn.Any(r => !r.Valid)) bad.Add("its relearn moves");
         if (bad.Count != 0)
-            return new GenerationOutcome(false, $"An egg cannot start with {string.Join(", ", bad)} here. Nothing was changed.");
+            return new GenerationOutcome(false, $"An egg cannot start with {string.Join(", ", bad)} here.");
         engine.SetEntity(box, slot, candidate);
         return new GenerationOutcome(true, $"The egg starts with {string.Join(", ", set.Select(m => GameInfo.Strings.movelist[m]))}.");
     }

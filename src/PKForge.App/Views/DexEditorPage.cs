@@ -100,7 +100,7 @@ public sealed class DexEditorPage : IPadPagingHandler
         Grid.SetRow(_footer, 1);
         _overlay = Kit.AttachOverlay(host, new Grid { Children = { DsChrome.GridBackground(), screen } });
 
-        var loader = LoadingOverlay.Show(_host, "OPENING THE POKéDEX…", "Reading every dex cell and storage slot.");
+        var loader = LoadingOverlay.Show(_host, "OPENING THE POKéDEX…");
         _ = Task.Run(async () =>
         {
             try
@@ -205,7 +205,7 @@ public sealed class DexEditorPage : IPadPagingHandler
                 // The write aborted (validation, storage, format refusal): keep the
                 // editor open with the staged changes instead of closing as if it worked.
                 // The box screen's status already says why; this line says what is kept.
-                _status = "Not saved: your changes are still here, the file was left as it was.";
+                _status = "Not saved. Your changes are still here.";
                 Invalidate();
                 return;
             }
@@ -255,10 +255,9 @@ public sealed class DexEditorPage : IPadPagingHandler
         {
             var gapChoice = await PadMenu.ShowAsync(_host, "Living dex gaps",
                 $"{_missing.Count} species missing from storage. {_fillSelection.Count} selected.",
-                new PadOption($"Generate selected ({_fillSelection.Count})", IconPath: "create",
-                    Detail: "Creates a legal Pokémon of each selected species in your boxes."),
-                new PadOption("Jump to a number", IconPath: "search", Detail: "Puts the cursor on a national dex number."),
-                new PadOption("Switch to dex editor", IconPath: "pokedex", Detail: "Back to marking species seen and caught."),
+                new PadOption($"Generate selected ({_fillSelection.Count})", IconPath: "create"),
+                new PadOption("Jump to a number", IconPath: "search"),
+                new PadOption("Switch to dex editor", IconPath: "pokedex"),
                 new PadOption("Close", IconPath: "close"));
             if (gapChoice == "Switch to dex editor")
             {
@@ -268,7 +267,7 @@ public sealed class DexEditorPage : IPadPagingHandler
             if (gapChoice == "Jump to a number") { await JumpToNumberAsync(); return; }
             if (gapChoice != $"Generate selected ({_fillSelection.Count})" || _fillSelection.Count == 0) return;
             var species = _fillSelection.OrderBy(x => x).ToList();
-            var overlay = LoadingOverlay.Show(_host, "Generating…", "The legalizer is building each mon offline.");
+            var overlay = LoadingOverlay.Show(_host, "Generating…");
             try
             {
                 await _viewModel.RunMutationAsync(s => _legalizer.FillSpecies(s, species,
@@ -285,20 +284,20 @@ public sealed class DexEditorPage : IPadPagingHandler
 
         var options = new List<PadOption>
         {
-            new(HowToGet, IconPath: "map", Detail: "Where and how to find the species under the cursor."),
-            new("Jump to a number", IconPath: "search", Detail: "Puts the cursor on a national dex number."),
-            new("Search by name", IconPath: "search", Detail: "Narrows the dex to the names that match."),
-            new("Mark everything seen", IconPath: "selectall", Detail: "Every species becomes seen; caught ones stay caught."),
-            new("Complete the Pokédex", IconPath: "pokedex", Detail: "Every species becomes seen and caught; you choose to save when you leave."),
-            new("Switch to living dex gaps", IconPath: "storage", Detail: "Species missing from your boxes, ready to create."),
-            new("Discard staged changes", IconPath: "clear", Detail: "Undoes the changes made since you opened the dex."),
+            new(HowToGet, IconPath: "map"),
+            new("Jump to a number", IconPath: "search"),
+            new("Search by name", IconPath: "search"),
+            new("Mark everything seen", IconPath: "selectall"),
+            new("Complete the Pokédex", IconPath: "pokedex", Detail: "Every species seen and caught."),
+            new("Switch to living dex gaps", IconPath: "storage", Detail: "Create the species missing from your boxes."),
+            new("Discard staged changes", IconPath: "clear"),
         };
         // Legends: Arceus keeps a research page per species; it is written right away, not staged.
         var researchSpecies = ResearchSpecies();
         if (researchSpecies != 0)
-            options.Insert(1, new PadOption(Research, IconPath: "pokedex", Detail: "The species' research tasks: counts, level 10, perfect. Saved right away."));
+            options.Insert(1, new PadOption(Research, IconPath: "pokedex", Detail: "Saved right away."));
         if (_researchSupported)
-            options.Insert(researchSpecies != 0 ? 2 : 1, new PadOption("Perfect all research", IconPath: "selectall", Detail: "Every species' research tasks maxed and reported. Saved right away."));
+            options.Insert(researchSpecies != 0 ? 2 : 1, new PadOption("Perfect all research", IconPath: "selectall", Detail: "Saved right away."));
         var choice = await PadMenu.ShowAsync(_host, "Dex actions", null, [.. options]);
         switch (choice)
         {
@@ -469,8 +468,16 @@ public sealed class DexEditorPage : IPadPagingHandler
         _cursor = _viewIds.Count == 0 ? 0 : Math.Clamp(index, 0, _viewIds.Count - 1);
         KeepCursorInView();
         if (_secondState is not null && CurrentSpecies is { } id) _secondState.PreviewSpecies = id;
+        // The sheet's species cries once the cursor rests on it, as HOME's Pokédex does.
+        if (CurrentSpecies is { } shown && shown != _criedFor)
+        {
+            _criedFor = shown;
+            IPlatformApplication.Current?.Services.GetService<CryService>()?.PlaySettled(shown, 0, _session.Generation);
+        }
         Invalidate();
     }
+
+    private int _criedFor;
 
     private void KeepCursorInView()
     {

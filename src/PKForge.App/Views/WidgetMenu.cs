@@ -54,18 +54,20 @@ public sealed class WidgetMenu : IPadHandler
     /// this menu at its tab. Never again after that, whichever was answered; never when that widget is
     /// already on the home screen.
     /// </summary>
-    public static async Task OfferOnceAsync(Grid host, HomeWidgetKind kind, string line)
+    /// <returns>Whether it was offered now.</returns>
+    public static async Task<bool> OfferOnceAsync(Grid host, HomeWidgetKind kind, string line)
     {
         try
         {
-            if (Preferences.Default.Get(HintKey, false) || HomeWidgets.HasAny(kind)) return;
+            if (Preferences.Default.Get(HintKey, false) || HomeWidgets.HasAny(kind)) return false;
             Preferences.Default.Set(HintKey, true);
         }
-        catch (Exception ex) when (ex is InvalidOperationException or Java.Lang.Exception) { return; }
+        catch (Exception ex) when (ex is InvalidOperationException or Java.Lang.Exception) { return false; }
         var tab = kind switch { HomeWidgetKind.Walker => HomeWidgetTab.Walker, HomeWidgetKind.Partner => HomeWidgetTab.Partner, _ => HomeWidgetTab.Egg };
-        var choice = await PadMenu.ShowAsync(host, "On your home screen too", line + " Home-screen widgets are always in Settings, and in the Poképark's options.",
-            new PadOption("Show me", IconPath: "park", Detail: "The widgets, with a live preview."), new PadOption("Not now", IconPath: "close"));
+        var choice = await PadMenu.ShowAsync(host, "Home-screen widgets", line,
+            new PadOption("Show me", IconPath: "park"), new PadOption("Not now", IconPath: "close"));
         if (choice == "Show me") await ShowAsync(host, tab);
+        return true;
     }
 
     private WidgetMenu(Grid host, HomeWidgetTab start)
@@ -131,39 +133,37 @@ public sealed class WidgetMenu : IPadHandler
         var rows = new List<RowDef>();
         var size = new RowDef("size", new("Size", SizeValue,
             Choice is null
-                ? "Auto: the widget follows its tile on your home screen (2x2, 4x2 or 4x4). Choose a size to keep that layout in any tile."
-                : $"The {HomeWidgetSizes.Label(Size)} layout in any tile: centred, never stretched. Kept until you change it."));
-        var pin = new RowDef("pin", new("Add to home screen", Placed ? "On your home screen" : "",
-            "Your launcher asks where to put it. Where it can't, PKForge says how to add it yourself.", Action: true));
+                ? "Auto follows the widget's size on your home screen."
+                : $"The {HomeWidgetSizes.Label(Size)} layout, whatever the widget's size on your home screen."));
+        var pin = new RowDef("pin", new("Add to home screen", Placed ? "On your home screen" : "", "", Action: true));
         switch (_tab)
         {
             case HomeWidgetTab.Pokepark:
                 rows.Add(new("style", new("Style", _parkLiving ? "Living" : "Still picture",
                     _parkLiving
-                        ? "Your residents walk, look about, sit, and sleep at night: a short loop your launcher plays by itself. A new one every half hour."
-                        : "One picture of your residents with the park's latest moments. Both styles stay available.")));
+                        ? "Your residents move. Changes every half hour."
+                        : "One picture, with the park's latest moments.")));
                 rows.Add(size);
                 rows.Add(pin);
                 break;
             case HomeWidgetTab.Walker:
-                rows.Add(new("big", new("Big number", _settings.WalkerBigNumber ? "Steps today" : "This walk",
-                    "What the LCD's big digits count: your steps today, or the steps of the walk.")));
+                rows.Add(new("big", new("Big number", _settings.WalkerBigNumber ? "Steps today" : "This walk", "")));
                 rows.Add(new("alert", new("Search alert", _settings.WalkerAlert ? "On" : "Off",
-                    "A red ! when the watts afford a Poké Radar search or Dowsing.")));
+                    "A red ! when you have enough watts to search.")));
                 rows.Add(size);
                 rows.Add(pin);
-                rows.Add(new("open", new("Open the Pokéwalker", "", "Send a Pokémon on a walk, spend watts.", Action: true)));
+                rows.Add(new("open", new("Open the Pokéwalker", "", "", Action: true)));
                 break;
             case HomeWidgetTab.Partner:
                 rows.Add(new("partner", new("Partner", _settings.Partner?.Name ?? "None",
-                    "From the Poképark or your open save's party. In the Bank or a box: A on a Pokémon, then Set as widget partner.")));
+                    "You can also press A on any Pokémon, then Set as widget partner.")));
                 rows.Add(size);
                 rows.Add(pin);
                 break;
             default:
                 var snapshot = _settings.EggSave is { } id && HomeWidgetStore.Eggs.TryGetValue(id, out var picked) ? picked : null;
                 rows.Add(new("save", new("Save", _settings.EggSave is null ? "Last save opened" : snapshot?.SaveName ?? "A save",
-                    "Which save's eggs it follows. A save is read when you open it in PKForge.")));
+                    "It updates when you open the save in PKForge.")));
                 rows.Add(size);
                 rows.Add(pin);
                 break;
@@ -173,12 +173,10 @@ public sealed class WidgetMenu : IPadHandler
 
     private string Blurb() => _tab switch
     {
-        HomeWidgetTab.Pokepark => _parkLiving
-            ? "Your residents living their life under the park's trees and the sky of the hour. Tap: the Poképark."
-            : "Your residents on the grass under the sky of the hour, with the park's latest moments. Tap: the Poképark.",
-        HomeWidgetTab.Walker => "The Pokéwalker's LCD: the Pokémon walking, the steps and watts. Tap: the Pokéwalker.",
-        HomeWidgetTab.Partner => "Your partner on its battle base. It sleeps at night and tires when the battery is low. Tap: its summary.",
-        _ => "The egg wobbles more as it nears hatching. Tap: the save's Day Care.",
+        HomeWidgetTab.Pokepark => "Tap it to open the Poképark.",
+        HomeWidgetTab.Walker => "Tap it to open the Pokéwalker.",
+        HomeWidgetTab.Partner => "Tap it to open its summary.",
+        _ => "Tap it to open the Day Care.",
     };
 
     // ── Preview ──────────────────────────────────────────────────────────────────────────────
@@ -334,9 +332,6 @@ public sealed class WidgetMenu : IPadHandler
                 case "size":
                     _note = "";
                     Save(_settings.WithLayout(Slot, HomeWidgetSizes.Next(Choice)));
-                    if (_note.Length == 0 && Placed)
-                        _note = Choice is { } chosen ? $"The widget on your home screen now shows the {HomeWidgetSizes.Label(chosen)} layout."
-                            : "The widget on your home screen follows its tile again.";
                     break;
                 case "style": _parkLiving = !_parkLiving; break;
                 case "big": Save(_settings with { WalkerBigNumber = !_settings.WalkerBigNumber }); break;
@@ -364,21 +359,21 @@ public sealed class WidgetMenu : IPadHandler
         }
         var name = Name(_tab);
         await PadMenu.ShowAsync(_host, "Add it from your launcher",
-            $"This launcher doesn't let apps place widgets, so add {name} yourself. " +
+            $"PKForge can't place widgets on this launcher. Add {name} yourself. " +
             $"Cocoon: Start › New › Add Widget, then PKForge › {name}. " +
             $"iiSU: add a widget on Home, then PKForge › {name}. " +
-            $"Most launchers: hold the home screen › Widgets › PKForge. It fits {HomeWidgetSizes.Label(Size)} best; resize it anytime.", "OK");
+            "Most launchers: hold the home screen › Widgets › PKForge.", "OK");
     }
 
     private async Task ChoosePartnerAsync()
     {
         var services = IPlatformApplication.Current!.Services;
         var session = services.GetService<ISaveSessionService>();
-        var options = new List<PadOption> { new("From the Poképark", IconPath: "park", Detail: "One of the park's residents.") };
+        var options = new List<PadOption> { new("From the Poképark", IconPath: "park") };
         if (session?.CurrentSession is not null)
-            options.Add(new("From the open save's party", IconPath: "game", Detail: "One of the six with you."));
-        options.Add(new("From the Bank", IconPath: "bank", Detail: "How to pick one there."));
-        if (_settings.Partner is not null) options.Add(new("No partner", IconPath: "close", Detail: "The widget shows an empty base."));
+            options.Add(new("From the open save's party", IconPath: "game"));
+        options.Add(new("From the Bank", IconPath: "bank"));
+        if (_settings.Partner is not null) options.Add(new("No partner", IconPath: "close"));
         var choice = await PadMenu.ShowAsync(_host, "Choose a partner", null, [.. options]);
         switch (choice)
         {
@@ -421,7 +416,7 @@ public sealed class WidgetMenu : IPadHandler
                 break;
             }
             case "From the Bank":
-                await PadMenu.ShowAsync(_host, "From the Bank", "Open the Bank, press A on a Pokémon, then choose Set as widget partner. It works in a save's boxes too.", "OK");
+                await PadMenu.ShowAsync(_host, "From the Bank", "In the Bank, press A on a Pokémon, then Set as widget partner.", "OK");
                 break;
             case "No partner":
                 await HomeWidgets.SetPartnerAsync(null);
@@ -437,16 +432,18 @@ public sealed class WidgetMenu : IPadHandler
         finally { overlay.Close(); }
         _settings = HomeWidgetStore.Settings;
         _note = $"{partner.Name} is your partner.";
+        if (IPlatformApplication.Current?.Services.GetService<ISpriteService>() is { } sprites)
+            await PartnerOverlay.PlayAsync(_host, partner, sprites);
     }
 
     private async Task ChooseSaveAsync()
     {
         var eggs = HomeWidgetStore.Eggs.Values.OrderByDescending(s => s.WrittenAt).ToList();
-        var options = new List<PadOption> { new("Last save opened", IconPath: "history", Detail: "Follows whichever save you open.") };
+        var options = new List<PadOption> { new("Last save opened", IconPath: "history") };
         options.AddRange(eggs.Select(s => new PadOption(s.SaveName, IconPath: "game",
             Detail: s.Eggs.Length > 0 ? $"{s.Eggs.Length} egg{(s.Eggs.Length == 1 ? "" : "s")} in the party" : s.EggWaiting ? "An egg is waiting at the Day Care" : "No egg yet")));
         if (eggs.Count == 0)
-            options.Add(new("Open a save first", IconPath: "info", Detail: "PKForge reads a save's eggs when you open it."));
+            options.Add(new("Open a save first", IconPath: "info"));
         var pick = await PadMenu.ShowAsync(_host, "Which save?", null, [.. options]);
         if (pick is null || pick == "Open a save first") return;
         var chosen = eggs.FirstOrDefault(s => s.SaveName == pick);

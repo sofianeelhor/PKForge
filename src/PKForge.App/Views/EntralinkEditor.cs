@@ -25,17 +25,16 @@ public static class EntralinkEditor
         {
             var state = EntralinkService.GetState(session);
             var detail = $"White Forest level {state.WhiteForestLevel} · Black City level {state.BlackCityLevel}" + Environment.NewLine +
-                $"Forest: {state.VisitorCount} Pokémon · areas 1-{state.UnlockedAreas} open{(state.NinthAreaUnlocked ? " + area 9" : "")}" +
-                Environment.NewLine + "Pokémon met in the Entree Forest are Dream World catches; only PKHeX's legal Dream World list is used here.";
+                $"Forest: {state.VisitorCount} Pokémon · areas 1-{state.UnlockedAreas} open{(state.NinthAreaUnlocked ? " + area 9" : "")}";
             var blocked = PKForge.App.Services.HardcoreMode.Blocks(SaveAction.EditWorld, out var status);
 
-            var options = new List<PadOption> { new(Areas, IconPath: "tree", Detail: "See which Pokémon wait in each forest area.") };
+            var options = new List<PadOption> { new(Areas, IconPath: "tree") };
             if (!blocked)
             {
-                options.Add(new PadOption(Fill, IconPath: "fill", Accent: UiTokens.Green, Detail: "Every slot gets a random Dream World Pokémon; all areas open."));
+                options.Add(new PadOption(Fill, IconPath: "fill", Accent: UiTokens.Green, Detail: "Random Pokémon, all areas open."));
                 options.Add(new PadOption(UnlockAreas, IconPath: "all"));
                 options.Add(new PadOption(Clear, IconPath: "clear"));
-                options.Add(new PadOption(Levels, IconPath: "level", Detail: "White Forest and Black City levels, 0 to 999."));
+                options.Add(new PadOption(Levels, IconPath: "level", Detail: "0 to 999."));
             }
             if (state.IsB2W2)
             {
@@ -52,7 +51,7 @@ public static class EntralinkEditor
                     break;
                 case Fill:
                     if (await EditorMenu.ConfirmAsync(host, "Refill the forest?",
-                            "Every slot is replaced with a random Pokémon from the Dream World list for this game, each with a move it can have there. All areas open.", "Fill"))
+                            "Replaces the Pokémon already there.", "Fill"))
                         ok = await WorldEventsMenu.WriteAsync(viewModel, s =>
                             $"Entree Forest filled: {EntralinkService.FillForestLegally(s).VisitorCount} legal Dream World Pokémon.");
                     break;
@@ -64,7 +63,7 @@ public static class EntralinkEditor
                     });
                     break;
                 case Clear:
-                    if (await EditorMenu.ConfirmAsync(host, "Empty the forest?", "Every Entree Forest Pokémon leaves.", "Empty"))
+                    if (await EditorMenu.ConfirmAsync(host, "Empty the forest?", null, "Empty"))
                         ok = await WorldEventsMenu.WriteAsync(viewModel, s =>
                         {
                             EntralinkService.ClearForest(s);
@@ -106,7 +105,7 @@ public static class EntralinkEditor
 
     private static async Task<bool> ShowPowersAsync(Grid host, BoxBrowserViewModel viewModel, EntralinkState state, bool blocked)
     {
-        var detail = "Pass Powers are Entralink boosts (encounters, hatching, capture, EXP...) you can switch on in the field.";
+        var detail = "";
         if (blocked)
         {
             await EditorMenu.ShowAsync(host, "Pass Powers", detail + Environment.NewLine + string.Join(Environment.NewLine, state.PassPowers), "OK");
@@ -134,7 +133,7 @@ public static class EntralinkEditor
         }
         const string unlock = "Unlock every mission";
         var choice = await EditorMenu.ShowAsync(host, "Funfest missions",
-            "Unlocking sets each mission's story prerequisite flags, as PKHeX does." + Environment.NewLine + lines,
+            "Also sets the story flags each mission needs." + Environment.NewLine + lines,
             new PadOption(unlock, IconPath: "all", Accent: UiTokens.Green));
         if (choice != unlock) return true;
         return await WorldEventsMenu.WriteAsync(viewModel, s =>

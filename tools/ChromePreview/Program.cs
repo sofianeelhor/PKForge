@@ -2,12 +2,13 @@ using PKForge.Chrome;
 using SkiaSharp;
 using ChromePreview;
 
-// Renders the Gen-5 chrome to PNG previews so the design can be iterated off-device
-// against the reference screenshots. Usage: dotnet run --project tools/ChromePreview
+// Draws sample screens with the shared PKForge.Chrome painters (buttons, windows, wallpapers, party
+// slots) and writes them as PNGs to tools/ChromePreview/out, so a change to a painter can be checked
+// without a device. Usage: dotnet run --project tools/ChromePreview
 var root = FindRepoRoot();
 if (args.Length > 0 && args[0] == "icons")
 {
-    // Regenerates the px_* pixel icons from PixelIcons.cs, then renders the vocabulary sheet.
+    // Regenerates the app's px_* icons from PixelIcons.cs, then draws every menu icon on one sheet.
     // Usage: dotnet run --project tools/ChromePreview -- icons [sheet-output-dir]
     IconSheet.Generate(Path.Combine(root, "src/PKForge.App/Resources/UI/pksm"));
     var sheetDir = args.Length > 1 ? args[1] : Path.Combine(root, "tools/ChromePreview/out");
@@ -57,7 +58,7 @@ RenderPartyC(Path.Combine(outDir, "party_design.png"));
 RenderPartyNavy(Path.Combine(outDir, "party_navy.png"));
 Console.WriteLine($"wrote previews to {outDir}");
 
-// ---------- mock screens (1280x675, the Thor's landscape shape) ----------
+// ---------- sample screens (1280x675) ----------
 
 /// <summary>The shared logo-grid housing.</summary>
 static void Grid(SKCanvas c, SKRect r)
@@ -82,7 +83,7 @@ void RenderMenu(string path)
     Grid(c, All(1280, 675));
     StatusStrip(c, new SKRect(0, 0, 1280, 34));
 
-    // home tiles: glossy black buttons with periwinkle icons, 2x3 like the B/W menu
+    // tiles: the black button and its selected state, 2x3
     (string icon, string label)[] tiles = [("pkf_bank.png", "BANK"), ("icon_events.png", "EVENTS"), ("icon_settings.png", "SETTINGS"), ("icon_storage.png", "STORAGE"), ("pkf_pokedex.png", "POKéDEX"), ("icon_item.png", "ITEMS")];
     for (var i = 0; i < tiles.Length; i++)
     {
@@ -248,8 +249,7 @@ void RenderEvents(string path)
     Save(s, path);
 }
 
-// ---------- party mocks: the two reference eras, real sprites ----------
-
+// ---------- party screens: Gen 4 and Gen 5 layouts ----------
 
 void RenderParty(string path, bool gen4)
 {

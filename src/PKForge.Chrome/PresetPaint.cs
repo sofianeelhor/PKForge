@@ -159,14 +159,14 @@ public static class PresetPaint
                 y += 58f;
             }
             if (f.Lines.Count > 0 && f.Lines.All(l => !l.Changes))
-                Text(c, "Already wears it: nothing would change.", room.Left + 30f, Math.Min(y + 26f, room.Bottom - 30f), small, T.SubInk, room.Width - 60f);
+                Text(c, "Nothing would change.", room.Left + 30f, Math.Min(y + 26f, room.Bottom - 30f), small, T.SubInk, room.Width - 60f);
         }
         else if (card is not null)
         {
             var y = tab.Bottom + 60f;
             var words = card.Kind switch
             {
-                PresetKind.New => "Make your own preset: a name, then its lines in PKHeX style (Level=50, IV_SPE=0, Friendship=255…). It stays on this device for every save.",
+                PresetKind.New => "Your own changes, in PKHeX style: Level=50, IV_SPE=0, Friendship=255.",
                 _ => card.Summary,
             };
             foreach (var line in Wrap(words, title, room.Width - 60f).Take(8))

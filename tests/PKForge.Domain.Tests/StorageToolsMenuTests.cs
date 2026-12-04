@@ -7,10 +7,10 @@ namespace PKForge.Domain.Tests;
 public sealed class StorageToolsMenuTests
 {
     [Fact]
-    public void Everything_allowed_shows_every_tool_once_in_five_groups()
+    public void Everything_allowed_shows_every_tool_once_in_six_groups()
     {
-        var groups = StorageToolsMenu.Build(new StorageToolsCapabilities(BoxTools: true, CreateMon: true, BatchEdit: true));
-        Assert.Equal(["Organise", "Add", "Edit many", "Find", "Check & share"], groups.Select(g => g.Title));
+        var groups = StorageToolsMenu.Build(new StorageToolsCapabilities(BoxTools: true, CreateMon: true, BatchEdit: true, Battle: true));
+        Assert.Equal(["Organise", "Add", "Edit many", "Battle", "Find", "Check & share"], groups.Select(g => g.Title));
         var tools = groups.SelectMany(g => g.Rows).Select(r => r.Entry).ToList();
         Assert.Equal(tools.Count, tools.Distinct().Count());
         Assert.Equal(Enum.GetValues<StorageTool>().Length, tools.Count);
@@ -49,7 +49,7 @@ public sealed class StorageToolsMenuTests
     [Fact]
     public void Every_tool_has_its_own_icon()
     {
-        var icons = StorageToolsMenu.Build(new StorageToolsCapabilities(true, true, true))
+        var icons = StorageToolsMenu.Build(new StorageToolsCapabilities(true, true, true, Battle: true))
             .SelectMany(g => g.Rows).Select(r => r.Icon).ToList();
         Assert.Equal(icons.Count, icons.Distinct().Count());
     }

@@ -418,6 +418,9 @@ public sealed partial class ParkLife
 
         public void Then(ParkActor actor, params Step[] steps) => _steps[actor].AddRange(steps);
 
+        /// <summary>This one does something else, as long, for the beat just added.</summary>
+        public void Replace(ParkActor actor, Step step) => _steps[actor][^1] = step;
+
         public IEnumerable<Step> For(ParkActor actor) => _steps[actor];
     }
 

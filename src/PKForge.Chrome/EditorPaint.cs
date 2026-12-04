@@ -5,8 +5,8 @@ namespace PKForge.Chrome;
 /// <summary>
 /// The Pokémon editor panel in the designer's art direction: the name tab with level, shiny
 /// star and gender, the cyan species tab with the EXP line, the slanted section chips between
-/// fading rails, and the faint Pokémon watermark. Sizes are design pixels (the 1920×1080
-/// mockup, where the panel is 740 wide) scaled by a unit.
+/// fading rails, and the faint Pokémon watermark. Sizes are design pixels (1920×1080,
+/// where the panel is 740 wide) scaled by a unit.
 /// </summary>
 public static class EditorPaint
 {
@@ -22,10 +22,10 @@ public static class EditorPaint
     public static SKColor ChipBottom => T.ChipBottom;
     public static SKColor Band => T.Band;
 
-    /// <summary>The panel width in the mockup: a panel's unit is its width over this.</summary>
+    /// <summary>The panel width in the design: a panel's unit is its width over this.</summary>
     public const float DesignWidth = 740f;
 
-    /// <summary>The header's height in the mockup: the name frame (72), a gap (4), the species tab (56).</summary>
+    /// <summary>The header's height in the design: the name frame (72), a gap (4), the species tab (56).</summary>
     public const float DesignHeaderHeight = 132f;
 
     private static SKPaint Fill(SKColor c) => new() { Color = c, IsAntialias = true };
@@ -58,7 +58,9 @@ public static class EditorPaint
                 IsAntialias = true,
                 Shader = SKShader.CreateLinearGradient(new SKPoint(0, name.Top), new SKPoint(0, name.Bottom),
                     header.Accent is { } tint
-                        ? [PksmPaint.Mix(tint, SKColors.White, 0.22f), PksmPaint.Mix(tint, SKColors.Black, 0.35f)]
+                        ? ColorTheme.Current.Light
+                            ? [PksmPaint.Mix(tint, SKColors.White, 0.62f), PksmPaint.Mix(tint, SKColors.White, 0.5f)] // pale, under dark ink
+                            : [PksmPaint.Mix(tint, SKColors.White, 0.22f), PksmPaint.Mix(tint, SKColors.Black, 0.35f)]
                         : [StoragePaint.BannerTop, StoragePaint.BannerBottom], SKShaderTileMode.Clamp),
             })
                 c.DrawPath(path, gradient);
@@ -78,12 +80,12 @@ public static class EditorPaint
         using (var path = Tab(species, 14f * unit, 22f * unit))
         {
             using (var fill = Fill(header.Accent is { } tint ? PksmPaint.Mix(tint, Band, 0.7f) : CyanFill)) c.DrawPath(path, fill);
-            using var outline = Stroke(header.Accent is { } rim ? PksmPaint.Mix(rim, SKColors.White, 0.25f) : Cyan, edge);
+            using var outline = Stroke(header.Accent is { } rim ? PksmPaint.TowardInk(rim, 0.25f) : Cyan, edge);
             c.DrawPath(path, outline);
         }
         using var mid = new SKFont(typeface, 32f * unit);
         Text(c, header.Species, species.Left + 20f * unit, species.MidY, mid,
-            header.Accent is { } ink ? PksmPaint.Mix(ink, SKColors.White, 0.5f) : Cyan, species.Width - 50f * unit);
+            header.Accent is { } ink ? PksmPaint.TowardInk(ink, 0.5f) : Cyan, species.Width - 50f * unit);
         if (header.ExpLine is { } exp)
         {
             using var small = new SKFont(typeface, 22f * unit);

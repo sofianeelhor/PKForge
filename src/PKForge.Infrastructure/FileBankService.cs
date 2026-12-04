@@ -33,6 +33,9 @@ public sealed class FileBankService : IBankService
         (_entries, _boxCount, _migrationVersion, _locked, _groups, _indexUnreadable) = LoadIndex();
     }
 
+    /// <inheritdoc/>
+    public event Action? Changed;
+
     public IReadOnlyList<BankEntry> GetAll()
     {
         lock (_gate) return _entries.ToList();
@@ -499,6 +502,8 @@ public sealed class FileBankService : IBankService
         if (File.Exists(IndexPath))
             File.Copy(IndexPath, IndexPath + ".bak", overwrite: true);
         AtomicFile.WriteText(IndexPath, json, IndexPath + ".tmp");
+        // Every caller holds the lock here: the listeners hear of it from the pool, once it is released.
+        if (Changed is { } changed) ThreadPool.QueueUserWorkItem(_ => changed());
     }
 
     private (List<BankEntry>, int, int, HashSet<int>, IReadOnlyList<BankBoxGroup>, bool Unreadable) LoadIndex()

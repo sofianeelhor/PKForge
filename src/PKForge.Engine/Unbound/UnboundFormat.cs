@@ -5,7 +5,7 @@ namespace PKForge.Engine.Unbound;
 /// <summary>
 /// Pokémon Unbound v2.1.x save layout (CFRU engine on a FireRed base).
 ///
-/// Ground truth: the owner's device save plus the PUSE project's empirical maps.
+/// Ground truth: a real save plus the PUSE project's empirical maps.
 /// The file is a GBA 0x20000 envelope: 32 sectors of 0x1000, each with a footer
 /// (id u16 @0xFF4, checksum u16 @0xFF6, signature u32 @0xFF8, save index u32 @0xFFC).
 /// Unbound stamps 0x01121999 as the signature where retail saves carry 0x080120xx.

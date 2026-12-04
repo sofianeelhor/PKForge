@@ -29,6 +29,16 @@ public sealed class ShowdownCatalogTests
         Assert.Equal(1321, ShowdownCatalog.For(new SpriteLook(6, 1, false))!.Icon);
     }
 
+    /// <summary>Showdown's plain Vivillon and Minior icons are the Meadow Pattern and the Red Core,
+    /// not the forms PKHeX numbers 0.</summary>
+    [Theory]
+    [InlineData(666, 0, 1111)] // Icy Snow
+    [InlineData(666, 6, 666)]  // Meadow
+    [InlineData(774, 0, 1177)] // Red Meteor
+    [InlineData(774, 7, 774)]  // Red Core
+    public void TheFirstFormHasItsOwnIconWhenShowdownsPlainIconIsAnotherForm(int species, int form, int icon) =>
+        Assert.Equal(icon, ShowdownCatalog.For(new SpriteLook(species, form, false))!.Icon);
+
     [Fact]
     public void UnknownFormsHaveNoIconSoPkhexArtIsUsed() =>
         Assert.Null(ShowdownCatalog.IconCell(new SpriteLook(6, 99, false)));

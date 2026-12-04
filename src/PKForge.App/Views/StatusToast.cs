@@ -11,8 +11,8 @@ namespace PKForge.App.Views;
 /// into the status strip at the top of the screen. That band only holds the screen's name and
 /// the battery, so the notice never covers the cursor, the grid, a menu's rows or the footer
 /// hints, and the eye finds it where a handheld puts its system messages. Green for a write that
-/// happened, red for a refusal (which stays longer), the house blue for the rest. A newer
-/// notice replaces the one on screen in place: a burst never stacks. It never takes input.
+/// happened, red for a refusal (which stays longer), the house blue for the rest. A newer notice
+/// replaces the one on screen in place: a burst never stacks. It never takes input.
 /// </summary>
 internal sealed class StatusToast : Border
 {
@@ -79,19 +79,28 @@ internal sealed class StatusToast : Border
     }
 
     /// <summary>
-    /// Puts the host's toast back on top of every overlay. ZIndex alone did not hold on Android
-    /// once a menu was attached after the toast (QA 2026-11-12: "Second screen off…" drew under
+    /// Puts the host's toast (and an award on screen) back on top of every overlay. ZIndex alone did not hold on Android
+    /// once a menu was attached after the toast ("Second screen off…" drew under
     /// the dimmed Look and feel dialog), so the toast is moved to the end of the host's children.
     /// </summary>
     public static void RaiseIn(Grid host)
     {
-        var toasts = host.Children.OfType<StatusToast>().ToList();
+        var toasts = host.Children.Where(child => child is StatusToast or AchievementAwardView).ToList();
+        if (host.Children.TakeLast(toasts.Count).SequenceEqual(toasts)) return;
         foreach (var toast in toasts)
         {
-            if (ReferenceEquals(host.Children[^1], toast)) continue;
             host.Children.Remove(toast);
             host.Children.Add(toast);
         }
+    }
+
+    /// <summary>Takes the notice on screen away at once: something else says it now.</summary>
+    public void Dismiss()
+    {
+        _showing++;
+        this.CancelAnimations();
+        Opacity = 0;
+        IsVisible = false;
     }
 
     private async Task RunAsync(int turn, int holdMs)

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The walk notification's status bar icon: a 12x12 pixel Pokéwalker,
+     2 dp a pixel, one ink (Android tints it). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+  <path
+      android:fillColor="#FFFFFFFF"
+      android:pathData="M8,0h8v2h-8zM4,2h16v2h-16zM2,4h20v2h-20zM2,6h4v2h-4zM18,6h4v2h-4zM0,8h6v2h-6zM18,8h6v2h-6zM0,10h6v2h-6zM18,10h6v2h-6zM0,12h6v2h-6zM18,12h6v2h-6zM0,14h24v2h-24zM0,16h4v2h-4zM6,16h4v2h-4zM14,16h4v2h-4zM20,16h4v2h-4zM2,18h8v2h-8zM14,18h8v2h-8zM4,20h16v2h-16zM8,22h8v2h-8z" />
+</vector>

@@ -112,7 +112,8 @@ public sealed class PkforgeFolder
     {
         if (_syncing || Folder is null) return;
         var path = Path.GetRelativePath(Root, change.FullPath).Replace('\\', '/');
-        if (path.StartsWith("bank/") || path.StartsWith("pokepark-album/") || path.StartsWith("backups/") || path.StartsWith(CustomGameArt.Folder + "/") || path == "item-presets.json" || path == "item-bank/item-bank.json" || path == "mon-presets.json")
+        if (path.StartsWith("bank/") || path.StartsWith("pokepark-album/") || path.StartsWith("backups/") || path.StartsWith(CustomGameArt.Folder + "/") || path == "item-presets.json" || path == "item-bank/item-bank.json" || path == "mon-presets.json"
+            || path == AchievementStore.Folder + "/" + AchievementStore.FileName)
             RequestSync(Debounce);
     }
 
@@ -196,6 +197,10 @@ public sealed class PkforgeFolder
             new FileMirrorSource("Pokemon/mon-presets.json", Path.Combine(Root, "mon-presets.json"), RecentlyRemoved, MonPresetStore.IsLibrary),
             // The Item Bank merges item by item through its store (and its lock), never replaced whole.
             new ItemBankMirrorSource(_services.GetRequiredService<ItemBankStore>(), Path.Combine(Root, "mirror-item-bank.json"), RecentlyRemoved),
+            // The National Pokédex merges as a union: it only grows, on every device.
+            new NationalDexMirrorSource(_services.GetRequiredService<NationalDexStore>()),
+            // The achievements too: every unlock and ledger entry of every device.
+            new AchievementMirrorSource(_services.GetRequiredService<AchievementStore>()),
             new FileMirrorSource("Walker/walk.json", PokewalkerStrolls.FilePath, RecentlyRemoved, IsJson),
             new PinnedSavesMirrorSource(_services.GetRequiredService<IBackupService>()),
         ];

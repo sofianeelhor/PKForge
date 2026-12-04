@@ -41,18 +41,22 @@ public sealed record DataImportResult(
     int Gifts,
     int ItemBankItems = 0,
     int MonPresets = 0,
-    int History = 0);
+    int History = 0,
+    bool NationalDexGrew = false,
+    bool AchievementsGrew = false);
 
 /// <summary>
 /// The whole of PKForge's own data as one .zip, to move it to another device:
 /// <c>manifest.json</c>, <c>preferences.json</c> and <c>data/</c>, a copy of the app-data
 /// files that hold the player's work (the Bank, restore points, Poképark photos, item presets,
-/// the Item Bank, personal Pokémon presets, save names and colors, the player's own game art, received-gift markers, Pokémon History). Caches that download again (sprites, item
+/// the Item Bank, personal Pokémon presets, save names and colors, the player's own game art, received-gift markers, Pokémon History,
+/// the National Pokédex, the achievements and the Pokéwalker). Caches that download again (sprites, item
 /// art) and logs stay out.
 /// <para>
 /// Import never overwrites what is already here: the Bank merges (byte-identical Pokémon are
 /// skipped), restore points, photos, presets, save names and gift markers are added where
-/// missing, and the Item Bank merges item by item, keeping the larger count of each origin. Only preferences are replaced, and the caller keeps a safety archive first.
+/// missing, and the Item Bank merges item by item, keeping the larger count of each origin. The National Pokédex
+/// and the achievements merge as unions; the Pokéwalker's walk comes back only where there is none. Only preferences are replaced, and the caller keeps a safety archive first.
 /// </para>
 /// </summary>
 public static class DataArchive
@@ -74,8 +78,13 @@ public static class DataArchive
     private const string GameArtFolder = CustomGameArt.Folder;
     private const string HistoryFolder = FilePokemonHistoryStore.Folder;
     internal const string ItemBankEntry = ItemBankFolder + "/item-bank.json";
+    internal const string NationalDexEntry = NationalDexStore.Folder + "/" + NationalDexStore.FileName;
+    internal const string AchievementsEntry = AchievementStore.Folder + "/" + AchievementStore.FileName;
+    /// <summary>The Pokéwalker's folder: its walk file (walk.json), watts and lifetime steps.</summary>
+    internal const string WalkerFolder = "walker";
 
-    private static readonly string[] Folders = [BankFolder, BackupsFolder, AlbumFolder, ItemBankFolder, GameArtFolder, HistoryFolder];
+    private static readonly string[] Folders = [BankFolder, BackupsFolder, AlbumFolder, ItemBankFolder, GameArtFolder, HistoryFolder, NationalDexStore.Folder,
+        AchievementStore.Folder, WalkerFolder];
     private static readonly string[] Files = [ItemPresetsFile, SaveIdentitiesFile, GiftsFile, MonPresetsFile];
     private static readonly JsonSerializerOptions Json = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase, WriteIndented = true };
 
@@ -124,6 +133,10 @@ public static class DataArchive
             {
                 var name = Path.GetFileName(path);
                 if (name.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase) || name.EndsWith(".bak", StringComparison.OrdinalIgnoreCase)) continue;
+                // The achievement book alone (not a damaged copy set aside); the Pokéwalker's JSON alone
+                // (a diagnostic build's pretend pedometer is this device's, never data).
+                if (folder == AchievementStore.Folder && name != AchievementStore.FileName) continue;
+                if (folder == WalkerFolder && !name.EndsWith(".json", StringComparison.OrdinalIgnoreCase)) continue;
                 yield return (path, $"{DataPrefix}{folder}/{name}");
             }
         }
@@ -260,7 +273,7 @@ public static class DataArchive
     /// </summary>
     public static DataImportResult Restore(DataArchiveReader archive, string appDataRoot, IBankService bank,
         ISaveIdentityStore identities, InjectedGiftHistory gifts, BankBoxNames boxNames, BankBoxWallpapers boxWallpapers,
-        ItemBankStore? itemBank = null)
+        ItemBankStore? itemBank = null, NationalDexStore? nationalDex = null, AchievementStore? achievements = null)
     {
         // The Bank first: it is the one part that can refuse (a read-only bank), and then nothing else was touched.
         int imported, duplicates;
@@ -301,6 +314,17 @@ public static class DataArchive
         // Pokémon History merges record by record: a Pokémon known on both sides keeps every copy and trip.
         var historyStore = new FilePokemonHistoryStore(Path.Combine(appDataRoot, HistoryFolder));
         var history = ArchivedHistory(archive).Count(historyStore.Merge);
+        // The National Pokédex only grows: the archive's is added to this one, game by game.
+        var dexGrew = false;
+        if (archive.ReadBytes(NationalDexEntry) is { } dexBytes && NationalDexStore.IsNationalDex(dexBytes))
+            dexGrew = (nationalDex ?? new NationalDexStore(Path.Combine(appDataRoot, NationalDexStore.Folder))).MergeIn(dexBytes);
+        // The achievements too: every unlock of both books with its earlier date, every ledger entry of both.
+        var achievementsGrew = false;
+        if (archive.ReadBytes(AchievementsEntry) is { } bookBytes && AchievementStore.IsAchievements(bookBytes))
+            achievementsGrew = (achievements ?? new AchievementStore(Path.Combine(appDataRoot, AchievementStore.Folder))).MergeIn(bookBytes);
+        // The Pokéwalker's walk only where this device has none: a walk here is never replaced.
+        foreach (var entry in MissingFiles(archive, appDataRoot, WalkerFolder).Where(e => e.Name.EndsWith(".json", StringComparison.OrdinalIgnoreCase)).ToArray())
+            Extract(entry, appDataRoot, WalkerFolder);
 
         var names = 0;
         foreach (var identity in ArchivedIdentities(archive))
@@ -321,7 +345,7 @@ public static class DataArchive
         return new DataImportResult(imported, duplicates,
             points.Count(e => e.Name.EndsWith(".json", StringComparison.Ordinal)),
             photos.Count(e => e.Name.EndsWith(".jpg", StringComparison.Ordinal)),
-            presets, names, markers, items, monPresets, history);
+            presets, names, markers, items, monPresets, history, dexGrew, achievementsGrew);
     }
 
     /// <summary>The archive's bank, unpacked to a temporary folder and opened read-only in spirit.</summary>
@@ -488,6 +512,16 @@ public sealed class DataArchiveReader : IDisposable
         {
             throw new DataArchiveException($"The archive's {file} is damaged and cannot be read.");
         }
+    }
+
+    /// <summary>One of the archive's data files as bytes, or null when absent.</summary>
+    internal byte[]? ReadBytes(string file)
+    {
+        if (_zip.GetEntry("data/" + file) is not { } entry) return null;
+        using var stream = entry.Open();
+        using var copy = new MemoryStream();
+        stream.CopyTo(copy);
+        return copy.ToArray();
     }
 
     public void Dispose() => _zip.Dispose();

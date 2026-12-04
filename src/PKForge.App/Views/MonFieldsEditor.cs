@@ -53,15 +53,14 @@ public static class MonFieldsEditor
                 Add("arg", new PadOption($"{argument.Label} · {ArgumentValue(argument)}", IconPath: "evolve"));
             if (mint is { } statNature)
                 Add("mint", new PadOption($"Stat nature (mint) · {NameOf(data.NatureNames, statNature)}", IconPath: "stats",
-                    Detail: "The nature its stats follow; its real nature stays the same."));
+                    Detail: "Its stats follow this nature."));
             if (shiny is not null)
             {
                 Add("shiny", new PadOption($"Shiny · {ShinyLabel(shiny)}", IconPath: "shiny"));
                 Add("pid", new PadOption($"PID · {Hex(shiny.Pid)}", IconPath: "hex",
-                    Detail: "Its personality value, which decides whether it is shiny."));
+                    Detail: "Decides whether it is shiny."));
                 if (shiny.EncryptionConstant is { } ec)
-                    Add("ec", new PadOption($"Encryption constant · {Hex(ec)}", IconPath: "hex",
-                        Detail: "A hidden number the game uses to encrypt its data."));
+                    Add("ec", new PadOption($"Encryption constant · {Hex(ec)}", IconPath: "hex"));
             }
             if (options.Count == 0)
             {
@@ -155,7 +154,7 @@ public static class MonFieldsEditor
         PadOption[] options = shiny.SupportsKind
             ? [new("Star", IconPath: "shiny"), new("Square", IconPath: "shiny"), new("Not shiny", IconPath: "clear")]
             : [new("Shiny", IconPath: "shiny"), new("Not shiny", IconPath: "clear")];
-        var message = shiny.PidLinked ? "The PID is re-rolled: in Gen 3-5 that can also change the nature, gender or ability." : null;
+        var message = shiny.PidLinked ? "In Gen 3 to 5, its nature, gender or ability can change too." : null;
         var choice = await EditorMenu.ShowAsync(host, "Shiny", message, options);
         var kind = choice switch
         {
@@ -170,7 +169,7 @@ public static class MonFieldsEditor
     private static async Task<bool> EditPidAsync(Grid host, ISaveEngineSession session, int box, int slot, ShinyField shiny)
     {
         if (shiny.PidLinked && !await EditorMenu.ConfirmAsync(host, "PID",
-                "In Gen 3-5 the PID decides shininess, gender and the ability slot (and the nature in Gen 3/4). Changing it changes them too.",
+                "In Gen 3 to 5, its shininess, nature, gender or ability can change too.",
                 "Edit PID"))
             return false;
         var value = await AskHexAsync(host, "PID", shiny.Pid);
@@ -218,20 +217,20 @@ public static class MonFieldsEditor
             var options = new List<PadOption>();
             var keys = new Dictionary<string, string>();
             void Add(string key, PadOption option) { options.Add(option); keys[option.Label] = key; }
-            if (t.OtGender is { } otGender) Add("otg", new PadOption($"OT gender · {Gender(otGender)}", IconPath: "profile", Detail: "The gender of its original trainer."));
+            if (t.OtGender is { } otGender) Add("otg", new PadOption($"OT gender · {Gender(otGender)}", IconPath: "profile"));
             if (t.HasHandler)
             {
-                Add("otf", new PadOption($"OT friendship · {t.OtFriendship}", IconPath: "heart", Detail: "Friendship toward its original trainer."));
+                Add("otf", new PadOption($"OT friendship · {t.OtFriendship}", IconPath: "heart"));
                 Add("htn", new PadOption($"Handler · {(named ? t.HandlerName : "none")}", IconPath: "profile",
-                    Detail: "The last trainer it was traded to; empty means never traded."));
+                    Detail: "The last trainer it was traded to."));
                 if (named)
                 {
                     Add("htg", new PadOption($"Handler gender · {Gender(t.HandlerGender)}", IconPath: "gender"));
                     if (t.HandlerLanguage is { } language)
                         Add("htl", new PadOption($"Handler language · {languages.FirstOrDefault(l => l.Id == language)?.Name ?? "None"}", IconPath: "rename"));
-                    Add("htf", new PadOption($"Handler friendship · {t.HandlerFriendship}", IconPath: "heart", Detail: "Friendship toward the trainer it was traded to."));
+                    Add("htf", new PadOption($"Handler friendship · {t.HandlerFriendship}", IconPath: "heart"));
                     Add("cur", new PadOption($"Now with · {(t.CurrentHandler == 1 ? t.HandlerName : "its OT")}", IconPath: "link",
-                        Detail: "Who has it now; friendship and memories follow that trainer."));
+                        Detail: "Friendship follows this trainer."));
                 }
             }
             if (otMemory is not null) Add("otm", new PadOption("OT memory", IconPath: "info", Detail: otMemory.Editable ? otMemory.Text : otMemory.Reason));
@@ -262,7 +261,7 @@ public static class MonFieldsEditor
                     edit = lang is null ? null : new TrainerFieldsEdit(HandlerLanguage: lang.Id);
                     break;
                 case "cur":
-                    var holder = await EditorMenu.ShowAsync(host, "Now with", "Who the Pokémon is currently with: its friendship and memories follow that trainer.",
+                    var holder = await EditorMenu.ShowAsync(host, "Now with", "Friendship and memories follow this trainer.",
                         new PadOption("Its original trainer", IconPath: "trainer"), new PadOption(t.HandlerName, IconPath: "link"));
                     edit = holder is null ? null : new TrainerFieldsEdit(CurrentHandler: holder == t.HandlerName ? 1 : 0);
                     break;

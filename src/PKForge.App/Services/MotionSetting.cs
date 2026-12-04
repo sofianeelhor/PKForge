@@ -40,8 +40,8 @@ public static class MotionSetting
 
     public static string Describe(MotionLevel level) => level switch
     {
-        MotionLevel.Reduced => "Notices still fade in and out. Nothing glides, hops or loops.",
-        MotionLevel.Off => "Nothing moves. The lightest on the device.",
-        _ => "Every animation: the hand glides, selections walk, notices rise.",
+        MotionLevel.Reduced => "Fades only.",
+        MotionLevel.Off => "",
+        _ => "",
     };
 }

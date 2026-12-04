@@ -10,6 +10,8 @@ internal enum FireRedHackGame
     FireRedExtended,
     /// <summary>Pokémon Crystal Advance Redux (Linkandzelda / Kertra lineage, FireRed US 1.0 base).</summary>
     CrystalAdvanceRedux,
+    /// <summary>The same hack's later version, rebuilt on the CFRU: added moves and species, CFRU checksum windows.</summary>
+    CrystalAdvanceReduxExpanded,
 }
 
 /// <summary>
@@ -24,7 +26,8 @@ internal enum FireRedHackGame
 /// 0x450 in sector 13 (= 0x83D0 − 8 × 0xFF0) on both saves. Bytes a sector holds past its block
 /// (the hacks' own extra data) are never touched.</item>
 /// <item>Checksums: Fire Red Extended uses the CFRU windows (0xF24, 0xFF0 × 3, 0xD98, 0xFF0 × 8,
-/// 0x450); Crystal Advance Redux one flat 0xF80 window on every sector.</item>
+/// 0x450); so does Crystal Advance Redux's expanded version, where its first one used one flat
+/// 0xF80 window on every sector.</item>
 /// <item>Pokémon: the retail 100-byte party record at SaveBlock1+0x38 (count at +0x34) and the
 /// 80-byte box record. Fire Red Extended keeps retail encryption and substructure shuffling;
 /// Crystal Advance Redux stores the 48-byte data area in plain G-A-E-M order whatever the PID,
@@ -64,11 +67,13 @@ internal static class FireRedHackFormat
             return FireRedHackGame.FireRedExtended;
         if (RecognizedHacks.CrystalAdvanceRedux(data, live))
             return FireRedHackGame.CrystalAdvanceRedux;
+        if (RecognizedHacks.CrystalAdvanceReduxExpanded(data, live))
+            return FireRedHackGame.CrystalAdvanceReduxExpanded;
         return null;
     }
 
     /// <summary>The bytes each logical sector's checksum covers.</summary>
-    public static int[] Windows(FireRedHackGame game) => game == FireRedHackGame.FireRedExtended ? CfruWindows : FlatWindows;
+    public static int[] Windows(FireRedHackGame game) => game == FireRedHackGame.CrystalAdvanceRedux ? FlatWindows : CfruWindows;
 
     /// <summary>Live physical offset of every logical sector id (0-13).</summary>
     public static int[] LiveSectors(ReadOnlySpan<byte> data) =>

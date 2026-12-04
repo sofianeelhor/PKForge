@@ -65,7 +65,7 @@ internal sealed class FireRedHackEngineSession : ISaveEngineSession
     public bool SupportsBoxTools => false;
     public bool SupportsLegalityAnalysis => false;
     public bool StoresAnyAbility => false;
-    public bool StoresMove(int move) => move is >= 0 and <= FireRedHackTables.MaxKnownMove;
+    public bool StoresMove(int move) => move == 0 || Tables.MoveFromNational(move) != 0;
     public bool SupportsRTCRepair => false;
     public bool SupportsLegalFashionUnlock => false;
     public bool SupportsStylePoints => false;
@@ -168,50 +168,45 @@ internal sealed class FireRedHackEngineSession : ISaveEngineSession
         };
     }
 
-    /// <summary>Data PKForge may show as the hack's own: FireRed's for Crystal Advance Redux's
-    /// retail species; nothing for Fire Red Extended, whose base data was modernised.</summary>
-    private PersonalInfo3? ShownPersonal(int species) =>
-        Game == FireRedHackGame.CrystalAdvanceRedux ? FireRedHackTables.RetailPersonal(species) : null;
-
     public EntityDetail ReadEntity(int box, int slot)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         var mon = Read(box, slot);
         if (mon is null || !mon.LooksValid)
             return Empty(box, slot);
-        var personal = ShownPersonal(mon.Species);
+        var ability = Tables.ProvenAbility(mon.Species, mon.AbilityBit);
         var gender = GenderOf(mon);
         var level = DisplayLevel(mon);
         int[] ivs = [.. Enumerable.Range(0, 6).Select(mon.Iv)];
         int[] evs = [.. Enumerable.Range(0, 6).Select(mon.Ev)];
         IReadOnlyList<int>? stats = mon.Party ? mon.PartyStats
-            : personal is not null && level > 0 ? FireRedHackTables.RetailStats(mon.Species, level, ivs, evs, mon.Nature) : null;
+            : Tables.ProvenStats(mon.Species) is not null && level > 0 ? FireRedHackTables.RetailStats(mon.Species, level, ivs, evs, mon.Nature) : null;
         return new EntityDetail(
             box, slot, false,
             Tables.NationalOf(mon.Species),
             Tables.SpeciesName(mon.Species),
-            0,
+            Tables.FormOf(mon.Species),
             mon.Nickname,
             level,
             mon.Nature,
-            personal is null ? 0 : personal.GetAbilityAtIndex(mon.AbilityBit),
+            ability,
             mon.HeldItem,
-            FireRedHackTables.MoveToNational(mon.Move(0)), FireRedHackTables.MoveToNational(mon.Move(1)),
-            FireRedHackTables.MoveToNational(mon.Move(2)), FireRedHackTables.MoveToNational(mon.Move(3)),
+            Tables.MoveToNational(mon.Move(0)), Tables.MoveToNational(mon.Move(1)),
+            Tables.MoveToNational(mon.Move(2)), Tables.MoveToNational(mon.Move(3)),
             ivs, evs,
             mon.IsShiny,
             mon.Ball,
             mon.OriginalTrainerName,
-            personal is null ? null : [personal.Type1, personal.Type2],
+            Tables.ProvenTypes(mon.Species),
             gender,
             mon.Friendship,
             stats,
             mon.Party ? mon.CurrentHp : 0,
             Traits: new SpriteTraits(Female: gender == 1),
-            // Fire Red Extended's abilities live in the ROM: the save only says which slot.
-            AbilityName: personal is null ? $"Ability slot {mon.AbilityBit + 1}" : null,
+            // An ability only the ROM knows: the save just says which slot.
+            AbilityName: ability == 0 ? $"Ability slot {mon.AbilityBit + 1}" : null,
             MoveNames: HackNames.UnmappedMoves([mon.Move(0), mon.Move(1), mon.Move(2), mon.Move(3)],
-                FireRedHackTables.MoveToNational, FireRedHackTables.MoveName));
+                Tables.MoveToNational, Tables.MoveName));
     }
 
     private static EntityDetail Empty(int box, int slot) =>
@@ -277,8 +272,9 @@ internal sealed class FireRedHackEngineSession : ISaveEngineSession
         for (var i = 0; i < 4; i++)
         {
             if (wantedMoves[i] is not { } move || move == shownMoves[i]) continue;
-            mon.SetMove(i, move);
-            mon.SetPp(i, FireRedHackTables.BasePp(move) * (5 + mon.PpUps(i)) / 5);
+            var stored = Tables.MoveFromNational(move);
+            mon.SetMove(i, stored);
+            mon.SetPp(i, Tables.BasePp(stored) * (5 + mon.PpUps(i)) / 5);
         }
         if (ivChange)
             for (var i = 0; i < 6; i++) mon.SetIv(i, edit.IVs![i]);
@@ -419,12 +415,12 @@ internal sealed class FireRedHackEngineSession : ISaveEngineSession
     }
 
     /// <summary>A box record as a party record, the way the game withdraws it: level from EXP,
-    /// stats from base stats, full HP, no status. Only possible when FireRed's data is the
-    /// hack's for that species (Crystal Advance Redux keeps FireRed's species data).</summary>
+    /// stats from base stats, full HP, no status. Only possible when FireRed's data is proven to
+    /// be the hack's for that species.</summary>
     private byte[] ToParty(FireRedHackMon boxed)
     {
         if (boxed.Party) return boxed.Record.ToArray();
-        if (Game == FireRedHackGame.FireRedExtended || FireRedHackTables.LevelOf(boxed.Species, boxed.Experience) is not { } level)
+        if (Tables.ProvenStats(boxed.Species) is null || FireRedHackTables.LevelOf(boxed.Species, boxed.Experience) is not { } level)
             throw new InvalidOperationException(
                 $"{GameName} computes a withdrawn Pokémon's stats from base stats only its ROM holds. Withdraw it in-game; PKForge can move it between boxes.");
         var record = new byte[FireRedHackFormat.PartyRecordSize];
@@ -504,8 +500,8 @@ internal sealed class FireRedHackEngineSession : ISaveEngineSession
             return new SlotSummary(box, slot, null, null, false, true);
         if (!mon.LooksValid)
             return new SlotSummary(box, slot, 0, "?", false, false); // occupied, unreadable: never shown as free
-        return new SlotSummary(box, slot, Tables.NationalOf(mon.Species), mon.Nickname, mon.IsShiny, true,
-            HeldItem: mon.HeldItem, Traits: new SpriteTraits(Female: GenderOf(mon) == 1));
+        return new SlotSummary(box, slot, Tables.NationalOf(mon.Species), mon.Nickname, mon.IsShiny, true, Tables.FormOf(mon.Species),
+            mon.IsEgg, mon.HeldItem, Traits: new SpriteTraits(Female: GenderOf(mon) == 1));
     }
 
     public ReadOnlyMemory<byte> Serialize()
@@ -561,15 +557,13 @@ internal sealed class FireRedHackEngineSession : ISaveEngineSession
 
     public IReadOnlyList<int> GetSpeciesTypes(int species)
     {
-        if (Game != FireRedHackGame.CrystalAdvanceRedux || species is < 1 or > 386) return [];
-        var personal = PersonalTable.FR[species];
-        return [personal.Type1, personal.Type2];
+        return species is < 1 or > 386 ? [] : Tables.ProvenTypes(SpeciesConverter.GetInternal3((ushort)species)) ?? [];
     }
 
     public BaseStats GetBaseStats(int species)
     {
-        if (Game != FireRedHackGame.CrystalAdvanceRedux || species is < 1 or > 386) return new BaseStats(0, 0, 0, 0, 0, 0);
-        var p = PersonalTable.FR[species];
+        if (species is < 1 or > 386 || Tables.ProvenStats(SpeciesConverter.GetInternal3((ushort)species)) is not { } p)
+            return new BaseStats(0, 0, 0, 0, 0, 0);
         return new BaseStats(p.HP, p.ATK, p.DEF, p.SPA, p.SPD, p.SPE);
     }
 
@@ -611,7 +605,7 @@ internal sealed class FireRedHackEngineSession : ISaveEngineSession
         var text = $"{Tables.SpeciesName(mon.Species)}\nLevel: {DisplayLevel(mon)}\n{(Nature)mon.Nature} Nature";
         if (mon.HeldItem > 0) text += $"\nItem: {Tables.ItemName(mon.HeldItem)}";
         for (var i = 0; i < 4; i++)
-            if (mon.Move(i) > 0) text += $"\n- {FireRedHackTables.MoveName(mon.Move(i))}";
+            if (mon.Move(i) > 0) text += $"\n- {Tables.MoveName(mon.Move(i))}";
         return text;
     }
 
@@ -628,8 +622,8 @@ internal sealed class FireRedHackEngineSession : ISaveEngineSession
         for (var i = 0; i < 4; i++)
         {
             var move = mon.Move(i);
-            var max = FireRedHackTables.BasePp(move) * (5 + mon.PpUps(i)) / 5;
-            slots.Add(new MoveSlotDetail(FireRedHackTables.MoveToNational(move), mon.Pp(i), max == 0 ? mon.Pp(i) : max, mon.PpUps(i)));
+            var max = Tables.BasePp(move) * (5 + mon.PpUps(i)) / 5;
+            slots.Add(new MoveSlotDetail(Tables.MoveToNational(move), mon.Pp(i), max == 0 ? mon.Pp(i) : max, mon.PpUps(i)));
         }
         return new MoveDetails(slots, false, []);
     }
@@ -640,8 +634,8 @@ internal sealed class FireRedHackEngineSession : ISaveEngineSession
         var mon = ReadForEdit(box, slot);
         var before = mon.Record.ToArray();
         for (var i = 0; i < 4; i++)
-            if (mon.Move(i) is > 0 and <= FireRedHackTables.MaxKnownMove)
-                mon.SetPp(i, Math.Min(pp[i], FireRedHackTables.BasePp(mon.Move(i)) * (5 + mon.PpUps(i)) / 5));
+            if (Tables.BasePp(mon.Move(i)) > 0)
+                mon.SetPp(i, Math.Min(pp[i], Tables.BasePp(mon.Move(i)) * (5 + mon.PpUps(i)) / 5));
         var after = mon.Commit();
         if (!after.AsSpan().SequenceEqual(before)) Write(box, slot, after);
     }
@@ -663,6 +657,7 @@ internal sealed class FireRedHackEngineSession : ISaveEngineSession
     public int SortBoxes(SortCriteria criteria, IReadOnlyList<int>? boxes = null, bool reverse = false) => throw NotYet("Box sorting");
     public int BatchApply(IReadOnlyList<string> instructions, IReadOnlyList<int>? boxes = null) => throw NotYet("The batch editor");
     public int BatchApplySlots(IReadOnlyList<(int Box, int Slot)> slots, IReadOnlyList<string> instructions) => throw NotYet("The batch editor");
+    public bool CanArrangeBoxes => false;
     public void SwapBoxes(int a, int b) => throw NotYet("Box swapping");
     public void DeleteBox(int box) => throw NotYet("Box management");
     public IReadOnlyList<BagPouch> GetBag() => [];
@@ -703,7 +698,7 @@ internal sealed class FireRedHackEngineSession : ISaveEngineSession
     public bool SetCompassSetting(string id, int choiceIndex) => false;
     public IReadOnlyList<EncounterCard> GetEncounterCards(int species, int form) => [];
     public GenerationOutcome PlaceEncounter(int species, int form, int cardIndex, int targetBox, int targetSlot) =>
-        new(false, $"{GameName} has no offline encounter table.");
+        new(false, $"PKForge has no encounter list for {GameName}.");
 
     public void Dispose() => _disposed = true;
 

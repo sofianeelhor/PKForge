@@ -110,7 +110,7 @@ public sealed record LegalityFixReport(bool Supported, bool Valid, string Encoun
 {
     public static LegalityFixReport Unsupported { get; } =
         new(false, false, "", [new LegalityCheckGroup("unsupported", "Legality", CheckSeverity.Valid,
-            [new LegalityCheckLine(CheckSeverity.Valid, "This game has no offline legality tables.")], null)]);
+            [new LegalityCheckLine(CheckSeverity.Valid, "PKForge can't check legality in this game.")], null)]);
 
     /// <summary>The fixes worth offering: one per invalid group that has one, in order.</summary>
     public IReadOnlyList<LegalityFix> Fixes => Groups.Where(g => !g.Valid && g.Fix is not null)
