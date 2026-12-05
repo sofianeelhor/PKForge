@@ -11,7 +11,7 @@ namespace PKForge.Engine;
 ///    Gen 5 record 71 "Champion Beaten" (<see cref="RecordLists.RecordList_5"/>); the Gen 6 Hall of Fame's clear number;
 ///  - first clear: Gen 3 <c>FIRST_HOF_PLAY_TIME</c>, Gen 4-7 <c>SecondsToFame</c>, Sword/Shield's Hall of Fame time;
 ///  - League beaten, with no date or count: Gen 2's event flag, Brilliant Diamond/Shining Pearl's and
-///    Scarlet/Violet's game clear;
+///    Scarlet/Violet's game clear, Legends: Z-A's SYS_FLAG_GAME_CLEAR system flag;
 ///  - records: Emerald's Battle Frontier (<see cref="BattleFrontier3"/>), Ruby/Sapphire's Battle Tower and
 ///    Hoenn contests (Gen 3 game stats), HeartGold/SoulSilver's Battle Tower wins and Pokéathlon best scores,
 ///    Black/White and Black 2/White 2's Battle Subway (<see cref="BattleSubway5"/>), X/Y and Omega Ruby/Alpha
@@ -113,6 +113,9 @@ public static class MuseumService
                 case SAV9SV s:
                     cleared = s.Blocks.TryGetBlock(GameClearPaldea, out var clear) && clear.Type == SCTypeCode.Bool2;
                     break;
+                case SAV9ZA s:
+                    cleared = s.Blocks.Flags.TryGetValue(GameClearLumiose, out var lumiose) && lumiose;
+                    break;
             }
         }
         catch (Exception error) when (error is ArgumentException or IndexOutOfRangeException or InvalidOperationException or NotSupportedException or InvalidCastException)
@@ -137,6 +140,9 @@ public static class MuseumService
     private const int BeatEliteFour2 = 68;
     private const int GameClear8b = 5; // SYS_FLAG_GAME_CLEAR
     private const uint GameClearPaldea = 0x92CE2CF6; // FSYS_SCENARIO_GAME_CLEAR
+
+    // Z-A keys its system flags by the FNV-1a 64 hash of the flag's name (found on a cleared save).
+    private const string GameClearLumiose = "SYS_FLAG_GAME_CLEAR";
 
     private static void Add(List<MuseumRecord> records, string facility, string label, int value)
     {

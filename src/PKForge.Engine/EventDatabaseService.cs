@@ -322,6 +322,7 @@ public sealed class EventDatabaseService : IEventDatabaseService
         EntityContext.Gen8a => [.. EncounterEvent.MGDB_G8A, .. EncounterEvent.EGDB_G8A],
         EntityContext.Gen8b => [.. EncounterEvent.MGDB_G8B, .. EncounterEvent.EGDB_G8B],
         EntityContext.Gen9 => [.. EncounterEvent.MGDB_G9, .. EncounterEvent.EGDB_G9],
+        EntityContext.Gen9a => [.. EncounterEvent.MGDB_G9A, .. EncounterEvent.EGDB_G9A],
         _ => [],
     };
 }

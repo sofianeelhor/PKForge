@@ -174,7 +174,7 @@ games and popular romhacks:
 - **Generation VI:** X, Y, Omega Ruby, Alpha Sapphire
 - **Generation VII:** Sun, Moon, Ultra Sun, Ultra Moon, Let's Go Pikachu, Let's Go Eevee
 - **Generation VIII:** Sword, Shield, Brilliant Diamond, Shining Pearl, Legends: Arceus
-- **Generation IX:** Scarlet, Violet
+- **Generation IX:** Scarlet, Violet, Legends: Z-A
 - **Romhacks:** Pokémon Unbound, Radical Red, GS Chronicles, Elite Redux, Origin HeartGold, Fire Red Extended, Crystal Advance Redux, Emerald Exceeded, Pokémon Recharged Yellow, Pokémon Quetzal, Pokémon Soul Gold, pokeemerald-expansion hacks, Luminescent Platinum, Pokémon Compass
 
 ## Supported emulators
