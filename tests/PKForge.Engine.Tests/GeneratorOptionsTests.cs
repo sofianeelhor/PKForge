@@ -89,6 +89,41 @@ public sealed class GeneratorOptionsTests
     }
 
     [Fact]
+    public void Gen9EraMakesLegendsZaOnlySpeciesThere()
+    {
+        // Weedle is in neither Scarlet nor Violet: Legends: Z-A has it.
+        using var session = new SaveEngine().OpenBlankSession(9);
+        var made = new LegalizerService().GenerateData(session, Request((int)Species.Weedle));
+        Assert.NotNull(made);
+        Assert.Equal("PA9", made!.Info.Format);
+        var pk = Assert.IsType<PA9>(EntityFormat.GetFromBytes(made.Data, EntityContext.Gen9a));
+        Assert.True(new LegalityAnalysis(pk).Valid, new LegalityAnalysis(pk).Report());
+    }
+
+    [Fact]
+    public void Gen9EraKeepsScarletVioletForWhatItHas()
+    {
+        var engine = new SaveEngine();
+        using var session = engine.OpenBlankSession(9);
+        var made = new LegalizerService().GenerateData(session, Request((int)Species.Pikachu));
+        Assert.NotNull(made);
+        Assert.Equal("PK9", made!.Info.Format);
+
+        using var weedle = engine.OpenBlankSessionFor(9, (int)Species.Weedle, 0);
+        using var pikachu = engine.OpenBlankSessionFor(9, (int)Species.Pikachu, 0);
+        Assert.Equal(GameVersion.ZA, ((SaveEngineSession)weedle).SaveFile.Version);
+        Assert.Equal(GameVersion.VL, ((SaveEngineSession)pikachu).SaveFile.Version);
+    }
+
+    [Fact]
+    public void Gen9EraNeverRoutesAMegaToLegendsZa()
+    {
+        // Z-A's data lists Mega forms, but a Mega only exists in battle: nothing is rerouted.
+        Assert.Null(SaveEngine.BlankGameFor(9, (ushort)Species.Charizard, 1));
+        Assert.Equal(GameVersion.ZA, SaveEngine.BlankGameFor(9, (ushort)Species.Weedle, 0));
+    }
+
+    [Fact]
     public void ARealSwordShieldSaveIsNeverRerouted()
     {
         // Only the Bank's blank era session stands for several games; an open save is itself.

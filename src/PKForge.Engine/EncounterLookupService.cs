@@ -29,6 +29,7 @@ public sealed class EncounterLookupService : IEncounterLookup
         GameVersion.BD, GameVersion.SP,
         GameVersion.PLA,
         GameVersion.SL, GameVersion.VL,
+        GameVersion.ZA,
     ];
 
     private readonly Lock _gate = new();

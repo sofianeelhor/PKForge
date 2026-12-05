@@ -12,7 +12,7 @@ namespace PKForge.Engine;
 ///  - rival name: Gen 1/2, FireRed/LeafGreen, Gen 4, Black 2/White 2, Let's Go, BDSP;
 ///  - country/subregion: Gen 4/5 Geonet bytes, Gen 6/7 3DS profile (+ console region);
 ///  - adventure start / first Hall of Fame: <c>SecondsToStart</c>/<c>SecondsToFame</c> where the save
-///    overrides them (Gen 4-7, Legends: Arceus start), Sword/Shield's card start date, Z-A's start time;
+///    overrides them (Gen 4-7, Legends: Arceus start), Sword/Shield's card start date, Z-A's start time (when the save holds one);
 ///  - last saved: Gen 6/7/Let's Go/SwSh play-time block, BDSP system block, Legends: Arceus and Gen 9;
 ///  - fly destinations: Sun/Moon/Ultra Sun/Ultra Moon flags, the table SAV_Trainer7 uses.
 /// Writes change the save in place, so the app runs <see cref="Apply"/> inside its mutation path.
@@ -289,7 +289,9 @@ public static class TrainerCardService
         _ when Has2000Seconds(save) => Field(Epoch2000.AddSeconds(save.SecondsToStart), true),
         SAV8LA s => Field(Epoch2000.AddSeconds(s.SecondsToStart), true),
         SAV8SWSH s => Field(ValidDate(s.TrainerCard.StartedYear, s.TrainerCard.StartedMonth, s.TrainerCard.StartedDay), false),
-        SAV9ZA s => Field(TryTimestamp(s.StartTime), true),
+        // PKHeX marks Z-A's enrollment date "not actually used": a cleared post-game save holds
+        // zeros there. The field is offered only when the save really carries a date.
+        SAV9ZA s when TryTimestamp(s.StartTime) is { } start => Field(start, true),
         _ => TrainerDateField.None,
     };
 

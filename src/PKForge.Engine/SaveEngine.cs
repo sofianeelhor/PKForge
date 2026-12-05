@@ -243,11 +243,13 @@ public sealed class SaveEngine : IFormatAwareSaveEngine
     /// <summary>
     /// The games a blank "generation" session stands for, in the order the generator tries
     /// them: the first whose data has the species and form wins. Gen 8 is three games with
-    /// three formats: Sword/Shield, Brilliant Diamond/Shining Pearl, Legends: Arceus.
+    /// three formats: Sword/Shield, Brilliant Diamond/Shining Pearl, Legends: Arceus. Gen 9 is
+    /// Scarlet/Violet, then Legends: Z-A for the species it alone has (Weedle, Abra, Onix...).
     /// </summary>
     internal static IReadOnlyList<GameVersion> BlankGames(int generation) => generation switch
     {
         8 => [GameVersion.SW, GameVersion.BD, GameVersion.PLA],
+        9 => [VersionFor(9), GameVersion.ZA],
         _ => [VersionFor(generation)],
     };
 
@@ -257,6 +259,8 @@ public sealed class SaveEngine : IFormatAwareSaveEngine
     {
         var games = BlankGames(generation);
         if (IsPresent(games[0], species, form)) return null;
+        // A Mega is a battle form, never stored: Z-A's data lists them, but no game makes one.
+        if (FormInfo.IsBattleOnlyForm(species, form, (byte)generation)) return null;
         foreach (var game in games.Skip(1))
             if (IsPresent(game, species, form))
                 return game;
