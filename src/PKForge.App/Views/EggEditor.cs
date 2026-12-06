@@ -35,12 +35,12 @@ public static class EggEditor
             try { egg = EggService.Get(session, box, slot); }
             catch (InvalidOperationException error) { await EditorMenu.ShowAsync(host, Title, error.Message, "OK"); return dirty; }
 
-            var legal = egg.Legal ? "Legal." : "PKHeX finds it illegal: see the legality report.";
+            var legal = !egg.Judged ? "" : egg.Legal ? " Legal." : " PKHeX finds it illegal: see the legality report.";
             string message;
             var options = new List<PadOption>();
             if (egg.IsEgg)
             {
-                message = $"{egg.Species} egg. Hatches in {egg.HatchCounter} cycle{(egg.HatchCounter == 1 ? "" : "s")}, about {egg.StepsLeft:N0} steps. {legal}";
+                message = $"{egg.Species} egg. Hatches in {egg.HatchCounter} cycle{(egg.HatchCounter == 1 ? "" : "s")}, about {egg.StepsLeft:N0} steps.{legal}";
                 options.Add(new($"{Counter} · {egg.HatchCounter}/{egg.MaxHatchCounter}", IconPath: "calendar",
                     Detail: $"Cycles left, {egg.MinHatchCounter} to {egg.MaxHatchCounter}."));
                 options.Add(new(Moves, IconPath: "moves"));
@@ -49,10 +49,11 @@ public static class EggEditor
             }
             else
             {
-                message = $"{egg.Species}. {legal}";
+                message = $"{egg.Species}.{legal}";
                 options.Add(egg.MakeEggRefusal is { } refusal
                     ? new(MakeEgg, IconPath: "egg", Detail: refusal)
-                    : new(MakeEgg, IconPath: "egg", Accent: UiTokens.Blueprint, Detail: "Keeps its nature and IVs where legal."));
+                    : new(MakeEgg, IconPath: "egg", Accent: UiTokens.Blueprint,
+                        Detail: egg.Judged ? "Keeps its nature and IVs where legal." : "Keeps its nature, IVs and shininess."));
                 options.Add(new(MetData, IconPath: "map"));
             }
 

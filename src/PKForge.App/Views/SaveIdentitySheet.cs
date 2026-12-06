@@ -236,6 +236,8 @@ public static class SaveIdentitySheet
                 "PKForge recognized Origin HeartGold.",
             SaveLayoutFamily.EliteRedux =>
                 "PKForge recognized Elite Redux.",
+            SaveLayoutFamily.BoundlessBlack2 =>
+                "PKForge recognized Boundless Black 2.",
             SaveLayoutFamily.Other => "Pick the game, or the one the ROM hack is built on.",
             _ => "Pick the game, or the one the ROM hack is built on.",
         };

@@ -1,4 +1,5 @@
 using PKForge.Domain;
+using PKForge.Engine.BoundlessBlack2;
 using PKHeX.Core;
 
 namespace PKForge.Engine;
@@ -9,6 +10,7 @@ namespace PKForge.Engine;
 /// <param name="MaxHatchCounter">The counter a fresh egg of this species starts at.</param>
 /// <param name="StepsLeft">About how many steps hatch it (cycles × the game's steps per cycle).</param>
 /// <param name="MakeEggRefusal">Why this Pokémon cannot be turned into an egg, or null when it can.</param>
+/// <param name="Judged">False where no legality check exists (Boundless Black 2): <paramref name="Legal"/> says nothing.</param>
 public sealed record EggStatus(
     bool IsEgg,
     string Species,
@@ -19,7 +21,8 @@ public sealed record EggStatus(
     int StepsLeft,
     IReadOnlyList<int> Moves,
     bool Legal,
-    string? MakeEggRefusal);
+    string? MakeEggRefusal,
+    bool Judged = true);
 
 /// <summary>A move an egg can start with, and why.</summary>
 public sealed record EggMoveChoice(int Move, string Name, string Source);
@@ -35,10 +38,11 @@ public static class EggService
 {
     /// <summary>Eggs exist from Gen 3 on here, except in Let's Go, Legends: Arceus and Legends: Z-A.</summary>
     public static bool IsSupported(ISaveEngineSession session) =>
-        Save(session) is { Generation: >= 3 } save && HasEggs(save.Context);
+        session is BoundlessBlack2EngineSession || Save(session) is { Generation: >= 3 } save && HasEggs(save.Context);
 
     public static EggStatus Get(ISaveEngineSession session, int box, int slot)
     {
+        if (session is BoundlessBlack2EngineSession boundless) return boundless.EggStatus(box, slot);
         var (_, save, pk) = Open(session, box, slot);
         var moves = new ushort[4];
         pk.GetMoves(moves);
@@ -56,6 +60,7 @@ public static class EggService
     /// <summary>Sets the cycles left; refused outside what a real egg of this species can hold.</summary>
     public static GenerationOutcome SetHatchCounter(ISaveEngineSession session, int box, int slot, int cycles)
     {
+        if (session is BoundlessBlack2EngineSession boundless) return boundless.SetHatchCounter(box, slot, cycles);
         var (engine, _, pk) = Open(session, box, slot);
         if (!pk.IsEgg) return new GenerationOutcome(false, "Only an egg has a hatch counter.");
         var min = EggStateLegality.GetMinimumEggHatchCycles(pk);
@@ -77,6 +82,7 @@ public static class EggService
     /// </summary>
     public static GenerationOutcome Hatch(ISaveEngineSession session, int box, int slot)
     {
+        if (session is BoundlessBlack2EngineSession boundless) return boundless.Hatch(box, slot);
         var (engine, save, pk) = Open(session, box, slot);
         if (!pk.IsEgg) return new GenerationOutcome(false, "This Pokémon is not an egg.");
         // Gen 3 keeps an egg in Japanese until it hatches; the game then writes its own language.
@@ -103,6 +109,7 @@ public static class EggService
     /// </summary>
     public static IReadOnlyList<EggMoveChoice> GetEggMoveChoices(ISaveEngineSession session, int box, int slot)
     {
+        if (session is BoundlessBlack2EngineSession boundless) return boundless.EggMoveChoices(box, slot);
         var (_, save, pk) = Open(session, box, slot);
         if (!pk.IsEgg) return [];
         var version = EggVersion(save, pk);
@@ -128,6 +135,7 @@ public static class EggService
     /// <summary>Gives the egg these moves (up to four); refused when PKHeX finds the set illegal for an egg.</summary>
     public static GenerationOutcome SetEggMoves(ISaveEngineSession session, int box, int slot, IReadOnlyList<int> moves)
     {
+        if (session is BoundlessBlack2EngineSession boundless) return boundless.SetEggMoves(box, slot, moves);
         var (engine, _, pk) = Open(session, box, slot);
         if (!pk.IsEgg) return new GenerationOutcome(false, "Only an egg's starting moves are set here; use the move editor for a hatched Pokémon.");
         var set = moves.Where(m => m > 0).Distinct().Take(4).Select(m => (ushort)m).ToArray();
@@ -157,6 +165,7 @@ public static class EggService
     /// </summary>
     public static GenerationOutcome MakeEgg(ISaveEngineSession session, int box, int slot)
     {
+        if (session is BoundlessBlack2EngineSession boundless) return boundless.MakeEgg(box, slot);
         var (engine, save, pk) = Open(session, box, slot);
         if (MakeEggRefusalFor(save, pk, box, slot) is { } refusal) return new GenerationOutcome(false, refusal);
         var (species, form) = EvolutionTree.GetEvolutionTree(pk.Context).GetBaseSpeciesForm(pk.Species, pk.Form);

@@ -31,6 +31,14 @@ public static class TransferCompatibility
                 : $"PKForge can only bring {game}'s own Pokémon into that game.";
             return why is null ? null : $"{nickname} cannot go to {targetLabel}. {why}";
         }
+        // A hack that fits other games' Pokémon to its own record judges them as its import does.
+        if (HackEntity.TakesArrivals(targetFormat))
+        {
+            var why = hack == HackEntity.FormatOfSnapshot(targetFormat)
+                ? HackEntity.HomeRefusal(entityBytes, hack!)
+                : HackEntity.Arrival(entityBytes, format, targetFormat);
+            return why is null ? null : $"{nickname} cannot go to {targetLabel}. {why}";
+        }
         // Between two CFRU games the record crosses as it is, so only the target's own tables can refuse it.
         if (hack is not null && RadicalRed.CfruEntity.FormatOfSnapshot(targetFormat) is { } other && HackEntity.Crosses(hack, other))
         {

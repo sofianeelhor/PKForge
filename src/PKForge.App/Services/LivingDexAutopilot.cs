@@ -139,7 +139,7 @@ public static class LivingDexAutopilot
         if (hardcore) return (LivingDexExclusion.Hardcore, null);
         var hack = save.Format is SaveFormat.Unbound or SaveFormat.RadicalRed or SaveFormat.GsChronicles
             or SaveFormat.RechargedYellow or SaveFormat.Quetzal or SaveFormat.SoulGold or SaveFormat.Expansion or SaveFormat.OriginHeartGold or SaveFormat.EliteRedux
-            or SaveFormat.FireRedExtended or SaveFormat.CrystalAdvanceRedux
+            or SaveFormat.FireRedExtended or SaveFormat.CrystalAdvanceRedux or SaveFormat.BoundlessBlack2
             || save.Identity?.GameChoiceId?.StartsWith("hack", StringComparison.Ordinal) == true
             || session is not SaveEngineSession
             || writer.LayoutRiskOf(save.DocumentId, session.Snapshot) is not null

@@ -296,7 +296,7 @@ public sealed class WalkerScreen : IPadHandler
             WalkerPage.Dowsing => $"{WalkerRules.DowsingCost} W to look for an item, in two tries. A walk holds three.",
             WalkerPage.Bag => "The centre button ends the walk. Catches go to the Bank, items to the Item Bank.",
             WalkerPage.Sync => PokewalkerStrolls.CanSync(_saves?.CurrentSession)
-                ? "Adds your steps and watts to the game's Pokéwalker and opens one course."
+                ? "Adds your steps, replaces the game's watts with yours and opens one course."
                 : "Open a HeartGold or SoulSilver save to sync its Pokéwalker.",
             WalkerPage.Debug => "Adds 1,000 steps.",
             _ => $"Counting with the app closed is {ClosedLabel()}. The centre button changes it.",

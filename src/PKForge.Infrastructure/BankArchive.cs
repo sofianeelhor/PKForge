@@ -143,7 +143,7 @@ public static class BankArchive
             or ".pb7" or ".pb8" or ".pa8" or ".pa9" or ".sk2" or ".ck3" or ".xk3" or ".bk4" or ".rk4"
             or ".pk3rr" or ".pk3ub" or ".pk3gsc" or ".pk3sg" or ".pk4ohg"
             or ".pk3ex" or ".pk3ee" or ".pk3hns" or ".pk3pe" or ".pk3tr" or ".pk3bp" or ".pk3fe"
-            or ".pk3fx" or ".pk3ca" or ".pk3xc" or ".pk3er" or ".pk3qz";
+            or ".pk3fx" or ".pk3ca" or ".pk3xc" or ".pk3er" or ".pk3qz" or ".pk5bb2";
     }
 
     /// <summary>Strips filesystem-hostile characters (SAF display names reject them too) and caps length.</summary>

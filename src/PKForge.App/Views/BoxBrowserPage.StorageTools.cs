@@ -678,12 +678,20 @@ public sealed partial class BoxBrowserPage
             // Dry run first: the plan runs on copies so the confirm can say what would change
             // and what would turn illegal before anything is written.
             BatchDryRun? dryRun = null;
+            string? refused = null;
             if (InfoPickers.Info is { } info)
             {
                 var rehearsal = LoadingOverlay.Show(Host, "Checking…");
                 try { dryRun = await Task.Run(() => info.DryRunBatch(_session, plan, boxes, slots)); }
                 catch (Exception e) when (e is ArgumentException or InvalidOperationException) { }
+                // A ROM hack's own batch reader refuses what its game can't take (an item, a line).
+                catch (NotSupportedException e) { refused = e.Message; }
                 finally { rehearsal.Close(); }
+            }
+            if (refused is not null)
+            {
+                await PadMenu.ShowAsync(Host, "Not applied", refused, "OK");
+                return;
             }
             if (dryRun is { Targeted: > 0, Affected: 0 })
             {
@@ -693,7 +701,8 @@ public sealed partial class BoxBrowserPage
             var impact = dryRun is null
                 ? $"{_mons.Count} Pokémon in {scopeText} will change."
                 : $"{dryRun.Affected} of {dryRun.Targeted} Pokémon in {scopeText} would change." +
-                  (dryRun.BecomeIllegal > 0 ? $"\n⚠ {dryRun.BecomeIllegal} would become ILLEGAL." : "\nNone would become illegal.") +
+                  // A ROM hack's Pokémon are never judged: no line about legality there.
+                  (!_session.SupportsLegalityAnalysis ? "" : dryRun.BecomeIllegal > 0 ? $"\n⚠ {dryRun.BecomeIllegal} would become ILLEGAL." : "\nNone would become illegal.") +
                   (dryRun.AlreadyIllegal > 0 ? $"\n{dryRun.AlreadyIllegal} of them are already illegal." : "");
             var confirmed = await PadMenu.ConfirmAsync(Host, dryRun is { BecomeIllegal: > 0 } ? "Apply? some would turn illegal" : "Apply batch edit?",
                 $"{impact}\n{string.Join(" · ", plan)}", "Apply");
@@ -703,7 +712,7 @@ public sealed partial class BoxBrowserPage
             {
                 var touched = slots is not null ? s.BatchApplySlots(slots, plan) : s.BatchApply(plan, boxes);
                 return touched > 0
-                    ? new GenerationOutcome(true, $"Batch applied to {touched} Pokémon. Their legality was not checked again.")
+                    ? new GenerationOutcome(true, $"Batch applied to {touched} Pokémon." + (s.SupportsLegalityAnalysis ? " Their legality was not checked again." : ""))
                     : new GenerationOutcome(false, "Nothing to edit in that scope.");
             }, Math.Max(0, vm.SelectedSlot), refreshSlot: false, action: SaveAction.BatchEdit);
             if (!ok) { _status = vm.Status; return; }
@@ -763,8 +772,10 @@ public sealed partial class BoxBrowserPage
                 new("0 Speed IV (Trick Room)", "Speed IV → 0, for Trick Room teams", ["IV_SPE=0"], PresetKind.Apply, Short: "0 Speed IV"),
                 new("Reset EVs", "Every EV → 0", [.. stats.Select(s => $"EV_{s}=0")], PresetKind.Apply),
                 new("Max friendship", "Friendship → 255", ["Friendship=255"], PresetKind.Apply),
-                new("Hyper Train everything", "Hyper Training where legal", ["HyperTrain"], PresetKind.Apply, Countable: false, Short: "Hyper Train all"),
             ];
+            // Hyper Training exists from Sun/Moon on: older games never offer it.
+            if (_session.Generation >= 7)
+                _entries.Add(new("Hyper Train everything", "Hyper Training where legal", ["HyperTrain"], PresetKind.Apply, Countable: false, Short: "Hyper Train all"));
             try
             {
                 foreach (var custom in _store.Read())

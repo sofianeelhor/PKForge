@@ -156,7 +156,7 @@ public sealed class WidgetMenu : IPadHandler
                 break;
             case HomeWidgetTab.Partner:
                 rows.Add(new("partner", new("Partner", _settings.Partner?.Name ?? "None",
-                    "You can also press A on any Pokémon, then Set as widget partner.")));
+                    "You can also press + on any Pokémon, then Set as widget partner.")));
                 rows.Add(size);
                 rows.Add(pin);
                 break;
@@ -416,7 +416,7 @@ public sealed class WidgetMenu : IPadHandler
                 break;
             }
             case "From the Bank":
-                await PadMenu.ShowAsync(_host, "From the Bank", "In the Bank, press A on a Pokémon, then Set as widget partner.", "OK");
+                await PadMenu.ShowAsync(_host, "From the Bank", "In the Bank, press + on a Pokémon, then Set as widget partner.", "OK");
                 break;
             case "No partner":
                 await HomeWidgets.SetPartnerAsync(null);

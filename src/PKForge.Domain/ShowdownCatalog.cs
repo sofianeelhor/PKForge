@@ -25,8 +25,10 @@ public static class ShowdownCatalog
 
     private static readonly Lazy<IReadOnlyDictionary<string, Entry>> Table = new(Load);
 
-    /// <summary>The entry for a look's form, or null when Showdown does not know it.</summary>
-    public static Entry? For(SpriteLook look) => Table.Value.GetValueOrDefault($"{look.Species}-{look.Form}");
+    /// <summary>The entry for a look's form, or null when Showdown does not know it (it has no
+    /// Gigantamax art: PKHeX's is drawn).</summary>
+    public static Entry? For(SpriteLook look) =>
+        look.Traits.Gigantamax ? null : Table.Value.GetValueOrDefault($"{look.Species}-{look.Form}");
 
     /// <summary>Asset path of the static front sprite, or null when Showdown has none for this look.</summary>
     public static string? FrontPath(SpriteLook look)

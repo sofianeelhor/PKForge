@@ -55,6 +55,7 @@ formats (cartridge: trimmed and fit into 256x256 on transparency; logo: trimmed 
 to about 640x340, never upscaled past 2x). One line per file:
 
 - `GameArt/black-pearl-emerald.png`: Black Pearl Emerald cartridge. Source: provided by the maintainer.
+- `GameArt/boundless-black-2.png`: Boundless Black 2 cartridge (Black Kyurem art). Source: provided by the maintainer.
 - `GameArt/crystal-advance-redux.png`: Crystal Advance Redux cartridge. Source: provided by the maintainer.
 - `GameArt/elite-redux.png`: Elite Redux cartridge (title screen). Source: provided by the maintainer.
 - `GameArt/emerald-enhanced.png`: Emerald Enhanced cartridge. Source: provided by the maintainer.
@@ -73,6 +74,7 @@ to about 640x340, never upscaled past 2x). One line per file:
 - `GameArt/rowe.png`: R.O.W.E. cartridge (box art). Source: provided by the maintainer.
 - `GameArt/soul-gold.png`: Soul Gold cartridge (box art). Source: provided by the maintainer.
 - `GameArt/team-rocket-edition.png`: Team Rocket Edition cartridge. Source: provided by the maintainer.
+- `GameLogo/boundless-black-2.png`: Boundless Black 2 logo. Source: provided by the maintainer.
 - `GameLogo/crystal-advance-redux.png`: Crystal Advance Redux logo. Source: provided by the maintainer.
 - `GameLogo/elite-redux.png`: Elite Redux logo. Source: provided by the maintainer.
 - `GameLogo/emerald-enhanced.png`: Emerald Enhanced logo. Source: provided by the maintainer.

@@ -31,6 +31,11 @@ internal static class WriteSafety
     private static Parsed? Parse(ReadOnlyMemory<byte> bytes)
     {
         var decoded = RetroArchSaveContainer.Decode(bytes.Span);
+        if (SaveParser.IsPokemonBoundlessBlack2(decoded))
+        {
+            var session = new BoundlessBlack2.BoundlessBlack2EngineSession(bytes);
+            return new Parsed("Boundless Black 2", () => session.SlotImages().ToList(), null, session.ReadOnlyReason);
+        }
         if (SaveParser.IsPokemonOriginHeartGold(decoded))
         {
             var session = new OriginHeartGold.OriginHeartGoldEngineSession(bytes);

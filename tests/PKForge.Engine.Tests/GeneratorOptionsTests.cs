@@ -11,6 +11,35 @@ namespace PKForge.Engine.Tests;
 /// </summary>
 public sealed class GeneratorOptionsTests
 {
+    // ── The level asked ──
+
+    [Theory]
+    [InlineData(4)]
+    [InlineData(5)]
+    [InlineData(7)]
+    public void LevelFiftyIsMadeAtLevelFifty(int generation)
+    {
+        // Auto-Legality alone reads level 50 as a VGC export and makes it level 100.
+        using var session = new SaveEngine().OpenBlankSession(generation);
+        var legalizer = new LegalizerService();
+        var made = legalizer.Generate(session, 0, 0, new GenerationRequest((int)Species.Garchomp, 50, false, null, null, null, null));
+        Assert.True(made.Success, made.Message);
+        Assert.Equal(50, session.ReadEntity(0, 0).Level);
+        var pasted = legalizer.GenerateFromShowdown(session, 0, 1, "Pikachu\nLevel: 50\n- Thunderbolt");
+        Assert.True(pasted.Success, pasted.Message);
+        Assert.Equal(50, session.ReadEntity(0, 1).Level);
+    }
+
+    [Fact]
+    public void LevelFiftyAPokemonCannotHaveIsMadeAtLevelHundredAndSaidSo()
+    {
+        using var session = new SaveEngine().OpenBlankSession(8);
+        var made = new LegalizerService().Generate(session, 0, 0, new GenerationRequest((int)Species.Zacian, 50, false, null, null, null, null));
+        Assert.True(made.Success, made.Message); // met at 70 in Sword: Auto-Legality's level-100 reading, as before
+        Assert.Equal(100, session.ReadEntity(0, 0).Level);
+        Assert.Contains("so it is level 100", made.Message, StringComparison.Ordinal);
+    }
+
     // ── Gen 8 era: Hisuian forms ──
 
     [Theory]

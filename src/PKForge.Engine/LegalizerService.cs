@@ -24,6 +24,9 @@ public sealed class LegalizerService : ILegalizerService
         // Our AutoMod is source-built against the exact same Core revision, so the
         // NuGet-version mismatch gate does not apply.
         APILegality.EnableDevMode = true;
+        // Auto-Legality reads "Level: 50" as a VGC export and makes the Pokémon level 100: here the
+        // level asked (the wizard's, a random team's band, a pasted set's) is the level made.
+        APILegality.ForceLevel100for50 = false;
     }
 
     public GenerationOutcome Generate(ISaveEngineSession session, int box, int slot, GenerationRequest request)
@@ -32,6 +35,13 @@ public sealed class LegalizerService : ILegalizerService
             return unbound.GenerateInto(box, slot, request);
         if (session is RadicalRed.CfruEngineSession radicalRed)
             return radicalRed.GenerateInto(box, slot, request);
+        if (session is BoundlessBlack2.BoundlessBlack2EngineSession boundless)
+        {
+            using var standIn = StandInFor(boundless, request, out var made, out var refusal);
+            return standIn is null
+                ? new GenerationOutcome(false, refusal)
+                : MadeForBoundless(boundless, [(box, slot)], standIn, s => Generate(s, 0, 0, made), MadeKind.One);
+        }
         if (session is not SaveEngineSession engine)
             return new GenerationOutcome(false, "Pokémon cannot be generated into this save.");
         var text = BuildShowdownText(request, engine.SaveFile.Context);
@@ -57,6 +67,13 @@ public sealed class LegalizerService : ILegalizerService
             return unbound.GenerateFromShowdownText(box, slot, showdownText);
         if (session is RadicalRed.CfruEngineSession radicalRed)
             return radicalRed.GenerateFromShowdownText(box, slot, showdownText);
+        if (session is BoundlessBlack2.BoundlessBlack2EngineSession boundless)
+        {
+            using var standIn = StandInFor(boundless, showdownText, out var refusal);
+            return standIn is null
+                ? new GenerationOutcome(false, refusal)
+                : MadeForBoundless(boundless, [(box, slot)], standIn, s => GenerateFromShowdown(s, 0, 0, showdownText, false, options), MadeKind.One);
+        }
         if (session is not SaveEngineSession engineSession)
             return new GenerationOutcome(false, "Unsupported session type.");
         var save = engineSession.SaveFile;
@@ -80,7 +97,7 @@ public sealed class LegalizerService : ILegalizerService
                     "Generated (HaX): this species is unsupported in this game; no guarantee it works.");
         }
 
-        var result = GenerateLegal(engineSession, set, options, out var evsLowered);
+        var result = GenerateLegal(engineSession, set, options, out var evsLowered, out var levelRaised);
         if (result.Status is not LegalizationResult.Regenerated)
             return new GenerationOutcome(false,
                 result.Status switch
@@ -97,7 +114,8 @@ public sealed class LegalizerService : ILegalizerService
             return new GenerationOutcome(false, placed);
         return new GenerationOutcome(true, (analysis.Valid
             ? save.IsFromTrainer(created) ? "Generated - legal." : "Generated - legal (event OT)."
-            : "Generated (legality imperfect).") + (evsLowered ? EvsLoweredNote : "") + (ivsKept ? IvsKeptNote : ""));
+            : "Generated (legality imperfect).") + (levelRaised ? LevelRaisedNote : "") + (evsLowered ? EvsLoweredNote : "")
+            + (ivsKept ? IvsKeptNote : ""));
     }
 
     /// <summary>
@@ -157,10 +175,13 @@ public sealed class LegalizerService : ILegalizerService
         return template;
     }
 
+    /// <summary>Why a ROM hack's Pokémon can't be legalized: PKHeX doesn't know the hack's rules.</summary>
+    private const string NoLegality = "Legality can't be checked on this ROM hack.";
+
     public GenerationOutcome LegalizeSlot(ISaveEngineSession session, int box, int slot)
     {
         if (session is not SaveEngineSession engineSession)
-            return new GenerationOutcome(false, "Unsupported session type.");
+            return new GenerationOutcome(false, NoLegality);
         var save = engineSession.SaveFile;
 
         // Box -1 is the party: it has its own accessors, and the box path would go out
@@ -326,7 +347,7 @@ public sealed class LegalizerService : ILegalizerService
         Action<int, int>? onProgress = null, CancellationToken cancellationToken = default)
     {
         if (session is not SaveEngineSession engineSession)
-            return new GenerationOutcome(false, "Unsupported session type.");
+            return new GenerationOutcome(false, NoLegality);
         var save = engineSession.SaveFile;
 
         var repaired = 0;
@@ -367,16 +388,31 @@ public sealed class LegalizerService : ILegalizerService
         };
     }
 
-    public GeneratedEntity? GenerateData(ISaveEngineSession session, GenerationRequest request) =>
-        session is SaveEngineSession engine
+    public GeneratedEntity? GenerateData(ISaveEngineSession session, GenerationRequest request)
+    {
+        // Boundless Black 2's import takes what is made for it in an official game (see MadeForBoundless).
+        if (session is BoundlessBlack2.BoundlessBlack2EngineSession boundless)
+        {
+            using var standIn = StandInFor(boundless, request, out var made, out _);
+            return standIn is null ? null : FitForBoundless(standIn, GenerateData(standIn, made));
+        }
+        return session is SaveEngineSession engine
             ? GenerateDataFromShowdown(engine, BuildShowdownText(request, engine.SaveFile.Context), request.AllowUnsupportedSpecies, OptionsFor(request))
             : null;
+    }
 
     public GeneratedEntity? GenerateDataFromShowdown(ISaveEngineSession session, string showdownText,
-        bool allowUnsupportedSpecies = false) =>
-        session is SaveEngineSession engine
+        bool allowUnsupportedSpecies = false)
+    {
+        if (session is BoundlessBlack2.BoundlessBlack2EngineSession boundless)
+        {
+            using var standIn = StandInFor(boundless, showdownText, out _);
+            return standIn is null ? null : FitForBoundless(standIn, GenerateDataFromShowdown(standIn, showdownText));
+        }
+        return session is SaveEngineSession engine
             ? GenerateDataFromShowdown(engine, showdownText, allowUnsupportedSpecies, OptionsFor(null) with { Ivs = GeneratedIvMode.Perfect })
             : null;
+    }
 
     private GeneratedEntity? GenerateDataFromShowdown(SaveEngineSession engineSession, string showdownText,
         bool allowUnsupportedSpecies, GenerationOptions options)
@@ -402,7 +438,7 @@ public sealed class LegalizerService : ILegalizerService
             if (!allowUnsupportedSpecies) return null;
             return BuildGeneratedEntity(BuildUnsupportedMon(save, set));
         }
-        var result = GenerateLegal(target, set, options, out _);
+        var result = GenerateLegal(target, set, options, out _, out _);
         if (result.Status is not LegalizationResult.Regenerated) return null;
 
         var created = ConvertForSave(save, Refine(result.Created, options, out _));
@@ -422,6 +458,8 @@ public sealed class LegalizerService : ILegalizerService
 
     public GenerationOutcome FillSpecies(ISaveEngineSession session, IReadOnlyList<int> species, Action<int, int>? onProgress = null, CancellationToken cancellationToken = default)
     {
+        if (session is BoundlessBlack2.BoundlessBlack2EngineSession boundless)
+            return FillSpecies(boundless, species, onProgress, cancellationToken);
         if (session is not SaveEngineSession engineSession)
             return new GenerationOutcome(false, "Unsupported session type.");
         var save = engineSession.SaveFile;
@@ -451,6 +489,8 @@ public sealed class LegalizerService : ILegalizerService
     /// target generation, then placed into the first empty PC slots.</summary>
     public GenerationOutcome GenerateEggs(ISaveEngineSession session, IReadOnlyList<int> species, EggOptions options, Action<int, int>? onProgress = null, CancellationToken cancellationToken = default)
     {
+        if (session is BoundlessBlack2.BoundlessBlack2EngineSession boundless)
+            return BoundlessEggs(boundless, species, options, onProgress, cancellationToken);
         if (session is not SaveEngineSession engineSession)
             return new GenerationOutcome(false, "Unsupported session type.");
         var save = engineSession.SaveFile;
@@ -498,6 +538,160 @@ public sealed class LegalizerService : ILegalizerService
             : new GenerationOutcome(false, "PKForge could not make any of those species in this game.");
     }
 
+    // ── Boundless Black 2: made in an official game, then brought in ──
+
+    private enum MadeKind { One, Many }
+
+    /// <summary>
+    /// The blank official game a requested Pokémon is made in for Boundless Black 2 (Black 2 first, see
+    /// <c>BoundlessBlack2EngineSession.MakingGames</c>), with the save's trainer, and the request in that
+    /// game's terms (the hack numbers its forms its own way); null with the reason when none can make it.
+    /// </summary>
+    private static SaveEngineSession? StandInFor(BoundlessBlack2.BoundlessBlack2EngineSession hack, GenerationRequest request,
+        out GenerationRequest made, out string refusal)
+    {
+        made = request;
+        refusal = "";
+        var form = hack.PkhexForm(request.Species, request.Form);
+        var name = GameInfo.GetStrings("en").specieslist.ElementAtOrDefault(request.Species) ?? $"#{request.Species}";
+        if (form < 0 || BoundlessBlack2.BoundlessBlack2EngineSession.MakingGameFor(request.Species, form) is not { } game)
+        {
+            refusal = form < 0 && request.Form != 0
+                ? $"PKForge can't make {name} in that form: no official game has it."
+                : $"PKForge can't make {name}: no official game has it.";
+            return null;
+        }
+        made = request with { Form = form };
+        return new SaveEngineSession(hack.StandIn(game), null);
+    }
+
+    /// <summary>The game a pasted set is made in for Boundless Black 2: the first that has its species and form.</summary>
+    private static SaveEngineSession? StandInFor(BoundlessBlack2.BoundlessBlack2EngineSession hack, string text, out string refusal)
+    {
+        refusal = "Could not read the set (no species).";
+        foreach (var game in BoundlessBlack2.BoundlessBlack2EngineSession.MakingGames)
+        {
+            var save = hack.StandIn(game);
+            var set = ParseSet(text, save);
+            if (set.Species == 0) return null;
+            if (set.Species <= save.MaxSpeciesID && save.Personal.IsPresentInGame(set.Species, set.Form))
+                return new SaveEngineSession(save, null);
+            refusal = "No official game has this Pokémon, so PKForge can't make it.";
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// Boundless Black 2 keeps Black 2's record, and Auto-Legality knows the official games' encounters,
+    /// not the hack's: <paramref name="make"/> runs in <paramref name="standIn"/>, and what it made then
+    /// comes into <paramref name="targets"/> in order, as a trade does, with every change the hack makes
+    /// told. Legality is the official game's: the hack's own is never judged.
+    /// </summary>
+    private static GenerationOutcome MadeForBoundless(BoundlessBlack2.BoundlessBlack2EngineSession hack,
+        IReadOnlyList<(int Box, int Slot)> targets, SaveEngineSession standIn, Func<SaveEngineSession, GenerationOutcome> make, MadeKind kind)
+    {
+        if (targets.Count == 0) return new GenerationOutcome(false, "No empty PC slots.");
+        var made = make(standIn);
+        if (!made.Success) return made;
+        var save = standIn.SaveFile;
+        var adjustments = new List<string>();
+        var refused = new List<string>();
+        var placed = 0;
+        for (var box = 0; box < save.BoxCount && placed < targets.Count; box++)
+        for (var slot = 0; slot < save.BoxSlotCount && placed < targets.Count; slot++)
+        {
+            var pk = save.GetBoxSlotAtIndex(box, slot);
+            if (pk.Species == 0) continue;
+            if (hack.Receive(targets[placed].Box, targets[placed].Slot, pk, adjustments) is { } why) refused.Add(why);
+            else placed++;
+        }
+        var told = adjustments.Count == 0 ? "" : " " + string.Join(" ", adjustments.Distinct());
+        if (kind == MadeKind.One)
+            return placed == 1
+                ? new GenerationOutcome(true, $"Generated: legal in {GameName(save)}." + (made.Message.Contains(IvsKeptNote, StringComparison.Ordinal) ? IvsKeptNote : "") + told)
+                : new GenerationOutcome(false, refused.FirstOrDefault() ?? "No legal combination found for this request in this game.");
+        var full = placed == targets.Count && placed > 0 ? " Storage is now full." : "";
+        var left = refused.Count == 0 ? "" : $" {refused.Count} could not come into Boundless Black 2: {string.Join(" ", refused.Distinct())}";
+        return placed > 0
+            ? new GenerationOutcome(true, $"Generated {placed} Pokémon into empty slots.{full}{left}")
+            : new GenerationOutcome(false, left.Length > 0 ? left.Trim() : "PKForge could not make any of those species in this game.");
+    }
+
+    /// <summary>Made bytes the hack's import takes: the moves and the item it lacks left out (see
+    /// <c>BoundlessBlack2Entity.FitMade</c>); null when nothing was made or no move is left.</summary>
+    private GeneratedEntity? FitForBoundless(SaveEngineSession standIn, GeneratedEntity? made)
+    {
+        if (made is null || EntityFormat.GetFromBytes(made.Data.ToArray(), standIn.SaveFile.Context) is not { } pk) return null;
+        return BoundlessBlack2.BoundlessBlack2Entity.FitMade(pk, [], out _) is { } fitted ? BuildGeneratedEntity(fitted) : null;
+    }
+
+    /// <summary>
+    /// Eggs for Boundless Black 2, one per line: its first stage made as the wizard makes one, then turned
+    /// into an egg by the hack's own tables (see <c>BoundlessBlack2EngineSession.MakeEgg</c>), in a Poké
+    /// Ball as a Black 2 egg hatches. Every species the hack has can come as an egg this way, the newer
+    /// ones too.
+    /// </summary>
+    private GenerationOutcome BoundlessEggs(BoundlessBlack2.BoundlessBlack2EngineSession hack, IReadOnlyList<int> species,
+        EggOptions options, Action<int, int>? onProgress, CancellationToken cancellationToken)
+    {
+        var free = new Queue<(int Box, int Slot)>(hack.EmptyBoxSlots());
+        var lines = new HashSet<(int, int)>();
+        var placed = 0;
+        for (var i = 0; i < species.Count; i++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (hack.EggLineOf(species[i]) is not { } line || !lines.Add(line)) continue;
+            if (!free.TryPeek(out var slot))
+                return placed > 0
+                    ? new GenerationOutcome(true, $"Generated {placed} eggs; storage is now full.")
+                    : new GenerationOutcome(false, "No empty PC slots.");
+            var request = new GenerationRequest(line.Species, null, options.Shiny, null, null, null, null, line.Form,
+                Ivs: options.MaxIv ? GeneratedIvMode.Perfect : GeneratedIvMode.Random);
+            if (Generate(hack, slot.Box, slot.Slot, request).Success)
+            {
+                if (EggService.MakeEgg(hack, slot.Box, slot.Slot).Success)
+                {
+                    hack.ApplyEdit(slot.Box, slot.Slot, new EntityEdit(Ball: (int)Ball.Poke));
+                    free.Dequeue();
+                    placed++;
+                }
+                else
+                {
+                    hack.ReleaseSlot(slot.Box, slot.Slot);
+                }
+            }
+            onProgress?.Invoke(i + 1, species.Count);
+        }
+        return placed > 0
+            ? new GenerationOutcome(true, $"Generated {placed} eggs into empty slots.")
+            : new GenerationOutcome(false, "PKForge could not make any of those species in this game.");
+    }
+
+    /// <summary>The species one by one into the save's first empty box slots, each made as the wizard makes one.</summary>
+    private GenerationOutcome FillSpecies(BoundlessBlack2.BoundlessBlack2EngineSession hack, IReadOnlyList<int> species,
+        Action<int, int>? onProgress, CancellationToken cancellationToken)
+    {
+        var free = new Queue<(int Box, int Slot)>(hack.EmptyBoxSlots());
+        var placed = 0;
+        foreach (var id in species)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!free.TryPeek(out var slot))
+                return placed > 0
+                    ? new GenerationOutcome(true, $"Generated {placed}; storage is now full.")
+                    : new GenerationOutcome(false, "No empty PC slots.");
+            if (Generate(hack, slot.Box, slot.Slot, new GenerationRequest(id, null, false, null, null, null, null)).Success)
+            {
+                free.Dequeue();
+                placed++;
+            }
+            onProgress?.Invoke(placed, species.Count);
+        }
+        return placed > 0
+            ? new GenerationOutcome(true, $"Generated {placed} Pokémon into empty slots.")
+            : new GenerationOutcome(false, "PKForge could not make any of those species in this game.");
+    }
+
     private static (int Box, int Slot)? FindEmptySlot(SaveFile save)
     {
         for (var box = 0; box < save.BoxCount; box++)
@@ -514,10 +708,10 @@ public sealed class LegalizerService : ILegalizerService
     /// vitamins give, 100 per stat. <paramref name="evsLowered"/> tells the caller to say so.
     /// </summary>
     private APILegality.AsyncLegalizationResult GenerateLegal(SaveEngineSession session, ShowdownSet set, GenerationOptions options,
-        out bool evsLowered)
+        out bool evsLowered, out bool levelRaised)
     {
         evsLowered = false;
-        var result = GenerateLegal(session, set, options);
+        var result = AtLevelAsked(session, set, options, out levelRaised);
         if (result.Status is LegalizationResult.Regenerated || session.SaveFile.Generation is not (3 or 4)
             || !set.EVs.Any(ev => ev > EffortValues.MaxVitamins34))
             return result;
@@ -525,16 +719,46 @@ public sealed class LegalizerService : ILegalizerService
         var requested = set.EVs.ToArray();
         for (var i = 0; i < set.EVs.Length; i++)
             set.EVs[i] = Math.Min(set.EVs[i], EffortValues.MaxVitamins34);
-        var capped = GenerateLegal(session, set, options);
+        var capped = AtLevelAsked(session, set, options, out var cappedRaised);
         if (capped.Status is LegalizationResult.Regenerated)
         {
-            evsLowered = true;
+            (evsLowered, levelRaised) = (true, cappedRaised);
             return capped;
         }
         requested.CopyTo(set.EVs, 0);
         return result;
     }
 
+    /// <summary>
+    /// The level asked is the level made (see the constructor). Level 50 is the one exception kept
+    /// from before: when no encounter of the game allows it (Zacian is met at 70, Solgaleo at 55),
+    /// Auto-Legality's own reading of it, level 100, makes the Pokémon rather than nothing.
+    /// </summary>
+    private APILegality.AsyncLegalizationResult AtLevelAsked(SaveEngineSession session, ShowdownSet set, GenerationOptions options,
+        out bool levelRaised)
+    {
+        levelRaised = false;
+        var result = GenerateLegal(session, set, options);
+        if (result.Status is not LegalizationResult.Failed || set.Level != 50)
+            return result;
+        lock (TrainerGenerationLock)
+        {
+            APILegality.ForceLevel100for50 = true;
+            try
+            {
+                var raised = GenerateLegal(session, set, options);
+                if (raised.Status is not LegalizationResult.Regenerated) return result;
+                levelRaised = true;
+                return raised;
+            }
+            finally
+            {
+                APILegality.ForceLevel100for50 = false;
+            }
+        }
+    }
+
+    private const string LevelRaisedNote = " No encounter in this game allows level 50, so it is level 100.";
     private const string EvsLoweredNote = " EVs lowered to 100 per stat: a Pokémon this new can only have vitamin EVs in Gen 3/4.";
     private const string IvsKeptNote = " Its IVs stay as its encounter sets them.";
 
@@ -686,26 +910,53 @@ public sealed class LegalizerService : ILegalizerService
 
     public GenerationOutcome FillLivingDex(ISaveEngineSession session, byte[] compressedBundle, Action<int, int>? onProgress = null, CancellationToken cancellationToken = default)
     {
-        if (session is not SaveEngineSession engineSession)
+        // Boundless Black 2 takes Black 2's living dex the way it takes a trade.
+        if (session is not (SaveEngineSession or BoundlessBlack2.BoundlessBlack2EngineSession))
             return new GenerationOutcome(false, "Unsupported session type.");
         if (compressedBundle is not { Length: > 0 })
             return new GenerationOutcome(false, "No living dex bundle for this game - nothing written.");
 
-        var save = engineSession.SaveFile;
-        var capacity = save.BoxCount * save.BoxSlotCount;
+        var capacity = session is SaveEngineSession engineSession
+            ? engineSession.SaveFile.BoxCount * engineSession.SaveFile.BoxSlotCount
+            : session.Snapshot.Slots.Count(slot => slot.Box >= 0);
         int placed;
         try
         {
-            placed = engineSession.PlaceLivingDex(compressedBundle);
+            placed = session.PlaceLivingDex(compressedBundle);
         }
         catch (Exception error) when (error is InvalidOperationException or InvalidDataException or EndOfStreamException)
         {
             return new GenerationOutcome(false, error.Message);
         }
+        // The hack has the newer species too: they follow Black 2's.
+        if (placed > 0 && session is BoundlessBlack2.BoundlessBlack2EngineSession boundless)
+            placed += NewerForBoundless(boundless, placed, onProgress, cancellationToken);
         onProgress?.Invoke(placed, capacity);
         return placed == 0
             ? new GenerationOutcome(false, "The bundle held no compatible Pokémon; nothing was written.")
             : new GenerationOutcome(true, $"Living dex: {placed} Pokémon placed.");
+    }
+
+    /// <summary>
+    /// Boundless Black 2's species past Black 2's (national 650 on), in national order in the box slots
+    /// after Black 2's living dex, each made as the wizard makes one, over what those slots held; how many
+    /// were placed.
+    /// </summary>
+    private int NewerForBoundless(BoundlessBlack2.BoundlessBlack2EngineSession hack, int from, Action<int, int>? onProgress, CancellationToken cancellationToken)
+    {
+        var slots = hack.Snapshot.Slots.Where(s => s.Box >= 0).Select(s => (s.Box, s.Slot)).Order().Skip(from).ToList();
+        var data = BoundlessBlack2.BoundlessBlack2Data.Instance;
+        var newer = data.SpeciesIds.Select(data.NationalIdOf).Where(national => national > (int)PKHeX.Core.Species.Genesect).Distinct().Order().ToList();
+        var placed = 0;
+        for (var i = 0; i < newer.Count && placed < slots.Count; i++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var (box, slot) = slots[placed];
+            hack.ReleaseSlot(box, slot);
+            if (Generate(hack, box, slot, new GenerationRequest(newer[i], null, false, null, null, null, null)).Success) placed++;
+            onProgress?.Invoke(from + placed, from + newer.Count);
+        }
+        return placed;
     }
 
     /// <summary>Builds standard Showdown-format text from the wizard's structured request.</summary>

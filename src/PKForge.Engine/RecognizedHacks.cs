@@ -37,6 +37,11 @@ internal static class RecognizedHacks
         if (OriginHeartGold(decoded) && !SaveParser.IsPokemonOriginHeartGold(decoded))
             return new("Origin HeartGold", "neither copy of its save blocks passes its checksum");
 
+        // Likewise a Boundless Black 2 save its engine cannot prove: the hack's table is there, but
+        // no copy passes its checksums, or no hack data seals it.
+        if (BoundlessBlack2.BoundlessBlack2Format.CarriesTable(decoded) && !SaveParser.IsPokemonBoundlessBlack2(decoded))
+            return new("Boundless Black 2", "neither copy of its save passes its checksums, or its hack data is missing");
+
         if (decoded.Length < GbaSize)
             return null;
         var payload = SramPadding.Trim(decoded.ToArray());

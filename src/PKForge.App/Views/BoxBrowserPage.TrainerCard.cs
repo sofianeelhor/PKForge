@@ -115,9 +115,9 @@ public sealed partial class BoxBrowserPage
             };
             if (stats.SupportsPlayTime)
                 lines.Add(new("Play time", $"{stats.PlayTimeHours}:{stats.PlayTimeMinutes:00}", "Hours and minutes, like 12:30.", () => EditPlayTimeAsync(stats)));
-            // The card's extras (badges, rival, dates) are read from PKHeX's own save; a ROM hack's
-            // session has none of that, and its card keeps the lines above.
-            _details = _session is Engine.SaveEngineSession ? Engine.TrainerCardService.Get(_session) : null;
+            // The card's extras (badges, rival, dates) are read from PKHeX's own save, and Boundless
+            // Black 2's badges from Black 2's byte; another ROM hack's card keeps the lines above.
+            _details = Engine.TrainerCardService.IsSupported(_session) ? Engine.TrainerCardService.Get(_session) : null;
             if (_details is { } details)
             {
                 if (details.SupportsBadges && details.Badges.Count > 0)

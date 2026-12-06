@@ -67,6 +67,8 @@ public sealed class DetectionMatrixTests
         { "romhacks/emerald-seaglass.sav", SaveFormat.Expansion, "pokeemerald-expansion", "Mia", "1:13:45" },
         { "romhacks/emerald-enhanced.sav", SaveFormat.Expansion, "Emerald Enhanced", "Mia", "1:23:21" },
         { "romhacks/perfect-emerald.sav", SaveFormat.Expansion, "Perfect Emerald", "Mia", "0:01:10" },
+        // Issue #98: Boundless Black 2 v1.0.9 (NDS, 1 MB, melonDS).
+        { "romhacks/boundless-black-2-issue98.sav", SaveFormat.BoundlessBlack2, "Boundless Black 2", "Elliot", "3:24:05" },
     };
 
     private const string Batch = "romhacks/batch-2026-11-12/";
@@ -197,6 +199,7 @@ public sealed class DetectionMatrixTests
     {
         var decoded = RetroArchSaveContainer.Decode(bytes);
         var claims = new List<SaveFormat>();
+        if (SaveParser.IsPokemonBoundlessBlack2(decoded)) claims.Add(SaveFormat.BoundlessBlack2);
         if (SaveParser.IsPokemonOriginHeartGold(decoded)) claims.Add(SaveFormat.OriginHeartGold);
         if (SaveParser.IsPokemonUnbound(decoded)) claims.Add(SaveFormat.Unbound);
         if (SaveParser.IsPokemonGsChronicles(decoded)) claims.Add(SaveFormat.GsChronicles);
@@ -247,6 +250,7 @@ public sealed class DetectionMatrixTests
     private static IEnumerable<(string File, SaveFormat? Route)> GbaSamples() =>
         Matrix.Select(row => ((string)row[0], (SaveFormat?)row[1]))
             .Where(row => row.Item1.StartsWith("romhacks/", StringComparison.Ordinal) || row.Item1.Contains("/retroarch/") || row.Item1.StartsWith("issues/", StringComparison.Ordinal))
+            .Where(row => row.Item2 is not SaveFormat.BoundlessBlack2) // a DS save: none of the GBA variants apply
             .Concat(BatchMatrix.Select(row => ((string)row[0], (SaveFormat?)row[1])).Where(row => row.Item2 is not null and not SaveFormat.OriginHeartGold));
 
     /// <summary>The outcome the safety contract allows for a variant of a save whose real game is

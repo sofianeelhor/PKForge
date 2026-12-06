@@ -47,6 +47,18 @@ public sealed class StorageToolsMenuTests
     }
 
     [Fact]
+    public void A_save_without_legality_or_encounters_hides_what_needs_them()
+    {
+        var tools = StorageToolsMenu.Build(new StorageToolsCapabilities(BoxTools: true, CreateMon: true, BatchEdit: true, Legality: false, Encounters: false))
+            .SelectMany(g => g.Rows).Select(r => r.Entry).ToList();
+        Assert.DoesNotContain(StorageTool.LegalityCheck, tools);
+        Assert.DoesNotContain(StorageTool.AuditReport, tools);
+        Assert.DoesNotContain(StorageTool.HowToGet, tools);
+        Assert.Contains(StorageTool.NuzlockeReport, tools);
+        Assert.Contains(StorageTool.FindItem, tools);
+    }
+
+    [Fact]
     public void Every_tool_has_its_own_icon()
     {
         var icons = StorageToolsMenu.Build(new StorageToolsCapabilities(true, true, true, Battle: true))

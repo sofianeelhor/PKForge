@@ -83,8 +83,12 @@ public sealed class TransferPreviewService
             var updated = source == SoulGold.SoulGoldEntity.Format && own && scratch.ExportSlot(box, landed).Data.Length != entityBytes.Length;
             if (own && source == Expansion.ExpansionEntity.StandardFormat && Expansion.ExpansionEntity.HomeWarning(entityBytes) is { } warning)
                 adjustments.Add(warning);
+            // A hack that fits other games' Pokémon to its own record says what it changes.
+            var fitted = !own && HackEntity.TakesArrivals(scratch.Snapshot.Format);
             if (crosses)
                 CfruEntity.Arrive(entityBytes, source!, target!, out _, adjustments);
+            else if (fitted)
+                HackEntity.Arrival(entityBytes, format, scratch.Snapshot.Format, adjustments);
             else if (!own && EntityBytes.Parse(entityBytes, format) is { } incoming)
             {
                 if (source is not null) adjustments.AddRange(HackEntity.ViewNotes(entityBytes, source));
@@ -97,6 +101,8 @@ public sealed class TransferPreviewService
                     ? "It goes back into its own game exactly as it was stored."
                     : crosses
                     ? "It crosses with everything it has. Only its met place becomes an in-game trade."
+                    : fitted
+                    ? adjustments.Count == 0 ? "It arrives with everything it has." : "Everything else arrives as it is."
                     : "Conversion details are not available for this game's engine; the transfer itself is unchanged."],
                 TransferLegality.Unknown,
                 ["PKForge can't check legality in this game."], adjustments);

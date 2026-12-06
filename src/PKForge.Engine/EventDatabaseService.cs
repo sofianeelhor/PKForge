@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using PKForge.Domain;
+using PKForge.Engine.BoundlessBlack2;
 using PKHeX.Core;
 
 namespace PKForge.Engine;
@@ -54,11 +55,11 @@ public sealed class EventDatabaseService : IEventDatabaseService
 
     public IReadOnlyList<EventGift> GetGifts(ISaveEngineSession session)
     {
-        if (session is not SaveEngineSession engineSession) return [];
+        if (GiftSave(session) is not { } save) return [];
         var strings = GameInfo.Strings;
         var result = new List<EventGift>();
         var seen = new Dictionary<string, int>(StringComparer.Ordinal); // content key → index in result
-        var raw = GetRawGifts(engineSession.SaveFile);
+        var raw = GetRawGifts(save);
         for (var index = 0; index < raw.Count; index++)
         {
             var gift = raw[index];
@@ -171,13 +172,28 @@ public sealed class EventDatabaseService : IEventDatabaseService
         return items;
     }
 
-    public EventGiftSaveProfile? GetSaveProfile(ISaveEngineSession session) =>
-        session is SaveEngineSession engineSession
-            ? new EventGiftSaveProfile(
-                engineSession.SaveFile.Generation,
-                engineSession.SaveFile.Language,
-                engineSession.GameNames.Count > 0 ? engineSession.GameNames[0] : engineSession.SaveFile.Version.ToString())
-            : null;
+    public EventGiftSaveProfile? GetSaveProfile(ISaveEngineSession session) => session switch
+    {
+        SaveEngineSession engineSession => new EventGiftSaveProfile(
+            engineSession.SaveFile.Generation,
+            engineSession.SaveFile.Language,
+            engineSession.GameNames.Count > 0 ? engineSession.GameNames[0] : engineSession.SaveFile.Version.ToString()),
+        BoundlessBlack2EngineSession boundless when boundless.StandIn(GameVersion.B2) is var standIn =>
+            new EventGiftSaveProfile(standIn.Generation, standIn.Language, BoundlessBlack2EngineSession.GameName),
+        _ => null,
+    };
+
+    /// <summary>
+    /// The save a card is made for. A Boundless Black 2 save gets Black 2's cards, made with its
+    /// trainer on a blank Black 2 (<see cref="BoundlessBlack2EngineSession.StandIn"/>), then brought
+    /// in the way a Pokémon from Black 2 comes.
+    /// </summary>
+    private static SaveFile? GiftSave(ISaveEngineSession session) => session switch
+    {
+        SaveEngineSession engineSession => engineSession.SaveFile,
+        BoundlessBlack2EngineSession boundless => boundless.StandIn(GameVersion.B2),
+        _ => null,
+    };
 
     /// <summary>The card's language restriction, the way distributions expressed it: gen 5
     /// PGFs and gen 6/7 wonder cards carry a RestrictLanguage byte (0 = every language).
@@ -229,9 +245,8 @@ public sealed class EventDatabaseService : IEventDatabaseService
 
     public GenerationOutcome Receive(ISaveEngineSession session, int giftId, int box, int slot)
     {
-        if (session is not SaveEngineSession engineSession)
+        if (GiftSave(session) is not { } save)
             return new GenerationOutcome(false, "Unsupported session type.");
-        var save = engineSession.SaveFile;
 
         var gifts = GetRawGifts(save);
         if (giftId < 0 || giftId >= gifts.Count)
@@ -242,20 +257,35 @@ public sealed class EventDatabaseService : IEventDatabaseService
         if (created.Species == 0)
             return new GenerationOutcome(false, "This gift could not be converted for your save.");
 
+        const string Welcome = "Here's your gift. Take good care of it!";
+        if (session is BoundlessBlack2EngineSession boundless)
+        {
+            var notes = new List<string>();
+            return boundless.Receive(box, slot, created, notes) is { } refusal
+                ? new GenerationOutcome(false, refusal)
+                : new GenerationOutcome(true, string.Join(" ", [Welcome, .. notes]));
+        }
         save.SetBoxSlotAtIndex(created, box, slot, NewcomerImport.For(save, created));
-        return new GenerationOutcome(true, "Here's your gift. Take good care of it!");
+        return new GenerationOutcome(true, Welcome);
     }
 
     public GenerationOutcome ReceiveItems(ISaveEngineSession session, int giftId)
     {
-        if (session is not SaveEngineSession engineSession)
+        if (GiftSave(session) is not { } save)
             return new GenerationOutcome(false, "Unsupported session type.");
-        var save = engineSession.SaveFile;
         var gifts = GetRawGifts(save);
         if (giftId < 0 || giftId >= gifts.Count || gifts[giftId] is not { IsItem: true } gift)
             return new GenerationOutcome(false, "Unknown item gift.");
 
         var items = ItemsOf(gift, GameInfo.Strings);
+        if (session is BoundlessBlack2EngineSession boundless)
+        {
+            var given = items.Where(item => boundless.GiveItem(item.ItemId, item.Quantity))
+                .Select(item => item.Quantity > 1 ? $"{item.Name} ×{item.Quantity}" : item.Name).ToList();
+            return given.Count == 0
+                ? new GenerationOutcome(false, "This game's bag has no room for these items.")
+                : new GenerationOutcome(true, $"Received {string.Join(", ", given)}. Check your bag!");
+        }
         try
         {
             var bag = save.Inventory;
@@ -286,16 +316,15 @@ public sealed class EventDatabaseService : IEventDatabaseService
 
     public SlotExport? ExportCard(ISaveEngineSession session, int giftId)
     {
-        if (session is not SaveEngineSession engineSession) return null;
-        var gifts = GetRawGifts(engineSession.SaveFile);
+        if (GiftSave(session) is not { } save) return null;
+        var gifts = GetRawGifts(save);
         if (giftId < 0 || giftId >= gifts.Count || gifts[giftId] is not DataMysteryGift gift) return null;
         return new SlotExport(gift.Write().ToArray(), SafeName($"{gift.CardID:0000} {gift.CardTitle}") + "." + gift.Extension);
     }
 
     public SlotExport? ExportEntity(ISaveEngineSession session, int giftId)
     {
-        if (session is not SaveEngineSession engineSession) return null;
-        var save = engineSession.SaveFile;
+        if (GiftSave(session) is not { } save) return null;
         var gifts = GetRawGifts(save);
         if (giftId < 0 || giftId >= gifts.Count || !gifts[giftId].IsEntity) return null;
         var created = gifts[giftId].ConvertToPKM(save);

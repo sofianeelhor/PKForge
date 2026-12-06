@@ -31,6 +31,8 @@ public sealed class EvolutionService : IEvolutionService
     public EvolutionPlan Plan(ISaveEngineSession session, int box, int slot, bool hax)
     {
         ArgumentNullException.ThrowIfNull(session);
+        if (session is BoundlessBlack2.BoundlessBlack2EngineSession boundless)
+            return boundless.PlanEvolution(box, slot, hax);
         if (session is not SaveEngineSession engine)
             return Empty(session.ReadEntity(box, slot), "Evolving is not available for this game yet.");
 
@@ -53,6 +55,8 @@ public sealed class EvolutionService : IEvolutionService
     {
         ArgumentNullException.ThrowIfNull(session);
         ArgumentNullException.ThrowIfNull(request);
+        if (session is BoundlessBlack2.BoundlessBlack2EngineSession boundless)
+            return boundless.Evolve(box, slot, request);
         if (session is not SaveEngineSession engine)
             return new GenerationOutcome(false, "Evolving is not available for this game yet.");
         var sav = engine.SaveFile;

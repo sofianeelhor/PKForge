@@ -94,7 +94,7 @@ public static class AwardsEditor
             var items = new List<PickItem>();
             if (ribbons.Any(r => !r.IsReadOnly && r.Value != 0))
                 items.Add(new PickItem(RemoveAllId, "Remove all ribbons", null,
-                    "An event Pokémon keeps its own ribbon."));
+                    session.SupportsLegalityAnalysis ? "An event Pokémon keeps its own ribbon." : null));
             // A read-only entry is a total the game works out from other ribbons (Gen 3's
             // memory counts): shown for information, never offered as editable.
             items.AddRange(ribbons.Select((r, i) => new PickItem(i,
@@ -115,7 +115,7 @@ public static class AwardsEditor
             if (picked.Id == RemoveAllId)
             {
                 if (!await PadMenu.ConfirmAsync(host, "Remove all ribbons?",
-                        "An event Pokémon keeps its own ribbon.", "Remove all"))
+                        session.SupportsLegalityAnalysis ? "An event Pokémon keeps its own ribbon." : null, "Remove all"))
                     continue;
                 if (TryEdit(() => session.RemoveAllRibbons(box, slot), out var removed, out var refusal))
                 {

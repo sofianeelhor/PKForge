@@ -11,6 +11,7 @@ namespace PKForge.Engine.Tests;
 /// set application (identity kept, only legal changes), Showdown text for "Make this set",
 /// the outspeed write and Team check.
 /// </summary>
+[Collection(nameof(LegalityEraCollection))] // a pasted set is read in PKHeX's process-wide RecentTrainerCache context
 public sealed class StrategyEngineTests
 {
     private static readonly LegalizerService Legalizer = new();

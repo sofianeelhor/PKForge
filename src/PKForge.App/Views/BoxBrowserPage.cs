@@ -712,14 +712,16 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
         }
         while (_sessionsFor() is { } session)
         {
-            // Box-level bulk tools run on the stock engine only: romhack sessions refuse
-            // sort/batch ops, so their entries are hidden instead of failing mid-flow.
+            // A tool the session can't run (bulk box tools on most ROM hacks, legality and
+            // encounters on every one) is hidden instead of failing mid-flow.
             var groups = StorageToolsMenu.Build(new StorageToolsCapabilities(
                 BoxTools: session.SupportsBoxTools,
                 CreateMon: Guard.Allows(SaveAction.CreateMon),
                 BatchEdit: Guard.Allows(SaveAction.BatchEdit),
                 LivingDex: session.LivingDexBundle is not null,
-                Battle: PKForge.Engine.StrategyService.GameOf(session) is not null));
+                Battle: PKForge.Engine.StrategyService.GameOf(session) is not null,
+                Legality: session.SupportsLegalityAnalysis,
+                Encounters: session is PKForge.Engine.SaveEngineSession));
             var shelves = groups.Select(g => new HubShelf(g.Title, [.. g.Rows.Select(r => new HubTile(r.Title, r.Detail, r.Icon, r.Short))])).ToList();
             var (opened, tab, row) = await ToolHubScreen.ShowAsync(_hostGrid, shelves, () => BoxCardOf(session), _toolsTab, _toolsRow);
             (_toolsTab, _toolsRow) = (tab, row);
@@ -1421,7 +1423,7 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
             await _viewModel.RunMutationAsync(s =>
             {
                 outcome = ((ILegalizerService)IPlatformApplication.Current!.Services.GetRequiredService(typeof(ILegalizerService)))
-                    .FillLivingDex(s, bundle);
+                    .FillLivingDex(s, bundle, (done, total) => overlay.Report(done, total));
                 return outcome;
             }, Math.Max(0, _viewModel.SelectedSlot), action: SaveAction.CreateMon);
             _viewModel.RefreshAllSlots();
@@ -1463,64 +1465,37 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
             return;
         }
 
+        const string Reroll = "Reroll nature (keeps shiny)";
         var data = IPlatformApplication.Current!.Services.GetRequiredService<IGameDataService>();
-        var current = rng;
-        var stack = new VerticalStackLayout
+        string[] options = Guard.CanEditMon ? [Reroll, "Close"] : ["Close"];
+        while (true)
         {
-            Spacing = 8,
-            Children =
-            {
-                Kit.HeaderBar("RNG / IVs"),
-                new Label { Text = $"PID      {current.Pid:X8}", FontFamily = DsChrome.PixelFont, FontSize = 14, TextColor = UiTokens.Ink0 },
-                new Label { Text = current.EncryptionConstant is { } ec ? $"EC       {ec:X8}" : "EC       (not in this generation)", FontFamily = DsChrome.PixelFont, FontSize = 14, TextColor = UiTokens.Ink0 },
-                new Label { Text = $"IVs      {string.Join("/", current.IVs)}", FontFamily = DsChrome.PixelFont, FontSize = 14, TextColor = UiTokens.Ink0 },
-                new Label { Text = $"Nature   {data.NatureNames[Math.Clamp(current.Nature, 0, data.NatureNames.Count - 1)]}", FontFamily = DsChrome.PixelFont, FontSize = 14, TextColor = UiTokens.Ink0 },
-                new Label { Text = $"Shiny    {(current.Shiny ? "YES" : "NO")}", FontFamily = DsChrome.PixelFont, FontSize = 14, TextColor = current.Shiny ? UiTokens.Gold : UiTokens.Ink0 },
-            },
-        };
-        var window = Kit.OverlayWindow(_hostGrid, stack);
+            var message = string.Join('\n',
+                $"PID: {rng.Pid:X8}",
+                rng.EncryptionConstant is { } ec ? $"EC: {ec:X8}" : "EC: not in this generation",
+                $"IVs: {string.Join("/", rng.IVs)}",
+                $"Nature: {data.NatureNames[Math.Clamp(rng.Nature, 0, data.NatureNames.Count - 1)]}",
+                $"Shiny: {(rng.Shiny ? "Yes" : "No")}");
+            // A nature reroll edits the mon, so Hardcore mode hides the affordance and leaves
+            // the read-out (PID, EC, IVs) alone - viewing stays, editing does not.
+            if (HardcoreMode.IsOn) message += "\n" + HardcoreMode.StatusLine;
+            if (await PadMenu.ShowAsync(_hostGrid, "RNG / IVs", message, options) != Reroll) return;
 
-        var reroll = Kit.Capsule("Reroll nature (keeps shiny)", UiTokens.Green);
-        // A nature reroll edits the mon, so Hardcore mode hides the affordance and leaves
-        // the read-out (PID, EC, IVs) alone - viewing stays, editing does not.
-        reroll.IsVisible = Guard.CanEditMon;
-        var close = Kit.Capsule("Close", UiTokens.Ink1);
-        if (HardcoreMode.IsOn)
-            stack.Children.Add(new Label
-            {
-                Text = HardcoreMode.StatusLine,
-                FontFamily = DsChrome.PixelFont,
-                FontSize = UiTokens.TextSmall,
-                TextColor = UiTokens.Bad,
-            });
-        stack.Children.Add(reroll);
-        stack.Children.Add(close);
-
-        var done = new TaskCompletionSource();
-        var overlay = Kit.AttachOverlay(_hostGrid, window, () => done.TrySetResult());
-        reroll.Clicked += async (_, _) =>
-        {
             // Ids come from the pick itself: an index into a filtered name list skipped Hardy
             // and shifted every choice by one.
-            var session = _sessionsFor();
-            var preview = session is null ? null : NaturePicker.Service?.PreviewSlot(session, box, slot);
-            var picked = await NaturePicker.ShowAsync(overlay, data.NatureNames, current.Nature, preview, "Pick a nature");
-            if (picked is null) return;
+            var preview = NaturePicker.Service?.PreviewSlot(session, box, slot);
+            var picked = await NaturePicker.ShowAsync(_hostGrid, data.NatureNames, rng.Nature, preview, "Pick a nature");
+            if (picked is null) continue;
             var nature = picked.Id;
-            var targetBox = box;
-            var targetSlot = slot;
-            var ok = await _viewModel.RunMutationAsync(s => s.RerollNatureKeepShiny(targetBox, targetSlot, nature)
+            await _viewModel.RunMutationAsync(s => s.RerollNatureKeepShiny(box, slot, nature)
                 ? new GenerationOutcome(true, "Nature rerolled; shiny state kept.")
-                : new GenerationOutcome(false, "Could not find a matching PID. Try again."), targetSlot);
-            if (ok)
-            {
-                current = _sessionsFor()!.GetRngInfo(targetBox, targetSlot);
-                _viewModel.Status = $"PID {current.Pid:X8} · nature {data.NatureNames[Math.Clamp(current.Nature, 0, data.NatureNames.Count - 1)]} · shiny {(current.Shiny ? "YES" : "NO")}";
-            }
+                : new GenerationOutcome(false, "Could not find a matching PID. Try again."), slot);
             _canvas.InvalidateSurface();
-        };
-        close.Clicked += (_, _) => { _hostGrid.Remove(overlay); done.TrySetResult(); };
-        await done.Task;
+            // The reroll wrote the save: the next window reads the slot again.
+            session = _sessionsFor();
+            if (session is null) return;
+            rng = session.GetRngInfo(box, slot);
+        }
     }
 
     /// <summary>First catch per route from met data: the post-run Nuzlocke audit.</summary>
@@ -1535,36 +1510,10 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
             return;
         }
 
-        var rows = new VerticalStackLayout { Spacing = 4 };
-        foreach (var group in report.GroupBy(c => c.Route))
-        {
-            rows.Children.Add(new Label
-            {
-                Text = group.Key,
-                FontFamily = DsChrome.PixelFont,
-                FontSize = UiTokens.TextTitle,
-                TextColor = UiTokens.Ink0,
-                Margin = new Thickness(0, 6, 0, 2),
-            });
-            foreach (var catchRow in group)
-                rows.Children.Add(new Label
-                {
-                    Text = $"   {(catchRow.FirstCatch ? "first" : "dupe")} - {catchRow.Name}{(catchRow.MetDate is { } d ? $" ({d})" : "")}",
-                    FontSize = UiTokens.TextSmall,
-                    TextColor = catchRow.FirstCatch ? UiTokens.Ink0 : UiTokens.Ink1,
-                });
-        }
-
-        var close = Kit.Capsule("Close", UiTokens.Ink1);
-        var content = new VerticalStackLayout
-        {
-            Spacing = 8,
-            Children = { Kit.HeaderBar("Nuzlocke report"), new ScrollView { Content = rows, MaximumHeightRequest = 420 }, close },
-        };
-        var done = new TaskCompletionSource();
-        var overlay = Kit.AttachOverlay(_hostGrid, Kit.OverlayWindow(_hostGrid, content), () => done.TrySetResult());
-        close.Clicked += (_, _) => { _hostGrid.Remove(overlay); done.TrySetResult(); };
-        await done.Task;
+        var lines = report.GroupBy(c => c.Route).SelectMany(route => route
+            .Select(c => $"{(c.FirstCatch ? "first" : "dupe")} - {c.Name}{(c.MetDate is { } d ? $" ({d})" : "")}")
+            .Prepend(PadMenuScene.Heading + route.Key));
+        await PadMenu.ShowAsync(_hostGrid, "Nuzlocke report", string.Join('\n', lines), "Close");
     }
 
     /// <summary>The whole-save legality sweep: off-thread scan behind the walking
@@ -1698,48 +1647,15 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
         var illegal = sweep.Where(r => !r.Valid).ToList();
         _viewModel.Status = clones.Count == 0 && illegal.Count == 0
             ? "Audit: no clones, no impossible values"
-            : $"Audit: {clones.Count} clone groups, {illegal.Count} flagged";
+            : $"Audit: {clones.Count} clone group{(clones.Count == 1 ? "" : "s")}, {illegal.Count} flagged";
 
+        const string Share = "Share report";
         var report = BuildAuditReport(clones, illegal, fingerprints.Count);
-        var rows = new VerticalStackLayout { Spacing = 4 };
-        foreach (var line in report)
-        {
-            var isHeader = line.StartsWith("## ", StringComparison.Ordinal);
-            rows.Children.Add(new Label
-            {
-                Text = isHeader ? line[3..] : line,
-                FontFamily = DsChrome.PixelFont,
-                FontSize = isHeader ? UiTokens.TextTitle : UiTokens.TextSmall,
-                TextColor = isHeader ? UiTokens.Ink0 : UiTokens.Ink1,
-                Margin = isHeader ? new Thickness(0, 6, 0, 2) : new Thickness(0),
-            });
-        }
+        // Closing the share sheet comes back to the report.
+        while (await PadMenu.ShowAsync(_hostGrid, "Audit report", string.Join('\n', report), Share, "Close") == Share)
+            await ShareAuditReportAsync(string.Join(Environment.NewLine, report.Select(Strip)));
 
-        var share = Kit.Capsule("Share report", UiTokens.Cyan);
-        var close = Kit.Capsule("Close", UiTokens.Ink1);
-        var buttons = new HorizontalStackLayout { Spacing = 8, HorizontalOptions = LayoutOptions.Center, Children = { share, close } };
-        var content = new VerticalStackLayout
-        {
-            Spacing = 8,
-            Children = { Kit.HeaderBar("Audit report"), new ScrollView { Content = rows, MaximumHeightRequest = 420 }, buttons },
-        };
-
-        var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        Grid overlayGrid = null!;
-        PadOverlay pad = null!;
-        void Close()
-        {
-            _hostGrid.Remove(overlayGrid);
-            pad?.Dispose();
-            done.TrySetResult();
-        }
-        overlayGrid = Kit.AttachOverlay(_hostGrid, Kit.OverlayWindow(_hostGrid, content), Close);
-        pad = new PadOverlay(Close, Close);
-        close.Clicked += (_, _) => Close();
-        share.Clicked += async (_, _) => await ShareAuditReportAsync(string.Join(Environment.NewLine, report.Select(Strip)));
-        await done.Task;
-
-        static string Strip(string line) => line.StartsWith("## ", StringComparison.Ordinal) ? line[3..] : line;
+        static string Strip(string line) => line.StartsWith(PadMenuScene.Heading, StringComparison.Ordinal) ? line[PadMenuScene.Heading.Length..] : line;
     }
 
     /// <summary>The identity facts the clone grouping runs on, for every occupied slot.</summary>
@@ -1777,7 +1693,7 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
         }
         else
         {
-            lines.Add($"## Clones ({clones.Count} groups)");
+            lines.Add($"{PadMenuScene.Heading}Clones ({clones.Count} group{(clones.Count == 1 ? "" : "s")})");
             foreach (var group in clones)
             {
                 lines.Add($"{group.KeyKind} match ×{group.Members.Count}:");
@@ -1791,7 +1707,7 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
         }
         else
         {
-            lines.Add($"## Impossible values ({illegal.Count})");
+            lines.Add($"{PadMenuScene.Heading}Impossible values ({illegal.Count})");
             foreach (var verdict in illegal)
             {
                 var label = verdict.Box == -1 ? $"Party {verdict.Slot + 1}" : $"B{verdict.Box + 1}-{verdict.Slot + 1}";
@@ -3965,8 +3881,8 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
         var affected = slots?.Length ?? -1;
 
         var confirmed = await PadMenu.ConfirmAsync(_hostGrid, "Apply to every matching Pokémon?",
-            $"{op} · {(affected < 0 ? "party + every box" : $"{affected} slot(s)")}\n" +
-            "Their legality is not checked again.", "Apply");
+            $"{op} · {(affected < 0 ? "party + every box" : $"{affected} slot(s)")}" +
+            (session.SupportsLegalityAnalysis ? "\nTheir legality is not checked again." : ""), "Apply");
         if (!confirmed) return;
 
         var overlay = LoadingOverlay.Show(_hostGrid, "Applying…", "One write for the whole batch.");
@@ -4040,11 +3956,16 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
                 _ => (5, 70),
             };
         }
-        var filters = await PadMenu.ShowAsync(_hostGrid, "Filters", null,
-            "No restrictions", "No legendaries", "No duplicates", "No legendaries, no duplicates");
-        if (filters is null) return;
-        var noLegendaries = filters.Contains("legendary", StringComparison.OrdinalIgnoreCase);
-        var noDuplicates = filters.Contains("duplicate", StringComparison.OrdinalIgnoreCase);
+        (string Label, bool NoLegendaries, bool NoDuplicates)[] filters =
+        [
+            ("No restrictions", false, false),
+            ("No legendaries", true, false),
+            ("No duplicates", false, true),
+            ("No legendaries, no duplicates", true, true),
+        ];
+        var filterChoice = await PadMenu.ShowAsync(_hostGrid, "Filters", null, [.. filters.Select(f => f.Label)]);
+        if (filterChoice is null) return;
+        var (_, noLegendaries, noDuplicates) = filters.First(f => f.Label == filterChoice);
 
         // The game's own pool: only species this game holds. Ids below the save's highest
         // one are not all in it (Sword has no Bulbasaur line without its DLC data), and a
@@ -4739,16 +4660,21 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
             return false;
         }
 
-        // Ribbon legality runs a full PKHeX analysis per Pokémon: keep it off the UI thread.
-        var loading = LoadingOverlay.Show(host, "Ribbon album", "Checking which ribbons this Pokémon can legally earn…");
-        IReadOnlyDictionary<string, int> maxima;
-        try
+        // Ribbon legality runs a full PKHeX analysis per Pokémon: keep it off the UI thread. A save
+        // without legality analysis (a ROM hack) has no obtainable set: every tile stays lit.
+        var judged = session.SupportsLegalityAnalysis;
+        IReadOnlyDictionary<string, int> maxima = new Dictionary<string, int>();
+        if (judged)
         {
-            maxima = await Task.Run(() => session.GetObtainableRibbonMaxima(box, slot));
-        }
-        finally
-        {
-            loading.Close();
+            var loading = LoadingOverlay.Show(host, "Ribbon album", "Checking which ribbons this Pokémon can legally earn…");
+            try
+            {
+                maxima = await Task.Run(() => session.GetObtainableRibbonMaxima(box, slot));
+            }
+            finally
+            {
+                loading.Close();
+            }
         }
 
         var dirty = false;
@@ -4767,7 +4693,7 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
         {
             var owned = entries.Count(e => e.Value != 0);
             var obtainable = entries.Count(e => e.Obtainable);
-            summary.Text = $"{owned} owned · {obtainable} more obtainable · lit = legal for this Pokémon";
+            summary.Text = judged ? $"{owned} owned · {obtainable} more obtainable · lit = legal for this Pokémon" : $"{owned} owned";
         }
 
         var tiles = new FlexLayout
@@ -4828,7 +4754,7 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
                     BackgroundColor = entry.Value != 0 ? UiTokens.AccentMoves : UiTokens.RowStripe,
                     StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = UiTokens.ControlRadius },
                     Content = new VerticalStackLayout { Children = { image, name } },
-                    Opacity = entry.Value != 0 || entry.Obtainable ? 1 : 0.35,
+                    Opacity = entry.Value != 0 || entry.Obtainable || !judged ? 1 : 0.35,
                 };
                 var tap = new TapGestureRecognizer();
                 tap.Tapped += async (_, _) => await ToggleAsync(current);
@@ -4857,7 +4783,8 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
         {
             var index = i;
             var marking = markings[i];
-            var chip = Kit.Capsule(marking.Name, MarkingColor(marking.Value));
+            var chip = Kit.Capsule(marking.Name, UiTokens.Ink1);
+            chip.BackgroundColor = MarkingColor(marking.Value); // a Capsule keeps no accent of its own
             chip.FontSize = UiTokens.TextSmall;
             chip.Padding = new Thickness(8, 4);
             chip.Margin = new Thickness(0, 0, 4, 4);
@@ -4881,6 +4808,7 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
         }
 
         var awardAll = Kit.Capsule("Award all obtainable", UiTokens.Green);
+        awardAll.IsVisible = judged;
         awardAll.Clicked += (_, _) =>
         {
             if (!AwardsEditor.TryEdit(() => session.AwardAllObtainableRibbons(box, slot), out var changed, out var refusal))
@@ -4898,7 +4826,7 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
         removeAll.Clicked += async (_, _) =>
         {
             if (!await PadMenu.ConfirmAsync(host, "Remove all ribbons?",
-                    "An event Pokémon keeps its own ribbon.", "Remove all"))
+                    judged ? "An event Pokémon keeps its own ribbon." : null, "Remove all"))
                 return;
             if (!AwardsEditor.TryEdit(() => session.RemoveAllRibbons(box, slot), out var removed, out var refusal))
             {
@@ -4912,6 +4840,7 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
                 : "Nothing this Pokémon may lose.";
         };
         var close = Kit.Capsule("Done", UiTokens.Ink1);
+        close.Clicked += (_, _) => Close();
 
         var content = new VerticalStackLayout
         {
@@ -4938,7 +4867,7 @@ public sealed partial class BoxBrowserPage : ContentPage, IPadPagingHandler, IPa
     {
         1 => UiTokens.MenuBlue,
         2 => UiTokens.GiftPinkLight,
-        _ => UiTokens.Ink1,
+        _ => UiTokens.ButtonTop,
     };
 
     private void FocusEntry(View row)

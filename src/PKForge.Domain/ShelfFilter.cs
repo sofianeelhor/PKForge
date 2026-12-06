@@ -87,7 +87,7 @@ public static class ShelfFilter
         format is SaveFormat.Unbound or SaveFormat.RadicalRed or SaveFormat.GsChronicles
             or SaveFormat.RechargedYellow or SaveFormat.Quetzal or SaveFormat.SoulGold or SaveFormat.Expansion
             or SaveFormat.OriginHeartGold or SaveFormat.EliteRedux
-            or SaveFormat.FireRedExtended or SaveFormat.CrystalAdvanceRedux;
+            or SaveFormat.FireRedExtended or SaveFormat.CrystalAdvanceRedux or SaveFormat.BoundlessBlack2;
 
     private static string Roman(int n) => n switch
     {

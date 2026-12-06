@@ -323,10 +323,19 @@ internal static class SaveParser
         };
     }
 
-    /// <summary>The ROM-hack route these bytes take, in the documented order (Origin HeartGold, Unbound, GS
+    /// <summary>
+    /// True when the bytes are a Pokémon Boundless Black 2 save: a 1 MB flash image (a DeSmuME footer
+    /// allowed) with the hack's block table at 0x36200, every block CRC of one copy valid, and a
+    /// B2DEXEXT slot whose own hash holds. Black 2 itself saves 512 KB with its table at 0x25F00.
+    /// </summary>
+    internal static bool IsPokemonBoundlessBlack2(ReadOnlySpan<byte> data) =>
+        BoundlessBlack2.BoundlessBlack2Format.LooksLike(data);
+
+    /// <summary>The ROM-hack route these bytes take, in the documented order (Boundless Black 2, Origin HeartGold, Unbound, GS
     /// Chronicles, CFRU, Recharged Yellow, Quetzal, Soul Gold, expansion, Elite Redux, Fire Red Extended / Crystal Advance Redux), or null for stock PKHeX.</summary>
     internal static SaveFormat? HackRoute(ReadOnlySpan<byte> data)
     {
+        if (IsPokemonBoundlessBlack2(data)) return SaveFormat.BoundlessBlack2;
         if (IsPokemonOriginHeartGold(data)) return SaveFormat.OriginHeartGold;
         if (IsPokemonUnbound(data)) return SaveFormat.Unbound;
         if (IsPokemonGsChronicles(data)) return SaveFormat.GsChronicles;

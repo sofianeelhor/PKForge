@@ -43,6 +43,17 @@ public sealed class ShowdownCatalogTests
     public void UnknownFormsHaveNoIconSoPkhexArtIsUsed() =>
         Assert.Null(ShowdownCatalog.IconCell(new SpriteLook(6, 99, false)));
 
+    /// <summary>A Gigantamax Pokémon (a ROM hack's held-item form, a dex's Gigantamax entry) drew as its
+    /// plain form: Showdown has no Gigantamax art, PKHeX has.</summary>
+    [Fact]
+    public void GigantamaxLooksUsePkhexArt()
+    {
+        var look = new SpriteLook(6, 0, false, new SpriteTraits(Gigantamax: true));
+        Assert.Null(ShowdownCatalog.FrontPath(look));
+        Assert.Null(ShowdownCatalog.IconCell(look));
+        Assert.Equal("sprites/b_6-gmax.png", SpriteCatalog.BundledCandidates(look)[0].Path);
+    }
+
     /// <summary>A ROM hack's Pokémon PKForge cannot name looked like an empty slot.</summary>
     [Theory]
     [InlineData(false)]

@@ -15,7 +15,11 @@ public sealed record PadMenuScene(
     int Scroll,
     string Leave,
     // A message longer than the screen is read in pages; this is the one shown.
-    int MessagePage = 0);
+    int MessagePage = 0)
+{
+    /// <summary>Starts a line of the message that names the lines under it, as a report's routes do.</summary>
+    public const string Heading = "## ";
+}
 
 public sealed record PadMenuHits(SKRect Panel, IReadOnlyList<(int Index, SKRect Rect)> Lines, int VisibleRows, SKRect Choose, SKRect Leave,
     int MessagePages = 1, SKRect Message = default);
@@ -94,7 +98,8 @@ public static class PadMenuPaint
         var messageRect = new SKRect(panel.Left + Pad, y, panel.Right - Pad, y + messageHeight);
         foreach (var line in message)
         {
-            Text(c, line, panel.Left + Pad + 6f, y + 18f, body, T.Value, inner - 12f);
+            var heading = line.StartsWith(PadMenuScene.Heading, StringComparison.Ordinal);
+            Text(c, heading ? line[PadMenuScene.Heading.Length..] : line, panel.Left + Pad + 6f, y + 18f, body, heading ? T.Rim : T.Value, inner - 12f);
             y += 40f;
         }
         if (pages > 1)

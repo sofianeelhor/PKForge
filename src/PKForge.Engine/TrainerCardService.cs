@@ -1,4 +1,5 @@
 using PKForge.Domain;
+using PKForge.Engine.BoundlessBlack2;
 using PKHeX.Core;
 
 namespace PKForge.Engine;
@@ -20,14 +21,25 @@ namespace PKForge.Engine;
 public static class TrainerCardService
 {
     /// <summary>
-    /// True for PKHeX-backed saves. A ROM hack session has its own layout: its card shows the
-    /// core fields (<see cref="ISaveEngineSession.GetTrainer"/>, <see cref="ISaveEngineSession.GetTrainerStats"/>)
-    /// and <see cref="Get"/> reports every extra field as unsupported.
+    /// True for PKHeX-backed saves, and Boundless Black 2, whose badges are Black 2's. Another ROM hack
+    /// session has its own layout: its card shows the core fields (<see cref="ISaveEngineSession.GetTrainer"/>,
+    /// <see cref="ISaveEngineSession.GetTrainerStats"/>) and <see cref="Get"/> reports every extra field as unsupported.
     /// </summary>
-    public static bool IsSupported(ISaveEngineSession session) => session is SaveEngineSession;
+    public static bool IsSupported(ISaveEngineSession session) => session is SaveEngineSession or BoundlessBlack2EngineSession;
 
-    public static TrainerCardDetails Get(ISaveEngineSession session) =>
-        session is SaveEngineSession engine ? Read(engine.SaveFile) : None(session.Generation);
+    public static TrainerCardDetails Get(ISaveEngineSession session) => session switch
+    {
+        SaveEngineSession engine => Read(engine.SaveFile),
+        BoundlessBlack2EngineSession boundless => Boundless(boundless),
+        _ => None(session.Generation),
+    };
+
+    /// <summary>Boundless Black 2's card: Black 2's badges; the rest is not read from the hack.</summary>
+    private static TrainerCardDetails Boundless(BoundlessBlack2EngineSession session) => None(5) with
+    {
+        SupportsBadges = true,
+        Badges = [.. Unova2.Select((name, i) => new TrainerBadge(i, name, "Unova", (session.BadgeMask >> i & 1) != 0))],
+    };
 
     /// <summary>The card of a save with no extra field PKForge can read: core fields only.</summary>
     public static TrainerCardDetails None(int generation) => new(generation,
@@ -37,6 +49,14 @@ public static class TrainerCardService
     /// <summary>Applies every non-null field of <paramref name="edit"/>; validates all of them before writing any.</summary>
     public static TrainerCardDetails Apply(ISaveEngineSession session, TrainerCardEdit edit)
     {
+        if (session is BoundlessBlack2EngineSession boundless)
+        {
+            ArgumentNullException.ThrowIfNull(edit);
+            var card = Boundless(boundless);
+            Validate(card, edit);
+            if (edit.Badges is { } owned) boundless.SetBadgeMask(TrainerBadgeBits.ToMask(owned));
+            return Boundless(boundless);
+        }
         var save = Save(session);
         var before = Read(save);
         Validate(before, edit);

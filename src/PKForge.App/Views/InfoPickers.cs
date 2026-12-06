@@ -168,8 +168,8 @@ public static class InfoPickers
     public static List<PickItem> AbilityItems(IGameDataService data, ISaveEngineSession? session, int species, int form)
     {
         var own = session is not null && species > 0
-            ? Info?.GetAbilityChoices(session, species, form) ?? session.GetAbilityChoices(species, form)
-                .Select((id, i) => new AbilityChoice(id, i == 2 ? "Hidden" : $"{i + 1}", DexFacts.Ability(id) ?? "")).ToList()
+            ? Info?.GetAbilityChoices(session, species, form) ?? session.GetAbilitySlots(species, form)
+                .Select(choice => new AbilityChoice(choice.Ability, choice.Slot == 2 ? "Hidden" : $"{choice.Slot + 1}", DexFacts.Ability(choice.Ability) ?? "")).ToList()
             : [];
         var items = own.Select(a => new PickItem(a.Id, NameOf(data.AbilityNames, a.Id), Detail: Blank(a.Effect))
         {

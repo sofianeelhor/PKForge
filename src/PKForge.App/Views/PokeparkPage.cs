@@ -741,7 +741,7 @@ public sealed class PokeparkPage : ContentPage, IPadHandler, IPadStickHandler
                 Reload();
             }
             if (choice?.StartsWith("Auto-fill size", StringComparison.Ordinal) == true) await AutoFillSizeAsync();
-            if (choice == "Invite Pokémon") await PokeparkCardOverlay.ShowDialogueAsync(_host, "Park guide", "In a box or the Bank, press A on a Pokémon, then Send to Poképark.");
+            if (choice == "Invite Pokémon") await PokeparkCardOverlay.ShowDialogueAsync(_host, "Park guide", "In a box or the Bank, press + on a Pokémon, then Send to Poképark.");
             else if (choice == "Empty park" && _scene.Residents.Count > 0 &&
                      await PadMenu.ConfirmAsync(_host, "Empty the park?", $"{_scene.Residents.Count} residents leave. The originals stay in their save or Bank.", "Empty park"))
             {
@@ -809,7 +809,7 @@ public sealed class PokeparkPage : ContentPage, IPadHandler, IPadStickHandler
     }
 
     private void UpdateStatus() => _status.Text = _scene.Residents.Count == 0
-        ? "In a box or the Bank, press A on a Pokémon, then Send to Poképark."
+        ? "In a box or the Bank, press + on a Pokémon, then Send to Poképark."
         : $"{_scene.Region.Name}  ·  {_scene.Residents.Count}/{PokeparkService.MaximumResidents} residents  ·  Today's goals {Goals().Progress.Where((_, i) => Goals().Done(i)).Count()}/{Goals().Goals.Count}  ·  Tap a Pokémon to meet it, hold to pat it";
 
     // Today's three goals, kept until midnight.
@@ -1103,7 +1103,7 @@ public sealed class PokeparkPage : ContentPage, IPadHandler, IPadStickHandler
         {
             if (_scene.Residents.Count == 0)
             {
-                await PokeparkCardOverlay.ShowDialogueAsync(_host, "An empty meadow", "In a box or the Bank, press A on a Pokémon, then Send to Poképark.");
+                await PokeparkCardOverlay.ShowDialogueAsync(_host, "An empty meadow", "In a box or the Bank, press + on a Pokémon, then Send to Poképark.");
                 return;
             }
             var mon = _scene.Residents[_selected];

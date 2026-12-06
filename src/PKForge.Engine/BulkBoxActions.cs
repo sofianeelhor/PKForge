@@ -21,6 +21,9 @@ public static class BulkBoxActions
     public static BulkOutcome SetShiny(ISaveEngineSession session, IReadOnlyList<(int Box, int Slot)> slots, bool shiny,
         bool keepLegal = true, Action<int, int>? onProgress = null, CancellationToken cancellationToken = default)
     {
+        // A ROM hack with its own batch reader: no legality to keep, every one is changed.
+        if (OwnBatch(session))
+            return new BulkOutcome(session.BatchApplySlots(slots, [shiny ? "Shiny=Yes" : "Shiny=No"]), 0, []);
         var (engine, save) = Require(session);
         var changed = 0;
         var notes = new List<string>();
@@ -102,6 +105,7 @@ public static class BulkBoxActions
     /// <summary>Restores HP, status and PP (PKM.Heal) for party members; boxed mons get their PP back.</summary>
     public static BulkOutcome Heal(ISaveEngineSession session, IReadOnlyList<(int Box, int Slot)> slots)
     {
+        if (OwnBatch(session)) return new BulkOutcome(session.BatchApplySlots(slots, ["Heal"]), 0, []);
         var (engine, save) = Require(session);
         var changed = 0;
         foreach (var (box, slot) in slots)
@@ -160,6 +164,9 @@ public static class BulkBoxActions
     {
         if (!notes.Contains(note)) notes.Add(note);
     }
+
+    /// <summary>A ROM hack session that runs batch lines itself (Boundless Black 2): heal and shiny go through it.</summary>
+    public static bool OwnBatch(ISaveEngineSession? session) => session is not null and not SaveEngineSession && session.SupportsBoxTools;
 
     private static (SaveEngineSession Engine, SaveFile Save) Require(ISaveEngineSession session)
     {

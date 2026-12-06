@@ -284,7 +284,6 @@ public sealed class DexEditorPage : IPadPagingHandler
 
         var options = new List<PadOption>
         {
-            new(HowToGet, IconPath: "map"),
             new("Jump to a number", IconPath: "search"),
             new("Search by name", IconPath: "search"),
             new("Mark everything seen", IconPath: "selectall"),
@@ -292,6 +291,7 @@ public sealed class DexEditorPage : IPadPagingHandler
             new("Switch to living dex gaps", IconPath: "storage", Detail: "Create the species missing from your boxes."),
             new("Discard staged changes", IconPath: "clear"),
         };
+        if (HasEncounters) options.Insert(0, new PadOption(HowToGet, IconPath: "map"));
         // Legends: Arceus keeps a research page per species; it is written right away, not staged.
         var researchSpecies = ResearchSpecies();
         if (researchSpecies != 0)
@@ -333,6 +333,9 @@ public sealed class DexEditorPage : IPadPagingHandler
         Invalidate();
     }
 
+    /// <summary>Only the official games' saves carry encounter data; a ROM hack's would show none.</summary>
+    private bool HasEncounters => _session is SaveEngineSession;
+
     private int ResearchSpecies() =>
         CurrentSpecies is { } id && _researchSupported && _researchSpecies.Contains(id) ? id : 0;
 
@@ -340,7 +343,7 @@ public sealed class DexEditorPage : IPadPagingHandler
     private List<string> SheetActions()
     {
         if (CurrentSpecies is null) return [];
-        var list = new List<string> { HowToGet };
+        var list = HasEncounters ? new List<string> { HowToGet } : [];
         if (!_gapsMode && ResearchSpecies() != 0) list.Add(Research);
         list.Add(MoreActions);
         return list;

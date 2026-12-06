@@ -49,8 +49,9 @@ public static class MusicMenu
                         _ => "music",
                     }, Detail: p.Detail)),
                 new($"Add music files ({music.Library.Count})", IconPath: "folder"),
-                new(music.Library.Count > 0 ? "Clear library" : "-", IconPath: "delete",
-                    Detail: music.Library.Count > 0 ? "Your audio files stay on the device." : null),
+                .. music.Library.Count > 0
+                    ? new PadOption[] { new("Clear library", IconPath: "delete", Detail: "Your audio files stay on the device.") }
+                    : [],
                 new($"Order: {order}", IconPath: "shuffle"),
                 new($"Autostart: {auto}", IconPath: "settings", Detail: "When PKForge opens."),
             ];

@@ -27,12 +27,15 @@ public sealed partial class BoxBrowserPage
     {
         var session = _sessionsFor();
         var stock = session is SaveEngineSession && session.SupportsLegalityAnalysis;
+        // A ROM hack that runs batch lines itself has no legality: shiny and heal only.
+        var ownBatch = BulkBoxActions.OwnBatch(session);
         return Menu(
             stock ? Allowed(SaveAction.BatchEdit, new(BulkLegalize, IconPath: "fix", Detail: "PID, nature or IVs may change.")) : null,
             stock ? Allowed(SaveAction.BatchEdit, new(BulkShiny, IconPath: "shiny", Detail: "Skips shiny-locked ones unless HaX mode is on.")) : null,
-            stock ? Allowed(SaveAction.BatchEdit, new(BulkUnshiny, IconPath: "shiny")) : null,
+            ownBatch ? Allowed(SaveAction.BatchEdit, new(BulkShiny, IconPath: "shiny")) : null,
+            stock || ownBatch ? Allowed(SaveAction.BatchEdit, new(BulkUnshiny, IconPath: "shiny")) : null,
             stock && session!.Generation >= 6 ? Allowed(SaveAction.BatchEdit, new(BulkHandler, IconPath: "trainer")) : null,
-            session is SaveEngineSession ? Allowed(SaveAction.BatchEdit, new(BulkHeal, IconPath: "heal", Detail: "HP, status and PP.")) : null,
+            session is SaveEngineSession || ownBatch ? Allowed(SaveAction.BatchEdit, new(BulkHeal, IconPath: "heal", Detail: "HP, status and PP.")) : null,
             Allowed(SaveAction.Release, new(BulkClones, IconPath: "release", Detail: "Keeps one of each.")));
     }
 
@@ -53,7 +56,8 @@ public sealed partial class BoxBrowserPage
             {
                 var shiny = choice == BulkShiny;
                 var hax = HaXMode.IsOn;
-                await RunBulkAsync(choice, (shiny
+                // A ROM hack's Pokémon are never judged: nothing is skipped there, nothing to add to the title.
+                await RunBulkAsync(choice, BulkBoxActions.OwnBatch(_sessionsFor()) ? "" : (shiny
                         ? "Marked Pokémon become shiny. "
                         : "") +
                     (hax ? "HaX mode is on: some may become illegal."

@@ -36,6 +36,8 @@ public enum SaveFormat
     FireRedExtended = 11,
     /// <summary>Crystal Advance Redux: FireRed's blocks in 0xFF0 chunks, one 0xF80 window, plain PK3.</summary>
     CrystalAdvanceRedux = 12,
+    /// <summary>Pokémon Boundless Black 2: Black 2's blocks twice in 1 MB, 40 boxes, sealed hack data.</summary>
+    BoundlessBlack2 = 13,
 }
 
 /// <summary>
@@ -75,6 +77,8 @@ public enum SaveLayoutFamily
     FireRedExtended = 15,
     /// <summary>Pokémon Crystal Advance Redux (FireRed blocks, flat 0xF80 window, plain PK3).</summary>
     CrystalAdvanceRedux = 16,
+    /// <summary>Pokémon Boundless Black 2 (Black 2's blocks twice in 1 MB, 40 boxes, sealed hack data).</summary>
+    BoundlessBlack2 = 17,
 }
 
 /// <summary>
@@ -205,6 +209,7 @@ public static class SaveIdentityRules
             "Elite Redux" => SaveFormat.EliteRedux,
             "Fire Red Extended" => SaveFormat.FireRedExtended,
             "Crystal Advance Redux" => SaveFormat.CrystalAdvanceRedux,
+            "Boundless Black 2" => SaveFormat.BoundlessBlack2,
             _ => SaveFormat.Standard,
         };
         var family = FamilyOf(engineGame);
@@ -233,6 +238,7 @@ public static class SaveIdentityRules
         "Elite Redux" => SaveLayoutFamily.EliteRedux,
         "Fire Red Extended" => SaveLayoutFamily.FireRedExtended,
         "Crystal Advance Redux" => SaveLayoutFamily.CrystalAdvanceRedux,
+        "Boundless Black 2" => SaveLayoutFamily.BoundlessBlack2,
         _ => SaveLayoutFamily.Other,
     };
 
@@ -342,6 +348,10 @@ public static class SaveIdentityRules
         [
             new("originheartgold", "Pokémon Origin HeartGold", SaveFormat.OriginHeartGold, "Pokémon Origin HeartGold", true),
         ],
+        SaveLayoutFamily.BoundlessBlack2 =>
+        [
+            new("boundlessblack2", "Pokémon Boundless Black 2", SaveFormat.BoundlessBlack2, "Pokémon Boundless Black 2", true),
+        ],
         SaveLayoutFamily.EliteRedux =>
         [
             new("eliteredux", "Pokémon Elite Redux", SaveFormat.EliteRedux, "Pokémon Elite Redux", true),
@@ -388,6 +398,7 @@ public static class SaveIdentityRules
         "soulgold" => SaveFormat.SoulGold,
         "originheartgold" => SaveFormat.OriginHeartGold,
         "eliteredux" => SaveFormat.EliteRedux,
+        "boundlessblack2" => SaveFormat.BoundlessBlack2,
         "firered-extended" => SaveFormat.FireRedExtended,
         "crystal-advance-redux" => SaveFormat.CrystalAdvanceRedux,
         "emerald" or "hack-emerald" or "ruby" or "sapphire" or "hack-rs" or "firered" or "leafgreen" or "hack-frlg"

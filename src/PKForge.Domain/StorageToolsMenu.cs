@@ -21,7 +21,10 @@ public sealed record StorageToolGroup(string Title, IReadOnlyList<StorageToolRow
 /// <param name="BatchEdit">Many Pokémon may be changed at once (not in Hardcore mode).</param>
 /// <param name="LivingDex">A living dex made for this exact game ships with the app.</param>
 /// <param name="Battle">The battle helper knows this game (not a ROM hack, not a Legends game).</param>
-public sealed record StorageToolsCapabilities(bool BoxTools = false, bool CreateMon = false, bool BatchEdit = false, bool LivingDex = true, bool Battle = false);
+/// <param name="Legality">PKHeX can judge this save's Pokémon (not a ROM hack): the legality check and the audit.</param>
+/// <param name="Encounters">PKForge knows where this game's Pokémon are found (not a ROM hack).</param>
+public sealed record StorageToolsCapabilities(bool BoxTools = false, bool CreateMon = false, bool BatchEdit = false, bool LivingDex = true, bool Battle = false,
+    bool Legality = true, bool Encounters = true);
 
 /// <summary>
 /// Storage tools, grouped by what the player wants to do with the boxes: organise them, add
@@ -59,13 +62,13 @@ public static class StorageToolsMenu
                 Row(can.Battle, StorageTool.BattleSets, "Common sets", "The sets most played with the selected Pokémon.", "choice-scarf", "Sets"),
                 Row(can.BatchEdit && can.BoxTools, StorageTool.BattlePrep, "Battle prep", "Heal, max PP or set levels for the party or every box.", "full-restore", "Battle prep")),
             Group("Find",
-                Row(true, StorageTool.HowToGet, "How to get a Pokémon", "Where each species is found in this game.", "town-map", "How to get"),
+                Row(can.Encounters, StorageTool.HowToGet, "How to get a Pokémon", "Where each species is found in this game.", "town-map", "How to get"),
                 Row(true, StorageTool.FindItem, "Find held item", "See which Pokémon hold an item.", "dowsing-machine", "Held items"),
                 Row(true, StorageTool.IvRanking, "IV ranking", "Every Pokémon, sorted by its IVs.", "silph-scope", "IVs"),
                 Row(true, StorageTool.CollectionDex, "Collection dex", "What the Bank and this save have, normal and shiny.", "shiny-charm", "Collection")),
             Group("Check & share",
-                Row(true, StorageTool.LegalityCheck, "Legality check", "Find the illegal Pokémon and repair them.", "full-heal", "Legality"),
-                Row(true, StorageTool.AuditReport, "Audit report", "Find cloned Pokémon and impossible values.", "scope-lens", "Audit"),
+                Row(can.Legality, StorageTool.LegalityCheck, "Legality check", "Find the illegal Pokémon and repair them.", "full-heal", "Legality"),
+                Row(can.Legality, StorageTool.AuditReport, "Audit report", "Find cloned Pokémon and impossible values.", "scope-lens", "Audit"),
                 Row(true, StorageTool.NuzlockeReport, "Nuzlocke report", "The first catch on each route.", "spell-tag", "Nuzlocke"),
                 Row(true, StorageTool.ExportShowdown, "Export box to Showdown", "Text to copy or share.", "air-mail", "Export")),
         };

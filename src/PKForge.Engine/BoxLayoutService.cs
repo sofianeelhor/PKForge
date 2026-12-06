@@ -1,4 +1,5 @@
 using PKForge.Domain;
+using PKForge.Engine.BoundlessBlack2;
 using PKHeX.Core;
 using static PKHeX.Core.GameVersion;
 
@@ -23,12 +24,15 @@ public sealed record BoxLayoutEntry(int Box, string Name, int? Wallpaper, string
 /// </summary>
 public static class BoxLayoutService
 {
-    /// <summary>True when the save stores editable box names (every retail format from Gen 2 on).</summary>
-    public static bool SupportsNames(ISaveEngineSession session) => TryGetSave(session) is IBoxDetailName;
+    /// <summary>True when the save stores editable box names (every retail format from Gen 2 on, and
+    /// Boundless Black 2, which keeps Black 2's and its own 16 more).</summary>
+    public static bool SupportsNames(ISaveEngineSession session) =>
+        session is BoundlessBlack2EngineSession || TryGetSave(session) is IBoxDetailName;
 
     /// <summary>True when the save stores a wallpaper per box (Gen 3 onward, per <c>IBoxDetailWallpaper</c>).</summary>
     public static bool SupportsWallpapers(ISaveEngineSession session) =>
-        TryGetSave(session) is { } save && save is IBoxDetailWallpaper && GetWallpaperCount(save) > 0
+        session is BoundlessBlack2EngineSession
+        || TryGetSave(session) is { } save && save is IBoxDetailWallpaper && GetWallpaperCount(save) > 0
         // PKHeX's WallpaperUtil draws one fixed picture for Legends: Arceus and Legends: Z-A.
         && save is not SAV8LA and not SAV9ZA;
 
@@ -37,6 +41,7 @@ public static class BoxLayoutService
     /// <summary>SAV_BoxLayout's <c>TB_BoxName.MaxLength</c>.</summary>
     public static int GetNameMaxLength(ISaveEngineSession session)
     {
+        if (session is BoundlessBlack2EngineSession) return 8;
         var save = Require(session);
         return save.Generation switch
         {
@@ -50,6 +55,13 @@ public static class BoxLayoutService
 
     public static BoxLayoutEntry GetBox(ISaveEngineSession session, int box)
     {
+        if (session is BoundlessBlack2EngineSession boundless)
+        {
+            ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual((uint)box, (uint)boundless.BoxTotal, nameof(box));
+            var stored = boundless.GetWallpaper(box);
+            var picture = (uint)stored < (uint)BoundlessWallpapers.Count ? BoundlessWallpapers[stored] : null;
+            return new BoxLayoutEntry(box, session.GetBoxName(box), stored, picture?.Name ?? $"Wallpaper {stored + 1}", picture?.AssetName);
+        }
         var save = Require(session);
         ArgumentOutOfRangeException.ThrowIfNegative(box);
         ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(box, save.BoxCount);
@@ -66,6 +78,13 @@ public static class BoxLayoutService
     /// cut to <see cref="GetNameMaxLength"/> as PKHeX's text box does.</summary>
     public static BoxLayoutEntry Rename(ISaveEngineSession session, int box, string name)
     {
+        if (session is BoundlessBlack2EngineSession boundless)
+        {
+            var wanted = (name ?? "").Trim();
+            if (wanted.Length == 0) throw new ArgumentException("A box name cannot be empty.", nameof(name));
+            boundless.SetBoxName(box, wanted.Length > 8 ? wanted[..8] : wanted);
+            return GetBox(session, box);
+        }
         var save = Require(session);
         if (save is not IBoxDetailName names)
             throw new NotSupportedException("This game does not store box names.");
@@ -86,6 +105,13 @@ public static class BoxLayoutService
 
     public static BoxLayoutEntry SetWallpaper(ISaveEngineSession session, int box, int wallpaper)
     {
+        if (session is BoundlessBlack2EngineSession boundless)
+        {
+            ArgumentOutOfRangeException.ThrowIfNegative(wallpaper);
+            ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(wallpaper, BoundlessWallpapers.Count);
+            boundless.SetWallpaper(box, wallpaper);
+            return GetBox(session, box);
+        }
         var save = Require(session);
         if (!SupportsWallpapers(session))
             throw new NotSupportedException("This game does not store box wallpapers.");
@@ -100,6 +126,7 @@ public static class BoxLayoutService
     /// <summary>The wallpapers this game offers, in stored order.</summary>
     public static IReadOnlyList<BoxWallpaperOption> GetWallpapers(ISaveEngineSession session)
     {
+        if (session is BoundlessBlack2EngineSession) return BoundlessWallpapers;
         var save = Require(session);
         var count = GetWallpaperCount(save);
         var names = GameInfo.GetStrings("en").wallpapernames;
@@ -109,6 +136,11 @@ public static class BoxLayoutService
             named && i < names.Length ? names[i] : $"Wallpaper {i + 1}",
             HasPicture(save.Version, i) ? GetWallpaperResourceName(save.Version, i) : null)).ToArray();
     }
+
+    /// <summary>Black 2's 24 wallpapers, which the hack keeps for all 40 boxes.</summary>
+    private static readonly IReadOnlyList<BoxWallpaperOption> BoundlessWallpapers =
+        [.. Enumerable.Range(0, 24).Select(i => new BoxWallpaperOption(i, GameInfo.GetStrings("en").wallpapernames is var names && i < names.Length ? names[i] : $"Wallpaper {i + 1}",
+            GetWallpaperResourceName(B2, i)))];
 
     /// <summary>SAV_BoxLayout.LoadWallpapers counts per generation.</summary>
     private static int GetWallpaperCount(SaveFile save) => save.Generation switch

@@ -644,7 +644,7 @@ public sealed class SaveEngineSession : ISaveEngineSession
         return strings.GetNameSafe(id, out var name) ? name : HumanizeRibbonName(id);
     }
 
-    private static string HumanizeRibbonName(string id)
+    internal static string HumanizeRibbonName(string id)
     {
         var text = id.StartsWith("Ribbon", StringComparison.Ordinal) ? id[6..] : id;
         return System.Text.RegularExpressions.Regex.Replace(text, "([a-z0-9])([A-Z])", "$1 $2");
@@ -842,7 +842,8 @@ public sealed class SaveEngineSession : ISaveEngineSession
             }
 
         int TypeRank(PKM mon) => PersonalTypes.First(mon.PersonalInfo); // dex type order runs types 0..17
-        int MetAge(PKM mon) => mon.MetDate?.DayNumber is { } day ? int.MaxValue - Math.Min(day, int.MaxValue - 1) : int.MaxValue;
+        // The day it was met, oldest first; a Pokémon without a date goes last.
+        int MetDay(PKM mon) => mon.MetDate?.DayNumber ?? int.MaxValue;
 
         mons = criteria switch
         {
@@ -852,7 +853,7 @@ public sealed class SaveEngineSession : ISaveEngineSession
             SortCriteria.LevelDesc => mons.OrderByDescending(m => m.Mon.CurrentLevel).ThenBy(m => m.Mon.Species).ToList(),
             SortCriteria.IvTotalDesc => mons.OrderByDescending(m => m.Mon.IVTotal).ThenBy(m => m.Mon.Species).ToList(),
             SortCriteria.Type => mons.OrderBy(m => TypeRank(m.Mon)).ThenBy(m => m.Mon.Species).ThenBy(m => m.Mon.Form).ToList(),
-            SortCriteria.AgeOldest => mons.OrderBy(m => MetAge(m.Mon)).ThenBy(m => m.Mon.Species).ToList(),
+            SortCriteria.AgeOldest => mons.OrderBy(m => MetDay(m.Mon)).ThenBy(m => m.Mon.Species).ToList(),
             SortCriteria.ShinyFirst => mons.OrderByDescending(m => m.Mon.IsShiny ? 1 : 0).ThenBy(m => m.Mon.Species).ThenBy(m => m.Mon.Form).ToList(),
             SortCriteria.OriginalTrainer => mons.OrderBy(m => m.Mon.OriginalTrainerName, StringComparer.OrdinalIgnoreCase)
                 .ThenBy(m => m.Mon.TID16).ThenBy(m => m.Mon.Species).ThenBy(m => m.Mon.Form).ToList(),
@@ -3015,7 +3016,7 @@ public sealed class SaveEngineSession : ISaveEngineSession
         SetEntityCore(box, slot, e);
     }
 
-    private static string MarkingName(int index) => (uint)index < (uint)MarkingNames.Length ? MarkingNames[index] : $"Mark {index + 1}";
+    internal static string MarkingName(int index) => (uint)index < (uint)MarkingNames.Length ? MarkingNames[index] : $"Mark {index + 1}";
     private static byte ClampByte(int value) => (byte)Math.Clamp(value, byte.MinValue, byte.MaxValue);
 
     private int[] GetTypes(ushort species, byte form)

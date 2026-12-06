@@ -1,4 +1,5 @@
 using PKForge.Domain;
+using PKForge.Engine.BoundlessBlack2;
 using PKHeX.Core;
 
 namespace PKForge.Engine;
@@ -17,14 +18,15 @@ namespace PKForge.Engine;
 /// </summary>
 public static class MonFieldService
 {
-    /// <summary>True for sessions backed by a PKHeX save (not romhack adapters).</summary>
-    public static bool IsSupported(ISaveEngineSession session) => session is SaveEngineSession;
+    /// <summary>True for sessions backed by a PKHeX save, and Boundless Black 2 (Black 2's own record).</summary>
+    public static bool IsSupported(ISaveEngineSession session) => session is SaveEngineSession or BoundlessBlack2EngineSession;
 
     // ── Form ──
 
     /// <summary>The species' forms for this game, or null when it has only one.</summary>
     public static FormFieldInfo? GetForm(ISaveEngineSession session, int box, int slot)
     {
+        if (session is BoundlessBlack2EngineSession boundless) return boundless.FormField(box, slot);
         var (engine, pk) = Read(session, box, slot);
         var names = FormNames(pk);
         if (names.Length <= 1) return null;
@@ -37,6 +39,7 @@ public static class MonFieldService
 
     public static FormChangeResult SetForm(ISaveEngineSession session, int box, int slot, int form)
     {
+        if (session is BoundlessBlack2EngineSession boundless) return boundless.SetForm(box, slot, form);
         var (engine, pk) = Read(session, box, slot);
         var names = FormNames(pk);
         if (names.Length <= 1) throw new InvalidOperationException("This species has no alternate forms.");
@@ -191,6 +194,7 @@ public static class MonFieldService
     /// <summary>The form argument, or null when the format or species has none.</summary>
     public static FormArgumentField? GetFormArgument(ISaveEngineSession session, int box, int slot)
     {
+        if (session is BoundlessBlack2EngineSession) return null;
         var (_, pk) = Read(session, box, slot);
         return FormArgumentOf(pk);
     }
@@ -248,6 +252,7 @@ public static class MonFieldService
     /// <summary>Gen 8+ formats store the nature that drives stats separately (mints).</summary>
     public static int? GetStatNature(ISaveEngineSession session, int box, int slot)
     {
+        if (session is BoundlessBlack2EngineSession) return null;
         var (_, pk) = Read(session, box, slot);
         return pk.Format >= 8 ? (int)pk.StatAlignment : null;
     }
@@ -266,6 +271,7 @@ public static class MonFieldService
     /// <summary>The nature picker's live panel for a mint: stats with each stat nature, nature untouched.</summary>
     public static NatureStatPreview? PreviewStatNature(ISaveEngineSession session, int box, int slot)
     {
+        if (session is BoundlessBlack2EngineSession) return null;
         var (_, pk) = Read(session, box, slot);
         if (pk.Format < 8) return null;
         var byNature = new IReadOnlyList<int>[NatureFacts.Count];
@@ -290,6 +296,7 @@ public static class MonFieldService
 
     public static ShinyField GetShiny(ISaveEngineSession session, int box, int slot)
     {
+        if (session is BoundlessBlack2EngineSession boundless) return boundless.ShinyField(box, slot);
         var (_, pk) = Read(session, box, slot);
         return ShinyOf(pk);
     }
@@ -309,6 +316,7 @@ public static class MonFieldService
     /// </summary>
     public static bool SetShinyKind(ISaveEngineSession session, int box, int slot, ShinyKind kind)
     {
+        if (session is BoundlessBlack2EngineSession boundless) return boundless.SetShinyKind(box, slot, kind);
         var (engine, pk) = Read(session, box, slot);
         if (pk.Format <= 2) throw new InvalidOperationException("Gen 1/2 shininess comes from the DVs; use the shiny switch.");
         var wasLegal = new LegalityAnalysis(pk).Valid;
@@ -359,6 +367,7 @@ public static class MonFieldService
     /// </summary>
     public static PersonalityEditResult SetPid(ISaveEngineSession session, int box, int slot, uint pid)
     {
+        if (session is BoundlessBlack2EngineSession boundless) return boundless.SetPid(box, slot, pid);
         var (engine, pk) = Read(session, box, slot);
         if (pk.Format <= 2) throw new InvalidOperationException("Gen 1/2 Pokémon have no PID.");
         if (pk.PID == pid) return new PersonalityEditResult(false, []);
@@ -424,6 +433,7 @@ public static class MonFieldService
 
     public static TrainerFields GetTrainers(ISaveEngineSession session, int box, int slot)
     {
+        if (session is BoundlessBlack2EngineSession boundless) return boundless.TrainerFields(box, slot);
         var (_, pk) = Read(session, box, slot);
         var hasHandler = pk.Format >= 6;
         return new TrainerFields(
@@ -437,6 +447,7 @@ public static class MonFieldService
     /// <summary>Handler languages the format can store (0 = none recorded).</summary>
     public static IReadOnlyList<NamedChoice> GetHandlerLanguageChoices(ISaveEngineSession session, int box, int slot)
     {
+        if (session is BoundlessBlack2EngineSession) return [];
         var (_, pk) = Read(session, box, slot);
         if (pk is not IHandlerLanguage) return [];
         return [new NamedChoice(0, "None"), .. GameInfo.LanguageDataSource(pk.Format, pk.Context).Select(c => new NamedChoice(c.Value, c.Text))];
@@ -445,6 +456,11 @@ public static class MonFieldService
     public static void ApplyTrainerEdit(ISaveEngineSession session, int box, int slot, TrainerFieldsEdit edit)
     {
         ArgumentNullException.ThrowIfNull(edit);
+        if (session is BoundlessBlack2EngineSession boundless)
+        {
+            boundless.ApplyTrainerEdit(box, slot, edit);
+            return;
+        }
         var (engine, pk) = Read(session, box, slot);
         if (edit.OtGender is { } otGender)
         {
@@ -495,6 +511,7 @@ public static class MonFieldService
     /// <summary>The OT or handler memory, or null when the format keeps none (before Gen 6, Let's Go).</summary>
     public static MemoryField? GetMemory(ISaveEngineSession session, int box, int slot, bool handler)
     {
+        if (session is BoundlessBlack2EngineSession) return null;
         var (_, pk) = Read(session, box, slot);
         return MemoryOf(pk, handler);
     }
@@ -624,6 +641,7 @@ public static class MonFieldService
     /// <summary>The format's Technical Records, or null when it stores none (BDSP, Legends: Arceus, pre-Gen 8).</summary>
     public static IReadOnlyList<TechRecordEntry>? GetTechRecords(ISaveEngineSession session, int box, int slot)
     {
+        if (session is BoundlessBlack2EngineSession) return null;
         var (_, pk) = Read(session, box, slot);
         return TechRecordsOf(pk);
     }

@@ -225,8 +225,8 @@ public sealed class MonInfoService : IMonInfoService
     {
         ArgumentNullException.ThrowIfNull(session);
         if (session is not SaveEngineSession engine)
-            return session.GetAbilityChoices(species, form)
-                .Select((id, i) => new AbilityChoice(id, SlotLabels[Math.Min(i, 2)], DexFacts.Ability(id) ?? "")).ToList();
+            return session.GetAbilitySlots(species, form)
+                .Select(choice => new AbilityChoice(choice.Ability, SlotLabels[choice.Slot], DexFacts.Ability(choice.Ability) ?? "")).ToList();
 
         var personal = engine.SaveFile.Personal.GetFormEntry((ushort)species, (byte)Math.Max(0, form));
         var list = new List<AbilityChoice>(personal.AbilityCount);
@@ -334,7 +334,7 @@ public sealed class MonInfoService : IMonInfoService
     {
         ArgumentNullException.ThrowIfNull(session);
         ArgumentNullException.ThrowIfNull(instructions);
-        if (session is not SaveEngineSession engine) return new BatchDryRun(0, 0, 0, 0);
+        if (session is not SaveEngineSession engine) return session.RehearseBatch(instructions, boxes, slots) ?? new BatchDryRun(0, 0, 0, 0);
         var save = engine.SaveFile;
 
         IEnumerable<(int Box, int Slot)> Targets()

@@ -81,6 +81,21 @@ public sealed class SortTests
     }
 
     [Fact]
+    public void OldestFirstPutsTheEarliestMetDateFirst()
+    {
+        using var session = Open();
+        session.SortBoxes(Domain.SortCriteria.AgeOldest, null);
+        var dates = Enumerable.Range(0, 32).SelectMany(box => Enumerable.Range(0, 30).Select(slot => (box, slot)))
+            .Where(place => !session.ReadEntity(place.box, place.slot).IsEmpty)
+            .Select(place => session.GetMetInfo(place.box, place.slot).MetDate)
+            .ToList();
+        var dated = dates.TakeWhile(date => date.Length > 0).ToList();
+        Assert.True(dated.Distinct().Count() > 1, string.Join(",", dates.Distinct()));
+        Assert.Equal(dated.Order(StringComparer.Ordinal).ToList(), dated);
+        Assert.All(dates.Skip(dated.Count), date => Assert.Equal(string.Empty, date)); // undated ones last
+    }
+
+    [Fact]
     public void GlobalSortKeepsEveryMon()
     {
         using var session = Open();

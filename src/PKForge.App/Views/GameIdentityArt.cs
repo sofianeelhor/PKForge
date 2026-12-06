@@ -88,7 +88,6 @@ public sealed class GameHeroBackdrop : Grid
         {
             Aspect = Aspect.AspectFit,
             InputTransparent = true,
-            Margin = new Thickness(28, 12),
             HorizontalOptions = LayoutOptions.Center,
             VerticalOptions = LayoutOptions.Center,
         };
@@ -116,6 +115,11 @@ public sealed class GameHeroBackdrop : Grid
             VerticalOptions = LayoutOptions.End,
             Children = { _title, _meta },
         };
+        // The same room above the logo as the title takes under it: it stays centred, and a tall
+        // one (Crystal's) shrinks instead of running under the title.
+        void KeepClear() => _logo.Margin = new Thickness(28, copy.Height > 0 ? copy.Height + 12 : 12);
+        KeepClear();
+        copy.SizeChanged += (_, _) => KeepClear();
         Children.Add(_hero);
         Children.Add(_logo);
         Children.Add(copy);

@@ -49,6 +49,7 @@ public sealed class SaveEngine : IFormatAwareSaveEngine
         SaveFormat.EliteRedux => "Elite Redux",
         SaveFormat.FireRedExtended => "Fire Red Extended",
         SaveFormat.CrystalAdvanceRedux => "Crystal Advance Redux",
+        SaveFormat.BoundlessBlack2 => "Boundless Black 2",
         _ => "standard",
     };
 
@@ -65,6 +66,7 @@ public sealed class SaveEngine : IFormatAwareSaveEngine
         SaveFormat.OriginHeartGold => new OriginHeartGold.OriginHeartGoldEngineSession(bytes, displayName),
         SaveFormat.EliteRedux => new EliteRedux.EliteReduxEngineSession(bytes, displayName),
         SaveFormat.FireRedExtended or SaveFormat.CrystalAdvanceRedux => new FireRedHacks.FireRedHackEngineSession(bytes, displayName),
+        SaveFormat.BoundlessBlack2 => new BoundlessBlack2.BoundlessBlack2EngineSession(bytes, displayName),
         _ => throw new ArgumentOutOfRangeException(nameof(route), route, null),
     };
 
@@ -81,6 +83,7 @@ public sealed class SaveEngine : IFormatAwareSaveEngine
         SaveFormat.EliteRedux => "Elite Redux",
         SaveFormat.FireRedExtended => "Fire Red Extended",
         SaveFormat.CrystalAdvanceRedux => "Crystal Advance Redux",
+        SaveFormat.BoundlessBlack2 => "Boundless Black 2",
         _ => "a standard game",
     };
 
@@ -347,6 +350,13 @@ public sealed class SaveEngine : IFormatAwareSaveEngine
                 using var eliteRedux = new EliteRedux.EliteReduxEngineSession(bytes, displayName);
                 var trainer = eliteRedux.GetTrainer();
                 return new SaveDescription(EliteRedux.EliteReduxEngineSession.GameName, 3, trainer.Name, eliteRedux.PlayTimeText(), TrainerId: trainer.TID, Dex: NationalDexReader.FromSession(eliteRedux));
+            }
+            case SaveFormat.BoundlessBlack2:
+            {
+                using var boundless = new BoundlessBlack2.BoundlessBlack2EngineSession(bytes, displayName);
+                var trainer = boundless.GetTrainer();
+                return new SaveDescription(BoundlessBlack2.BoundlessBlack2EngineSession.GameName, 5, trainer.Name, boundless.PlayTimeText(),
+                    boundless.LanguageTag, TrainerId: trainer.TID, Dex: NationalDexReader.FromSession(boundless));
             }
             case SaveFormat.FireRedExtended or SaveFormat.CrystalAdvanceRedux:
             {

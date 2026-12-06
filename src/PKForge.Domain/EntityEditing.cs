@@ -27,6 +27,13 @@ public interface ISaveEngineSession : IDisposable
     IReadOnlyList<int> GetAbilityChoices(int species, int form);
 
     /// <summary>
+    /// <see cref="GetAbilityChoices"/> with the slot each one is in (0, 1, 2 the hidden one), for the
+    /// picker's tags. By default the list's order is the slot order.
+    /// </summary>
+    IReadOnlyList<(int Ability, int Slot)> GetAbilitySlots(int species, int form) =>
+        [.. GetAbilityChoices(species, form).Select((id, i) => (id, Math.Min(i, 2)))];
+
+    /// <summary>
     /// False where a Pokémon records which of its species' abilities it has, not the ability
     /// itself (Generation 3 and the hacks built on it): an ability from outside its species
     /// cannot be written there, so no mode should offer one.
@@ -162,6 +169,10 @@ public interface ISaveEngineSession : IDisposable
     /// <summary>Applies batch instructions to an explicit slot list (box -1 = the party);
     /// empty and out-of-range slots are skipped. Returns how many mons were touched.</summary>
     int BatchApplySlots(IReadOnlyList<(int Box, int Slot)> slots, IReadOnlyList<string> instructions);
+
+    /// <summary>Batch instructions run on copies by a session with its own records (no legality is
+    /// judged); null when the stock rehearsal (<c>IMonInfoService.DryRunBatch</c>) applies.</summary>
+    BatchDryRun? RehearseBatch(IReadOnlyList<string> instructions, IReadOnlyList<int>? boxes = null, IReadOnlyList<(int Box, int Slot)>? slots = null) => null;
 
     /// <summary>Whether this session implements the box-level bulk tools (sort, batch
     /// editor, battle prep). Romhack sessions refuse them; the UI hides those entries.</summary>

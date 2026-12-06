@@ -1,4 +1,5 @@
 using PKForge.Domain;
+using PKForge.Engine.BoundlessBlack2;
 using PKForge.Engine.EliteRedux;
 using PKForge.Engine.Exceeded;
 using PKForge.Engine.Expansion;
@@ -40,6 +41,14 @@ internal interface IHackRecord
     string? HomeRefusal(byte[] bytes);
 }
 
+/// <summary>A ROM hack that also takes other games' Pokémon, fitted to its own record.</summary>
+internal interface IHackArrivals
+{
+    /// <summary>Why the game refuses another game's Pokémon (<paramref name="bytes"/> recorded as
+    /// <paramref name="format"/>), or null when it takes it; what changes on the way goes into <paramref name="adjustments"/>.</summary>
+    string? Arrival(byte[] bytes, string? format, List<string>? adjustments);
+}
+
 /// <summary>
 /// The ROM hack records the Bank stores as their game boxes them: the CFRU hacks'
 /// (<see cref="CfruEntity"/>) and each <see cref="IHackRecord"/>. Everything that reads stored
@@ -50,7 +59,7 @@ internal static class HackEntity
     private static readonly IReadOnlyList<IHackRecord> Records =
     [
         SoulGoldEntity.Instance, OriginHeartGoldEntity.Instance, .. ExpansionEntity.All, FireRedHackEntity.Extended, FireRedHackEntity.Crystal,
-        ExceededEntity.Instance, EliteReduxEntity.Instance, QuetzalEntity.Instance,
+        ExceededEntity.Instance, EliteReduxEntity.Instance, QuetzalEntity.Instance, BoundlessBlack2Entity.Instance,
     ];
 
     public static readonly IReadOnlyList<string> Formats = [.. CfruEntity.Formats, .. Records.Select(r => r.Format)];
@@ -75,7 +84,15 @@ internal static class HackEntity
     public static bool Crosses(string source, string target) => CfruEntity.Formats.Contains(source) && CfruEntity.Formats.Contains(target);
 
     /// <summary>The game of a snapshot that takes nothing but its own Pokémon, else null.</summary>
-    public static string? TakesOnlyItsOwn(string snapshotTag) => Records.FirstOrDefault(r => r.SnapshotTag == snapshotTag)?.Game;
+    public static string? TakesOnlyItsOwn(string snapshotTag) => Records.FirstOrDefault(r => r.SnapshotTag == snapshotTag && r is not IHackArrivals)?.Game;
+
+    /// <summary>True when the game of a snapshot fits other games' Pokémon to its own record (<see cref="IHackArrivals"/>).</summary>
+    public static bool TakesArrivals(string snapshotTag) => Records.Any(r => r.SnapshotTag == snapshotTag && r is IHackArrivals);
+
+    /// <summary>Why the game of a snapshot that <see cref="TakesArrivals"/> refuses a Pokémon of another game,
+    /// or null when it takes it (or takes no arrivals); what changes goes into <paramref name="adjustments"/>.</summary>
+    public static string? Arrival(byte[] bytes, string? format, string snapshotTag, List<string>? adjustments = null) =>
+        Records.FirstOrDefault(r => r.SnapshotTag == snapshotTag) is IHackArrivals arrivals ? arrivals.Arrival(bytes, format, adjustments) : null;
 
     public static string? HomeRefusal(byte[] bytes, string format) => RecordOf(format)?.HomeRefusal(bytes);
 
