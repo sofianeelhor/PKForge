@@ -69,19 +69,32 @@ internal static class QuetzalFormat
     /// <summary>Species ids up to this one are the national ones. Past it Quetzal has an order of its own.</summary>
     internal const int LastNationalSpecies = 898;
 
-    /// <summary>The ids past <see cref="LastNationalSpecies"/> that real Pokémon's default nicknames prove.</summary>
-    private static readonly Dictionary<int, (int National, int Form)> ProvenSpecies = new()
+    private readonly record struct HackSpecies(int National, int Form, string Label);
+
+    /// <summary>The ids past <see cref="LastNationalSpecies"/> that are proven (Data/species.txt, see its README):
+    /// id, national species, PKHeX form and the form's name. A form PKHeX has no number for outside
+    /// generation 6 (the cosplay Pikachu) is form 0 with its name.</summary>
+    private static readonly Lazy<Dictionary<int, HackSpecies>> ProvenSpecies = new(() =>
     {
-        [980] = (263, 1), // Galarian Zigzagoon
-        [1000] = (172, 1), // Spiky-eared Pichu
-        [1145] = (744, 1), // Own Tempo Rockruff
-        [1215] = (907, 0), // Floragato
-        [1269] = (940, 0), // Wattrel
-    };
+        using var stream = typeof(QuetzalFormat).Assembly.GetManifestResourceStream("quetzal.species.txt")
+            ?? throw new InvalidOperationException("Missing embedded resource quetzal.species.txt.");
+        using var reader = new StreamReader(stream);
+        var table = new Dictionary<int, HackSpecies>();
+        while (reader.ReadLine() is { } line)
+        {
+            if (line.Split(' ', 4) is not [var id, var national, var form, .. var label]) continue;
+            table[int.Parse(id)] = new(int.Parse(national), int.Parse(form), label is [var name] ? name.Replace('-', ' ') : "");
+        }
+        return table;
+    });
 
     /// <summary>The national species and PKHeX form of a stored species id, 0 for one nothing proves.</summary>
     internal static (int National, int Form) LookOf(int species) =>
-        species is >= 1 and <= LastNationalSpecies ? (species, 0) : ProvenSpecies.GetValueOrDefault(species);
+        species is >= 1 and <= LastNationalSpecies ? (species, 0)
+        : ProvenSpecies.Value.TryGetValue(species, out var hack) ? (hack.National, hack.Form) : (0, 0);
+
+    /// <summary>The name of the form a stored species id stands for ("Galar"), empty for a national id.</summary>
+    internal static string FormLabel(int species) => ProvenSpecies.Value.GetValueOrDefault(species).Label ?? "";
 
     /// <summary>A save is Quetzal when it has a complete 16-id slot with valid checksums
     /// and a plausible party in the newest slot. An mGBA RTC-footer dump (0x20010) is
@@ -186,7 +199,9 @@ internal static class QuetzalFormat
     // (Quetzal 9.1 and the archive save's newest slot, which the game rewrote on load: every
     // record's old nature n came back as 5n) store nature x 5 in a 7-bit value split around
     // the female bit: its low 3 bits in 157-159, its high 4 in 161-164. Bit 165 is then a
-    // separate flag that is preserved untouched.
+    // separate flag that is preserved untouched. 9.1 adds 1 to 4 to that value on a few
+    // Pokémon (two Aegislash, a Kingambit, a Raging Bolt and a Partner Pikachu in one save,
+    // all with a competitive nature at value / 5): what it means is unknown, so it is kept as it is.
     internal const int PlainNatureBit = 161;
     internal const int PackedNatureLowBit = 157;
     internal const int PackedNatureHighBit = 161;
@@ -202,7 +217,7 @@ internal static class QuetzalFormat
 
     internal static void WritePackedNature(Span<byte> record, int nature)
     {
-        var value = nature * 5;
+        var value = nature * 5 + PackedNatureValue(record) % 5;
         WriteField(record, PackedNatureLowBit, 3, value & 7);
         WriteField(record, PackedNatureHighBit, 4, value >> 3);
     }
@@ -210,8 +225,8 @@ internal static class QuetzalFormat
     private static bool PlainNatureFits(ReadOnlySpan<byte> record) =>
         ReadField(record, PackedNatureLowBit, 3) == 0 && ReadField(record, PlainNatureBit, 5) <= 24;
 
-    private static bool PackedNatureFits(ReadOnlySpan<byte> record) =>
-        PackedNatureValue(record) is var value && value % 5 == 0 && value / 5 <= 24;
+    private static bool PackedNatureFits(ReadOnlySpan<byte> record, bool exact) =>
+        PackedNatureValue(record) is var value && (!exact || value % 5 == 0) && value / 5 <= 24;
 
     /// <summary>Identifies the PC record layout. Each candidate stride must validate every
     /// non-empty record under one nature encoding. When several do, they are told apart only
@@ -219,13 +234,20 @@ internal static class QuetzalFormat
     /// or Pokémon only at the very start of box 1, where every stride reads the same bytes)
     /// the 21-byte layout is used: it decodes those records identically and writes only the
     /// bits every layout shares, so no edit can reach bytes a longer layout would own. A lone
-    /// Pokémon does prove that layout: the longer ones always store a nickname.</summary>
+    /// Pokémon does prove that layout: the longer ones always store a nickname.
+    /// The 9.1 additions to a packed nature are allowed only when no layout fits without
+    /// them, so every save read before reads the same.</summary>
     internal static QuetzalBoxFormat? DetectBoxFormat(ReadOnlySpan<byte> data, int[] sections)
     {
         var markerByte = new byte[1];
         ReadPc(data, sections, PackedNatureMarkerOffset, markerByte);
         var marker = (markerByte[0] & PackedNatureMarkerBit) != 0;
+        return DetectBoxFormat(data, sections, marker, exactNature: true)
+            ?? DetectBoxFormat(data, sections, marker, exactNature: false);
+    }
 
+    private static QuetzalBoxFormat? DetectBoxFormat(ReadOnlySpan<byte> data, int[] sections, bool marker, bool exactNature)
+    {
         var survivors = new List<(QuetzalBoxFormat Format, List<int> Occupied)>();
         Span<byte> record = stackalloc byte[38];
         foreach (var candidate in QuetzalBoxFormat.All)
@@ -242,7 +264,7 @@ internal static class QuetzalFormat
                 if (buffer.IndexOfAnyExcept((byte)0) < 0) continue;
                 if (!IsValidRecord(buffer)) { valid = false; break; }
                 plain &= PlainNatureFits(buffer);
-                packed &= PackedNatureFits(buffer);
+                packed &= PackedNatureFits(buffer, exactNature);
                 if (!plain && !packed) { valid = false; break; }
                 occupied.Add(offset);
             }

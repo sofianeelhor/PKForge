@@ -263,6 +263,7 @@ public sealed class QuetzalTests
     private const string IssueSave = "issues/quetzal-pc/PokemonQuetzalEnglishAlpha9v1.srm";
     private const string ArchiveSave = "romhacks/quetzal-bills.sav";
     private const string Batch = "romhacks/batch-2026-11-12/loose/";
+    private const string BirdmanSave = "issues/quetzal-pc-birdman/PokemonQuetzalEnglishAlpha9v1.sav";
 
     /// <summary>The 3.2.0 report: one Pokémon in the PC, at box 1 slot 1, where all three
     /// record strides read the same bytes. The PC used to stay hidden as ambiguous.</summary>
@@ -435,6 +436,103 @@ public sealed class QuetzalTests
         Assert.Equal(406, mon.Species);
         Assert.True(mon.IsShiny);
         Assert.Equal(23, reopened.Snapshot.Slots.Count(s => s.Box >= 0 && s.Species is > 0));
+    }
+
+    /// <summary>A 9.1 report: five of 681 Pokémon carry 1 to 4 on top of nature x 5, which
+    /// hid the whole PC. The nature reads as value / 5 and an edit keeps the addition.</summary>
+    [Fact]
+    public void NineOneAdditionsToAPackedNatureKeepThePcVisible()
+    {
+        var bytes = TestData(BirdmanSave);
+        if (bytes is null) return;
+
+        byte[] edited;
+        using (var session = new QuetzalEngineSession(bytes))
+        {
+            Assert.True(session.BoxFormatDetected);
+            Assert.Equal(31, session.BoxRecordSize);
+            Assert.Equal(45, session.BoxCount);
+            Assert.True(session.BoxNatureIsPacked);
+            Assert.Equal(681, session.Snapshot.Slots.Count(s => s.Box >= 0 && s.Species is not null));
+            Assert.Equal((681, 2), (session.ReadEntity(22, 22).Species, session.ReadEntity(22, 22).Nature));
+            Assert.Equal((681, 3), (session.ReadEntity(22, 24).Species, session.ReadEntity(22, 24).Nature));
+            Assert.Equal(10, session.ReadEntity(0, 19).Nature);
+            Assert.True(bytes.SequenceEqual(session.Serialize().ToArray()));
+            session.ApplyEdit(22, 22, new EntityEdit(Nature: 17));
+            edited = session.Serialize().ToArray();
+        }
+
+        Assert.True(QuetzalFormat.TryGetNewestSlot(edited, out var sections));
+        var record = new byte[31];
+        QuetzalFormat.ReadPc(edited, sections, QuetzalFormat.RecordOffset(QuetzalBoxFormat.Of(31, true), 22, 22), record);
+        Assert.Equal(17 * 5 + 2, QuetzalFormat.PackedNatureValue(record));
+        using var reopened = new QuetzalEngineSession(edited);
+        Assert.Equal((681, 17), (reopened.ReadEntity(22, 22).Species, reopened.ReadEntity(22, 22).Nature));
+        Assert.Equal(681, reopened.Snapshot.Slots.Count(s => s.Box >= 0 && s.Species is not null));
+    }
+
+    /// <summary>A Pokémon the game never nicknamed wears its species' name, or none when that name is
+    /// longer than 10 letters: past the national 898 that is the proven species every time. Only the
+    /// three Ogerpon masks and a Zygarde whose form nothing tells stay unnamed among those, and six of
+    /// Birdman's 681 Pokémon in all.</summary>
+    [Fact]
+    public void DefaultNicknamesAgreeWithEveryProvenSpecies()
+    {
+        var names = PKHeX.Core.GameInfo.GetStrings("en").specieslist;
+        var byName = Enumerable.Range(1, 1025).ToLookup(n => names[n].Length > 10 ? names[n][..10] : names[n], StringComparer.OrdinalIgnoreCase);
+        var unnamed = new SortedSet<int>();
+        var (agreeing, unnamedLong) = (0, 0);
+        foreach (var file in new[] { "romhacks/quetzal-9.1.sav", "romhacks/quetzal-bills.sav", "reports/quetzal91.srm", IssueSave,
+                     Batch + "PokemonQuetzalEnglishAlpha9v0.sav", Batch + "PokemonQuetzalSpanishAlpha9v0.sav", BirdmanSave })
+        {
+            if (TestData(file) is not { } bytes) continue;
+            foreach (var (species, nickname) in StoredPokemon(bytes))
+            {
+                if (species <= QuetzalFormat.LastNationalSpecies || nickname is null) continue;
+                var national = QuetzalFormat.LookOf(species).National;
+                if (nickname.Length == 0 && national > 0)
+                {
+                    Assert.True(names[national].Length > 10, $"Species {species} has no name in {file}, read as {names[national]}.");
+                    unnamedLong++;
+                }
+                if (byName[nickname].SingleOrDefault() is not (> 0 and var named)) continue;
+                if (national == 0) unnamed.Add(species);
+                else Assert.True(national == named, $"Species {species} is named {nickname} in {file}, read as {names[national]}.");
+                agreeing++;
+            }
+        }
+        if (agreeing == 0) return;
+        Assert.True(unnamedLong > 0);
+        Assert.Equal([1364, 1365, 1366, 1494], unnamed);
+
+        if (TestData(BirdmanSave) is not { } birdman) return;
+        var unknown = StoredPokemon(birdman).Where(p => QuetzalFormat.LookOf(p.Species).National == 0).Select(p => p.Species).Order();
+        Assert.Equal([1364, 1365, 1366, 1494, 1520, 1524], unknown);
+    }
+
+    /// <summary>The stored species and nickname of the party and of every PC Pokémon (null for a layout that stores none).</summary>
+    private static List<(int Species, string? Nickname)> StoredPokemon(byte[] bytes)
+    {
+        using var session = new QuetzalEngineSession(bytes);
+        var data = bytes.Length == QuetzalFormat.FileSize ? bytes : SramPadding.Trim(bytes);
+        Assert.True(QuetzalFormat.TryGetNewestSlot(data, out var sections));
+        var pokemon = new List<(int, string?)>();
+        for (var slot = 0; slot < QuetzalFormat.PartyCount(data, sections); slot++)
+        {
+            var mon = QuetzalMon.FromParty(data.AsSpan(QuetzalFormat.PartyRecordOffset(sections, slot), QuetzalFormat.PartyRecordSize));
+            pokemon.Add((mon.Species, mon.Nickname));
+        }
+        if (!session.BoxFormatDetected) return pokemon;
+        var format = QuetzalBoxFormat.Of(session.BoxRecordSize, session.BoxNatureIsPacked);
+        for (var box = 0; box < session.BoxCount; box++)
+        for (var slot = 0; slot < QuetzalBoxFormat.SlotsPerBox; slot++)
+        {
+            var raw = new byte[format.RecordSize];
+            QuetzalFormat.ReadPc(data, sections, QuetzalFormat.RecordOffset(format, box, slot), raw);
+            var record = new QuetzalBoxRecord(raw, format);
+            if (record.Species != 0) pokemon.Add((record.Species, record.HasNickname ? record.Nickname : null));
+        }
+        return pokemon;
     }
 
     [Fact]

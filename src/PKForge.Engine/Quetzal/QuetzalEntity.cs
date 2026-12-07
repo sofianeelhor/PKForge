@@ -123,6 +123,7 @@ internal sealed class QuetzalEntity : IHackRecord
             Species = mon.National > 0 ? QuetzalFormat.SpeciesName(mon.Species) : null,
             National = mon.National,
             Form = mon.Form,
+            FormName = QuetzalFormat.FormLabel(mon.Species),
             Traits = mon.Traits,
             Pid = mon.Pid,
             TrainerId = mon.TrainerId,

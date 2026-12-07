@@ -336,10 +336,10 @@ public sealed class AndroidEmulatorScanner(ISaveEngine engine) : IIncrementalEmu
             state.Trace($"DocumentUri={documentUri}");
 
             // A file already parsed at this modification time never gets re-read: rescans
-            // are instant. The install epoch in the key makes each fresh APK re-read every
-            // file exactly once, so detection improvements (new romhack labels, say) reach
-            // saves whose timestamps have not changed since the previous install.
-            var cacheKey = documentUri + "#" + kind + "#" + InstallEpoch;
+            // are instant. The cache belongs to one install (ScanCache), so each fresh APK
+            // re-reads every file exactly once and detection improvements (new romhack labels,
+            // say) reach saves whose timestamps have not changed since the previous install.
+            var cacheKey = documentUri + "#" + kind;
             var modifiedTicks = child.LastModified?.UtcTicks ?? 0;
             // A backup or a sync tool's old version is still a save the player may want: it
             // is found like the others and only starts off the shelf, in Hidden saves.
@@ -461,20 +461,27 @@ public sealed class AndroidEmulatorScanner(ISaveEngine engine) : IIncrementalEmu
     }
 
     /// <summary>
-    /// Persistent parse cache keyed by document URI + last-modified time. A null entry
-    /// records "this file is not a save" so rescans skip reading it entirely.
+    /// Persistent parse cache keyed by document URI and kind, valid while the file keeps its
+    /// last-modified time. A null entry records "this file is not a save" so rescans skip
+    /// reading it entirely. It has a file of its own and holds one install's entries only.
     /// </summary>
     private static class ScanCache
     {
-        // Detection support can expand between releases. Keep cached negative
-        // results versioned so a newly supported save is always retried once.
-        private const string Key = "scan_cache_v8"; // v8: each save carries its Pokédex for the National Pokédex (v7 entries had none)
+        // Detection support can expand between releases: a cache of another version or of
+        // another install is dropped, so a newly supported save is always retried once.
+        // 9: its own file (8 and before were in the preferences, keyed with the install).
+        private const int Version = 9;
         private const int MaxEntries = 512;
+        private static string FilePath => Path.Combine(FileSystem.AppDataDirectory, "scan-cache.json");
         private static Dictionary<string, CacheEntry>? _entries;
+        // Every entry this run looked up or stored: a full cache drops the others first.
+        private static readonly HashSet<string> Used = new(StringComparer.Ordinal);
         private static readonly Lock Gate = new();
         private static bool _dirty;
 
         private sealed record CacheEntry(long ModifiedTicks, DetectedSave? Save);
+
+        private sealed record CacheFile(int Version, long Install, Dictionary<string, CacheEntry> Entries);
 
         public static bool TryGet(string documentId, long modifiedTicks, out DetectedSave? save)
         {
@@ -483,6 +490,7 @@ public sealed class AndroidEmulatorScanner(ISaveEngine engine) : IIncrementalEmu
                 Load();
                 if (_entries!.TryGetValue(documentId, out var entry) && entry.ModifiedTicks == modifiedTicks && modifiedTicks != 0)
                 {
+                    Used.Add(documentId);
                     save = entry.Save;
                     return true;
                 }
@@ -498,8 +506,12 @@ public sealed class AndroidEmulatorScanner(ISaveEngine engine) : IIncrementalEmu
             {
                 Load();
                 _entries![documentId] = new CacheEntry(modifiedTicks, save);
-                while (_entries.Count > MaxEntries)
-                    _entries.Remove(_entries.Keys.First());
+                Used.Add(documentId);
+                // Files gone or renamed go first. Dropping the first key instead dropped the
+                // entry just stored, once the cache was full: those saves were read at every launch.
+                if (_entries.Count > MaxEntries)
+                    foreach (var stale in _entries.Keys.Where(key => !Used.Contains(key)).Take(_entries.Count - MaxEntries).ToList())
+                        _entries.Remove(stale);
                 _dirty = true;
             }
         }
@@ -509,25 +521,45 @@ public sealed class AndroidEmulatorScanner(ISaveEngine engine) : IIncrementalEmu
             lock (Gate)
             {
                 if (!_dirty || _entries is null) return;
-                Preferences.Default.Set(Key, System.Text.Json.JsonSerializer.Serialize(_entries));
-                _dirty = false;
+                try
+                {
+                    var temporary = FilePath + ".tmp";
+                    File.WriteAllText(temporary, System.Text.Json.JsonSerializer.Serialize(new CacheFile(Version, InstallEpoch, _entries)));
+                    File.Move(temporary, FilePath, overwrite: true);
+                    _dirty = false;
+                }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+                {
+                    // Kept dirty: the next scan writes it again.
+                }
             }
         }
 
         private static void Load()
         {
             if (_entries is not null) return;
+            _entries = [];
             try
             {
-                var raw = Preferences.Default.Get(Key, string.Empty);
-                _entries = string.IsNullOrEmpty(raw)
-                    ? []
-                    : System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, CacheEntry>>(raw) ?? [];
+                if (File.Exists(FilePath)
+                    && System.Text.Json.JsonSerializer.Deserialize<CacheFile>(File.ReadAllText(FilePath)) is { } file
+                    && file.Version == Version && file.Install == InstallEpoch)
+                    _entries = file.Entries;
             }
-            catch
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
             {
-                _entries = [];
+                // Unreadable: every file is read again, and the next flush replaces it.
             }
+            ForgetPreferenceCaches();
+        }
+
+        /// <summary>The caches kept in the preferences up to version 8, never removed when the next
+        /// one came: Android read them all at every launch and rewrote them with every setting.</summary>
+        private static void ForgetPreferenceCaches()
+        {
+            for (var version = 1; version <= 8; version++)
+                if (Preferences.Default.ContainsKey($"scan_cache_v{version}"))
+                    Preferences.Default.Remove($"scan_cache_v{version}");
         }
     }
 

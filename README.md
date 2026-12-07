@@ -95,10 +95,10 @@ Not affiliated with Nintendo, Game Freak, or The Pokémon Company.
   Recharged Yellow, Pokémon Quetzal, Pokémon Soul Gold, pokeemerald-expansion hacks
   (Heart & Soul, Emerald Seaglass, Lazarus, Lucid, Emerald Enhanced, Perfect Emerald,
   Emerald Ex, Team Rocket Edition, Black Pearl, Fire Emerald and standard expansion saves),
-  Luminescent Platinum and Pokémon Compass are supported with their own data. Their
-  Pokémon can go to the Bank and to official games. Recognized hacks that can't be
-  edited yet open read-only under their own name; unknown hacks open read-only with a
-  warning.
+  Luminescent Platinum, Pokémon Compass and Boundless Black 2 are supported with their
+  own data. Their Pokémon can go to the Bank and to official games. Recognized hacks
+  that can't be edited yet open read-only under their own name; unknown hacks open
+  read-only with a warning.
 - **HaX and Hardcore modes.** HaX lifts the legality limits. Hardcore turns data editing
   off for challenge runs and RetroAchievements players, while moving Pokémon stays
   possible.
@@ -175,7 +175,7 @@ games and popular romhacks:
 - **Generation VII:** Sun, Moon, Ultra Sun, Ultra Moon, Let's Go Pikachu, Let's Go Eevee
 - **Generation VIII:** Sword, Shield, Brilliant Diamond, Shining Pearl, Legends: Arceus
 - **Generation IX:** Scarlet, Violet
-- **Romhacks:** Pokémon Unbound, Radical Red, GS Chronicles, Elite Redux, Origin HeartGold, Fire Red Extended, Crystal Advance Redux, Emerald Exceeded, Pokémon Recharged Yellow, Pokémon Quetzal, Pokémon Soul Gold, pokeemerald-expansion hacks, Luminescent Platinum, Pokémon Compass
+- **Romhacks:** Pokémon Unbound, Radical Red, GS Chronicles, Elite Redux, Origin HeartGold, Fire Red Extended, Crystal Advance Redux, Emerald Exceeded, Pokémon Recharged Yellow, Pokémon Quetzal, Pokémon Soul Gold, pokeemerald-expansion hacks, Luminescent Platinum, Pokémon Compass, Boundless Black 2
 
 ## Supported emulators
 

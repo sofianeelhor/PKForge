@@ -219,5 +219,6 @@ internal sealed record HackMon
         return PersonalTable.USUM.GetFormEntry((ushort)national, 0);
     }
 
-    private static readonly IPersonalTable[] Tables = [PersonalTable.SV, PersonalTable.SWSH, PersonalTable.BDSP, PersonalTable.LA, PersonalTable.USUM];
+    // Let's Go comes last: only its partner Pikachu and Eevee are found nowhere before it.
+    private static readonly IPersonalTable[] Tables = [PersonalTable.SV, PersonalTable.SWSH, PersonalTable.BDSP, PersonalTable.LA, PersonalTable.USUM, PersonalTable.GG];
 }

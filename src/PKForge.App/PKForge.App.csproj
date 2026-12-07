@@ -10,8 +10,8 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <ApplicationId>org.pkforge.app</ApplicationId>
     <ApplicationTitle>PKForge</ApplicationTitle>
-    <ApplicationVersion>323</ApplicationVersion>
-    <ApplicationDisplayVersion>3.2.3</ApplicationDisplayVersion>
+    <ApplicationVersion>324</ApplicationVersion>
+    <ApplicationDisplayVersion>3.2.4</ApplicationDisplayVersion>
     <RuntimeIdentifiers>android-arm64</RuntimeIdentifiers>
   </PropertyGroup>
   <PropertyGroup Condition="'$(DiagnosticBuild)' == 'true'">

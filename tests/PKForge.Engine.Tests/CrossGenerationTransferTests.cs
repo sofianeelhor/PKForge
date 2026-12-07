@@ -238,4 +238,42 @@ public sealed class CrossGenerationTransferTests
         if (preview.Legality == TransferLegality.Illegal)
             Assert.Contains("Likely flagged", preview.Verdict);
     }
+
+    /// <summary>A form the game taking it has no model for froze Shield's camp and battles: no
+    /// route may leave one there. The Pokémon takes its base form, as a downgrade does.</summary>
+    [Fact]
+    public void NoRouteLeavesAFormTheGameLacks()
+    {
+        var names = GameInfo.GetStrings("en").specieslist;
+        (Func<PKM> Make, IPersonalTable Table, GameVersion Version)[] sources =
+        [
+            (() => new PA8(), PersonalTable.LA, GameVersion.PLA), (() => new PK9(), PersonalTable.SV, GameVersion.SL),
+            (() => new PB8(), PersonalTable.BDSP, GameVersion.BD), (() => new PK8(), PersonalTable.SWSH, GameVersion.SH),
+            (() => new PK7(), PersonalTable.USUM, GameVersion.US),
+        ];
+        foreach (SaveFile target in new SaveFile[] { new SAV8SWSH(), new SAV8BS(), new SAV9SV(), new SAV8LA() })
+        foreach (var (make, table, version) in sources)
+        for (ushort species = 1; species <= table.MaxSpeciesID; species++)
+        for (byte form = 0; form < table[species].FormCount; form++)
+        {
+            if (!table.IsPresentInGame(species, form) || FormInfo.IsBattleOnlyForm(species, form, 8)) continue;
+            var pk = make();
+            (pk.Species, pk.Form, pk.CurrentLevel, pk.Move1, pk.Version) = (species, form, 50, (ushort)Move.Tackle, version);
+            (pk.Language, pk.OriginalTrainerName, pk.Nickname) = (2, "TEST", names[species]);
+            pk.RefreshChecksum();
+            if (CrossFormatConverter.Convert(pk, target, out _)?.Entity is not { } arrived) continue;
+            Assert.True(target.Personal.IsPresentInGame(arrived.Species, arrived.Form),
+                $"{pk.GetType().Name} {names[species]} form {form} landed in {target.Version} as form {arrived.Form}.");
+        }
+
+        var zoroark = new PA8 { Species = (ushort)Species.Zoroark, Form = 1, CurrentLevel = 50, Move1 = (ushort)Move.ShadowBall, Version = GameVersion.PLA,
+            Language = 2, OriginalTrainerName = "TEST", Nickname = "Zoroark" };
+        zoroark.RefreshChecksum();
+        var conversion = CrossFormatConverter.Convert(zoroark, new SAV8SWSH(), out _);
+        Assert.NotNull(conversion);
+        Assert.True(conversion.Backwards);
+        Assert.Equal(0, conversion.Entity.Form);
+        Assert.StartsWith("No official route takes it into", conversion.Warnings[0]);
+        Assert.Contains(conversion.Warnings, w => w.Contains("Form 1 of Zoroark"));
+    }
 }

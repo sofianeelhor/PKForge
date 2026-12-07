@@ -86,6 +86,10 @@ public static class CrossFormatConverter
         if (forward is not null && result is EntityConverterResult.Success or EntityConverterResult.None)
         {
             if (routeType != destType) forward = WithMovesOf(source, AsBdsp(forward, true));
+            // PKHeX's routes keep a form the game taking it lacks (a Hisuian Zoroark into Sword or
+            // Shield). The game has no model for it: the camp and every battle freeze on it.
+            if (!target.Personal.IsPresentInGame(forward.Species, forward.Form))
+                return Downgrade(source, target, out refusal, opening: $"No official route takes it into {VersionLabel(target.Version)}, ");
             return new TransferConversion(ReceivedBy(AtLevelOf(source, forward), target), false, []);
         }
 
@@ -167,14 +171,14 @@ public static class CrossFormatConverter
     }
 
     [RequiresUnreferencedCode("Uses PKHeX's reflection-based property transfer.")]
-    private static TransferConversion? Downgrade(PKM source, SaveFile target, out string? refusal, string? hack = null)
+    private static TransferConversion? Downgrade(PKM source, SaveFile target, out string? refusal, string? hack = null, string? opening = null)
     {
         refusal = null;
         var warnings = new List<string>
         {
-            (hack is null && source.Format > target.Generation
+            (opening ?? (hack is null && source.Format > target.Generation
                 ? $"Backwards transfer (Gen {source.Format} format → Gen {target.Generation}): no official route exists, "
-                : $"No official route exists from {hack ?? $"Gen {source.Format}"} to Gen {target.Generation}, ") +
+                : $"No official route exists from {hack ?? $"Gen {source.Format}"} to Gen {target.Generation}, ")) +
             "so legality checkers will likely flag this Pokémon even though the game can load it.",
         };
 
@@ -235,7 +239,7 @@ public static class CrossFormatConverter
                 return;
             }
             pk.Form = 0;
-            warnings.Add($"Form {src.Form} of {SpeciesLabel(pk.Species)} does not exist in {Gen}: stored as its base form.");
+            warnings.Add($"Form {src.Form} of {SpeciesLabel(pk.Species)} does not exist in {VersionLabel(target.Version)}: stored as its base form.");
         }
 
         /// <summary>Origin game, met location, egg location and met level valid for the target structure.</summary>

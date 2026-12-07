@@ -161,15 +161,38 @@ public sealed class HackRecordRulesTests
 
     [Theory]
     [InlineData(898, 898, 0)]
-    [InlineData(899, 0, 0)]
+    [InlineData(899, (int)Species.Venusaur, 1)]
     [InlineData(980, (int)Species.Zigzagoon, 1)]
+    [InlineData(987, (int)Species.Pikachu, 0)]
+    [InlineData(992, (int)Species.Pikachu, 1)]
     [InlineData(1000, (int)Species.Pichu, 1)]
+    [InlineData(1041, (int)Species.Rotom, 1)]
     [InlineData(1145, (int)Species.Rockruff, 1)]
+    [InlineData(1206, (int)Species.Calyrex, 2)]
+    [InlineData(1207, (int)Species.Wyrdeer, 0)]
     [InlineData(1215, (int)Species.Floragato, 0)]
+    [InlineData(1232, (int)Species.Basculin, 2)]
+    [InlineData(1238, 0, 0)]
     [InlineData(1269, (int)Species.Wattrel, 0)]
-    [InlineData(1325, 0, 0)]
+    [InlineData(1339, (int)Species.IronLeaves, 0)]
+    [InlineData(1340, 0, 0)]
+    [InlineData(1351, (int)Species.Tauros, 2)]
+    [InlineData(1362, (int)Species.Poltchageist, 1)]
+    [InlineData(1364, 0, 0)]
+    [InlineData(1374, (int)Species.RagingBolt, 0)]
+    [InlineData(1469, (int)Species.Pikachu, 8)]
+    [InlineData(1494, 0, 0)]
     public void QuetzalSpeciesAreOnlyThoseProven(int id, int national, int form) =>
         Assert.Equal((national, form), QuetzalFormat.LookOf(id));
+
+    /// <summary>A form PKHeX numbers only in generation 6 is read as the species, with its form's name.</summary>
+    [Fact]
+    public void QuetzalCosplayPikachuAreReadAsPikachu()
+    {
+        Assert.Equal("Rock Star", QuetzalFormat.FormLabel(987));
+        Assert.Equal("Original", QuetzalFormat.FormLabel(992));
+        Assert.Equal("", QuetzalFormat.FormLabel(1207));
+    }
 
     [Fact]
     public void QuetzalMovesAndItemsAreTheExpansionsOwn()
