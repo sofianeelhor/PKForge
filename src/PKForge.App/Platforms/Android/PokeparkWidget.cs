@@ -208,6 +208,12 @@ public static class PokeparkWidgetPublisher
 [MetaData("android.appwidget.provider", Resource = "@xml/pokepark_widget_info")]
 public sealed class PokeparkWidgetProvider : AppWidgetProvider
 {
+    public override void OnDeleted(Context? context, int[]? appWidgetIds)
+    {
+        WidgetCorners.Remove(appWidgetIds);
+        base.OnDeleted(context, appWidgetIds);
+    }
+
     private static readonly TimeSpan Stale = TimeSpan.FromMinutes(25);
 
     public override void OnReceive(Context? context, Intent? intent)
@@ -290,7 +296,7 @@ public sealed class PokeparkWidgetProvider : AppWidgetProvider
                 {
                     // A launcher's binder/reconstruction failure must never crash the main app.
                     Android.Util.Log.Warn("Poképark", $"Widget update failed: {ex}");
-                    HomeWidgets.Fallback(context, manager, id, "pokepark");
+                    HomeWidgets.Fallback(context, manager, id, WidgetSlot.Park, "pokepark");
                 }
             }
         }
@@ -338,7 +344,8 @@ public sealed class PokeparkWidgetProvider : AppWidgetProvider
         views.SetImageViewBitmap(Resource.Id.pokepark_frame, bitmap);
         views.SetContentDescription(Resource.Id.pokepark_frame, string.Join(". ", view.Placements.Select(p => p.Resident.Name).Concat(view.Lines)));
         using var pending = HomeWidgets.OpenIntent(context, "pokepark", id);
-        views.SetOnClickPendingIntent(Resource.Id.pokepark_root, pending);
+        WidgetCorners.Apply(views, id, WidgetSlot.Park);
+        views.SetOnClickPendingIntent(Android.Resource.Id.Background, pending);
         return views;
 
         SKBitmap? Sprite(ParkWidgetResident resident)

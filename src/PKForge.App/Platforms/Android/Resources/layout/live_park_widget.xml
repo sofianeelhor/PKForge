@@ -3,7 +3,7 @@
      update; the launcher's ViewFlipper plays them while the home screen is visible and stops on its own
      when it is not: no loop runs in PKForge. -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    android:id="@+id/live_park_root"
+    android:id="@android:id/background"
     android:layout_width="match_parent" android:layout_height="match_parent"
     android:clipToOutline="true"
     android:background="@drawable/pokepark_widget_background">

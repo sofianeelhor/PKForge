@@ -3,7 +3,7 @@
      never a sample Pokémon that could pass for the real state. Before the first picture, each widget
      shows its own painted empty state instead (*_widget_initial). -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    android:id="@+id/home_widget_loading_root"
+    android:id="@android:id/background"
     android:layout_width="match_parent" android:layout_height="match_parent"
     android:clipToOutline="true"
     android:background="@drawable/home_widget_background">
