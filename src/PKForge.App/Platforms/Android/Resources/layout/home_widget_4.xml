@@ -2,7 +2,7 @@
 <!-- A home-screen widget as 4 painted frames (HomeWidgetPaint). The launcher's ViewFlipper swaps
      them while the home screen is visible and stops on its own when it is not: no loop runs in PKForge. -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    android:id="@+id/home_widget_root"
+    android:id="@android:id/background"
     android:layout_width="match_parent" android:layout_height="match_parent"
     android:clipToOutline="true"
     android:background="@drawable/home_widget_background">

@@ -114,6 +114,16 @@ public sealed class WidgetMenu : IPadHandler
     private HomeWidgetSizeHint Size => Choice ?? _placed ?? (Kind is null ? HomeWidgetSizeHint.Wide : HomeWidgetSizeHint.Small);
 
     private HomeWidgetSizeHint? _placed;
+    private string _cornerValue = "";
+
+    private static string CornerValue(WidgetSlot slot)
+    {
+        var ids = HomeWidgets.IdsOf(Android.App.Application.Context, HomeWidgets.ProviderOf(slot));
+        var percent = WidgetCorners.Percent(slot, ids.Length == 0 ? null : ids[0]);
+        if (ids.Skip(1).Any(id => WidgetCorners.Percent(slot, id) != percent))
+            return "Mixed";
+        return percent == 100 ? "100% (default)" : $"{percent}%";
+    }
 
     private string SizeValue => Choice is { } chosen ? HomeWidgetSizes.Label(chosen) : $"Auto · {HomeWidgetSizes.Label(Size)}";
 
@@ -135,6 +145,7 @@ public sealed class WidgetMenu : IPadHandler
             Choice is null
                 ? "Auto follows the widget's size on your home screen."
                 : $"The {HomeWidgetSizes.Label(Size)} layout, whatever the widget's size on your home screen."));
+        var corners = new RowDef("corners", new("Corners", _cornerValue, "Choose how rounded the widget corners are.", Action: true));
         var pin = new RowDef("pin", new("Add to home screen", Placed ? "On your home screen" : "", "", Action: true));
         switch (_tab)
         {
@@ -144,6 +155,7 @@ public sealed class WidgetMenu : IPadHandler
                         ? "Your residents move. Changes every half hour."
                         : "One picture, with the park's latest moments.")));
                 rows.Add(size);
+                rows.Add(corners);
                 rows.Add(pin);
                 break;
             case HomeWidgetTab.Walker:
@@ -151,6 +163,7 @@ public sealed class WidgetMenu : IPadHandler
                 rows.Add(new("alert", new("Search alert", _settings.WalkerAlert ? "On" : "Off",
                     "A red ! when you have enough watts to search.")));
                 rows.Add(size);
+                rows.Add(corners);
                 rows.Add(pin);
                 rows.Add(new("open", new("Open the Pokéwalker", "", "", Action: true)));
                 break;
@@ -158,6 +171,7 @@ public sealed class WidgetMenu : IPadHandler
                 rows.Add(new("partner", new("Partner", _settings.Partner?.Name ?? "None",
                     "You can also press + on any Pokémon, then Set as widget partner.")));
                 rows.Add(size);
+                rows.Add(corners);
                 rows.Add(pin);
                 break;
             default:
@@ -165,6 +179,7 @@ public sealed class WidgetMenu : IPadHandler
                 rows.Add(new("save", new("Save", _settings.EggSave is null ? "Last save opened" : snapshot?.SaveName ?? "A save",
                     "It updates when you open the save in PKForge.")));
                 rows.Add(size);
+                rows.Add(corners);
                 rows.Add(pin);
                 break;
         }
@@ -186,6 +201,7 @@ public sealed class WidgetMenu : IPadHandler
         var version = ++_version;
         var kind = Kind;
         _placed = Choice is null ? HomeWidgets.PlacedLayout(Slot) : null;
+        _cornerValue = CornerValue(Slot);
         var size = Size;
         var settings = _settings;
         // At a step of two: the scene's pixels stay whole and its pixel-font words stay legible.
@@ -329,6 +345,7 @@ public sealed class WidgetMenu : IPadHandler
         {
             switch (row.Id)
             {
+                case "corners": await ChooseCornersAsync(); break;
                 case "size":
                     _note = "";
                     Save(_settings.WithLayout(Slot, HomeWidgetSizes.Next(Choice)));
@@ -348,6 +365,36 @@ public sealed class WidgetMenu : IPadHandler
         finally { _busy = false; }
         if (_done) return;
         await RebuildAsync();
+    }
+
+    private async Task ChooseCornersAsync()
+    {
+        var slot = Slot;
+        var ids = HomeWidgets.IdsOf(Android.App.Application.Context, HomeWidgets.ProviderOf(slot));
+        int? id = ids.Length == 0 ? null : ids[0];
+        if (ids.Length > 1)
+        {
+            var labels = ids.Select(i => $"Widget #{i} ({WidgetCorners.Percent(slot, i)}%)").ToArray();
+            var selected = await PadMenu.ShowAsync(_host, "Which widget?", null, labels);
+            var index = Array.IndexOf(labels, selected);
+            if (index < 0) return;
+            id = ids[index];
+        }
+
+        string[] choices = ["0% (square)", "25%", "50%", "75%", "100% (default)"];
+        var choice = await PadMenu.ShowAsync(_host, $"Corners ({WidgetCorners.Percent(slot, id)}%)",
+            id is null ? "Choose corners for new widgets of this type." : "Your launcher may still round the corners.", choices);
+        var position = Array.IndexOf(choices, choice);
+        if (position < 0) return;
+        var percent = position * 25;
+        WidgetCorners.Save(slot, id, percent);
+        if (id is null)
+        {
+            _note = $"New widgets of this type will use {percent}% corners.";
+            return;
+        }
+        HomeWidgets.Refresh(slot);
+        _note = $"Widget #{id} corners set to {percent}%.";
     }
 
     private async Task PinAsync()

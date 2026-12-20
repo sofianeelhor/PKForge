@@ -330,7 +330,7 @@ public static class HomeWidgets
                     // A launcher's binder or a missing sprite must never crash PKForge, nor leave a
                     // stale picture: the widget says to tap it, and the tap still leads to its screen.
                     Android.Util.Log.Warn("Widgets", $"{kind} widget update failed: {ex}");
-                    Fallback(context, manager, id, kind switch { HomeWidgetKind.Walker => "walker", HomeWidgetKind.Partner => "partner", _ => "egg" });
+                    Fallback(context, manager, id, HomeWidgetSettings.SlotOf(kind), kind switch { HomeWidgetKind.Walker => "walker", HomeWidgetKind.Partner => "partner", _ => "egg" });
                 }
             }
         }
@@ -374,8 +374,9 @@ public static class HomeWidgets
             }
             views.SetInt(Resource.Id.home_widget_flipper, "setFlipInterval", picture.IntervalMs);
         }
-        views.SetContentDescription(Resource.Id.home_widget_root, picture.Description);
-        views.SetOnClickPendingIntent(Resource.Id.home_widget_root, OpenIntent(context, kind switch
+        views.SetContentDescription(Android.Resource.Id.Background, picture.Description);
+        WidgetCorners.Apply(views, id, HomeWidgetSettings.SlotOf(kind));
+        views.SetOnClickPendingIntent(Android.Resource.Id.Background, OpenIntent(context, kind switch
         {
             HomeWidgetKind.Walker => "walker",
             HomeWidgetKind.Partner => "partner",
@@ -385,13 +386,14 @@ public static class HomeWidgets
     }
 
     /// <summary>The plain "tap to open" face of a widget whose picture could not be painted. Never throws.</summary>
-    public static void Fallback(Context context, AppWidgetManager manager, int id, string target)
+    public static void Fallback(Context context, AppWidgetManager manager, int id, WidgetSlot slot, string target)
     {
         try
         {
             var views = new RemoteViews(context.PackageName, Resource.Layout.home_widget_loading);
             views.SetTextViewText(Resource.Id.home_widget_loading_text, context.GetString(Resource.String.home_widget_failed));
-            views.SetOnClickPendingIntent(Resource.Id.home_widget_loading_root, OpenIntent(context, target, id));
+            WidgetCorners.Apply(views, id, slot);
+            views.SetOnClickPendingIntent(Android.Resource.Id.Background, OpenIntent(context, target, id));
             manager.UpdateAppWidget(id, views);
         }
         catch (Exception ex) { Android.Util.Log.Warn("Widgets", $"Fallback failed: {ex.Message}"); }
@@ -759,6 +761,12 @@ public static class HomeWidgets
 /// </summary>
 public abstract class HomeWidgetProvider : AppWidgetProvider
 {
+    public override void OnDeleted(Context? context, int[]? appWidgetIds)
+    {
+        WidgetCorners.Remove(appWidgetIds);
+        base.OnDeleted(context, appWidgetIds);
+    }
+
     protected abstract HomeWidgetKind Kind { get; }
 
     public override void OnReceive(Context? context, Intent? intent)

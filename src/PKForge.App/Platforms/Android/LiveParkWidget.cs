@@ -129,7 +129,8 @@ public static class LiveParkWidget
             var single = new RemoteViews(context.PackageName, Resource.Layout.pokepark_widget);
             single.SetImageViewBitmap(Resource.Id.pokepark_frame, ToBitmap(picture.Frames[0]));
             single.SetContentDescription(Resource.Id.pokepark_frame, picture.Description);
-            single.SetOnClickPendingIntent(Resource.Id.pokepark_root, HomeWidgets.OpenIntent(context, "pokepark", id));
+            WidgetCorners.Apply(single, id, WidgetSlot.LivePark);
+            single.SetOnClickPendingIntent(Android.Resource.Id.Background, HomeWidgets.OpenIntent(context, "pokepark", id));
             Android.Util.Log.Info("Poképark", $"Living park {id}: {size} {widthDp}x{heightDp}dp, one still picture of " +
                 $"{picture.Frames[0].Width}x{picture.Frames[0].Height}");
             return single;
@@ -147,8 +148,9 @@ public static class LiveParkWidget
             views.AddView(Resource.Id.live_park_flipper, one);
         }
         views.SetInt(Resource.Id.live_park_flipper, "setFlipInterval", picture.IntervalMs);
-        views.SetContentDescription(Resource.Id.live_park_root, picture.Description);
-        views.SetOnClickPendingIntent(Resource.Id.live_park_root, HomeWidgets.OpenIntent(context, "pokepark", id));
+        views.SetContentDescription(Android.Resource.Id.Background, picture.Description);
+        WidgetCorners.Apply(views, id, WidgetSlot.LivePark);
+        views.SetOnClickPendingIntent(Android.Resource.Id.Background, HomeWidgets.OpenIntent(context, "pokepark", id));
         Android.Util.Log.Info("Poképark", $"Living park {id}: {size} {widthDp}x{heightDp}dp, {picture.Frames.Count} frames of " +
             $"{picture.Frames[0].Width}x{picture.Frames[0].Height}, {bytes / 1024} KB of {MaxWidgetBitmapMemory(context) / 1024} KB allowed");
         return views;
@@ -169,6 +171,12 @@ public static class LiveParkWidget
 [MetaData("android.appwidget.provider", Resource = "@xml/live_park_widget_info")]
 public sealed class LiveParkWidgetProvider : AppWidgetProvider
 {
+    public override void OnDeleted(Context? context, int[]? appWidgetIds)
+    {
+        WidgetCorners.Remove(appWidgetIds);
+        base.OnDeleted(context, appWidgetIds);
+    }
+
     private static readonly TimeSpan Stale = TimeSpan.FromMinutes(25);
 
     public override void OnReceive(Context? context, Intent? intent)
@@ -244,7 +252,7 @@ public sealed class LiveParkWidgetProvider : AppWidgetProvider
             {
                 // A launcher's binder failure, or a film past the allowance, must never crash PKForge.
                 Android.Util.Log.Warn("Poképark", $"Living park update failed: {ex}");
-                HomeWidgets.Fallback(context, manager, id, "pokepark");
+                HomeWidgets.Fallback(context, manager, id, WidgetSlot.LivePark, "pokepark");
             }
         }
     }
