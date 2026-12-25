@@ -27,8 +27,14 @@ public sealed class ParkAbsenceTests
         Assert.InRange(stories.Count, 3, 5);
         var names = Residents.Select(r => r.Name).ToArray();
         Assert.All(stories, s => Assert.True(names.Any(s.Text.Contains) || s.Text.Contains("wild") || s.Text.Contains("rain") || s.Text.Contains("storm") || s.Text.Contains("park")));
-        Assert.All(stories, s => Assert.Matches("^(Last night|This |Yesterday |[0-9]+ days ago)", s.Text));
+        Assert.All(stories, s => Assert.Matches("^(Last night|The night before last|This |Yesterday |[0-9]+ days ago)", s.Text));
         Assert.Contains(stories, s => s.Moment is not null || s.Text.Contains("missed you"));
+        // The news shows when apart from what, with the faces of who is in it.
+        Assert.All(stories, s => Assert.EndsWith(s.Line, s.Text, StringComparison.OrdinalIgnoreCase));
+        Assert.All(stories, s => Assert.True(char.IsUpper(s.Line[0])));
+        Assert.All(stories, s => Assert.InRange(s.At, left, back));
+        Assert.All(stories.SelectMany(s => s.Cast), id => Assert.Contains(Residents, r => r.Id == id));
+        Assert.All(stories.Where(s => s.Cast.Count > 0), s => Assert.Contains(Residents.First(r => r.Id == s.Cast[0]).Name, s.Text));
     }
 
     [Fact]
@@ -44,6 +50,7 @@ public sealed class ParkAbsenceTests
     [InlineData(2026, 10, 6, 8, "This morning")]
     [InlineData(2026, 10, 5, 15, "Yesterday afternoon")]
     [InlineData(2026, 10, 5, 21, "Last night")]
+    [InlineData(2026, 10, 5, 3, "The night before last")]
     [InlineData(2026, 10, 3, 12, "3 days ago")]
     public void Times_read_like_people_say_them(int year, int month, int day, int hour, string expected) =>
         Assert.Equal(expected, ParkAbsence.When(new DateTime(year, month, day, hour, 0, 0), new DateTime(2026, 10, 6, 10, 0, 0)));

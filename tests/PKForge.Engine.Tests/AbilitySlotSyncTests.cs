@@ -5,9 +5,9 @@ using Xunit;
 namespace PKForge.Engine.Tests;
 
 /// <summary>
-/// Issue #72: "the hidden ability changed when it evolved". The games re-read the ability
-/// from the stored slot (1, 2, or 4 for hidden) on evolution, so choosing an ability in the
-/// editor must move the slot with it, not only the ability id.
+/// The games re-read the ability from the stored slot (1, 2, or 4 for hidden) on evolution, so
+/// choosing an ability in the editor must move the slot with it, not only the ability id
+/// (issue #72).
 /// </summary>
 public sealed class AbilitySlotSyncTests
 {
@@ -95,7 +95,7 @@ public sealed class AbilitySlotSyncTests
         Assert.Equal(95, edited.Ability); // Quick Feet, Jolteon's hidden ability (not Volt Absorb)
     }
 
-    /// <summary>A mon edited before the fix (or by another tool) already carries the hidden
+    /// <summary>A mon edited by an older version (or by another tool) already carries the hidden
     /// ability id with the regular slot. Choosing the hidden ability again must repair the
     /// slot, not be skipped because the id already matches.</summary>
     [Theory]

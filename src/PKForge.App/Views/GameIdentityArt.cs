@@ -42,9 +42,9 @@ public sealed class GameCartridgeMark : SKCanvasView
         using var shadow = new SKPaint { Color = Pksm.LogoVoid.WithAlpha(0xCC), IsAntialias = false };
         using var deck = new SKPaint { Color = Pksm.LogoDeck, IsAntialias = false };
         using var edge = new SKPaint { Color = Pksm.LogoGrid, IsAntialias = false, Style = SKPaintStyle.Stroke, StrokeWidth = 3 };
-        c.DrawRoundRect(new SKRect(r.Left + 3, r.Top + 3, r.Right + 3, r.Bottom + 3), 6, 6, shadow);
-        c.DrawRoundRect(r, 6, 6, deck);
-        c.DrawRoundRect(r, 6, 6, edge);
+        c.DrawRoundRectPx(new SKRect(r.Left + 3, r.Top + 3, r.Right + 3, r.Bottom + 3), 6, 6, shadow);
+        c.DrawRoundRectPx(r, 6, 6, deck);
+        c.DrawRoundRectPx(r, 6, 6, edge);
         using var top = new SKPaint { Color = Pksm.LogoCyan, IsAntialias = false };
         c.DrawRect(new SKRect(r.Left + 8, r.Top + 5, r.Right - 8, r.Top + 8), top);
         DrawBall(c, new SKPoint(r.MidX, r.MidY + 3), Math.Min(r.Width, r.Height) * 0.27f, Pksm.LogoBlue, Pksm.LogoCyan);
@@ -55,9 +55,9 @@ public sealed class GameCartridgeMark : SKCanvasView
     {
         using var fill = new SKPaint { Color = body, IsAntialias = true };
         using var line = new SKPaint { Color = detail, IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = Math.Max(2, radius * 0.22f) };
-        c.DrawCircle(center, radius, fill);
-        c.DrawLine(center.X - radius, center.Y, center.X + radius, center.Y, line);
-        c.DrawCircle(center, radius * 0.27f, line);
+        c.DrawCirclePx(center, radius, fill);
+        c.DrawLinePx(center.X - radius, center.Y, center.X + radius, center.Y, line);
+        c.DrawCirclePx(center, radius * 0.27f, line);
     }
 
     private static void DrawGeneration(SKCanvas c, int generation, SKRect r)
@@ -69,21 +69,19 @@ public sealed class GameCartridgeMark : SKCanvasView
     }
 }
 
-/// <summary>Second-screen game banner that guarantees every detected title has a polished hero.</summary>
+/// <summary>The second screen's game banner: the game's logo, over the player's own wide picture when they set one.</summary>
 public sealed class GameHeroBackdrop : Grid
 {
     private readonly Image _logo;
     private readonly Image _hero;
     private readonly Label _title;
-    private readonly Label _meta;
 
     public GameHeroBackdrop()
     {
-        // The player's own wide banner (Edit game > Game art), when they set one: it fills the
+        // The player's own wide banner (its card > Look), when they set one: it fills the
         // screen behind the logo, aspect kept. Bundled heroes stay unused (they crop badly).
         _hero = new Image { Aspect = Aspect.AspectFill, InputTransparent = true, IsVisible = false };
-        // Transparent SteamGridDB game logos: they sit perfectly on the square PKForge
-        // grid where panoramic heroes would inevitably crop characters and backgrounds.
+        // The game's logo, transparent: a wide hero picture would be cropped on this square.
         _logo = new Image
         {
             Aspect = Aspect.AspectFit,
@@ -100,20 +98,13 @@ public sealed class GameHeroBackdrop : Grid
             LineBreakMode = LineBreakMode.TailTruncation,
             HorizontalTextAlignment = TextAlignment.Center,
         };
-        _meta = new Label
-        {
-            TextColor = UiTokens.InkSoft,
-            FontFamily = DsChrome.PixelFont,
-            FontSize = UiTokens.TextSmall,
-            HorizontalTextAlignment = TextAlignment.Center,
-        };
         var copy = new VerticalStackLayout
         {
             Spacing = 6,
             Padding = new Thickness(24, 0, 24, 22),
             HorizontalOptions = LayoutOptions.Center,
             VerticalOptions = LayoutOptions.End,
-            Children = { _title, _meta },
+            Children = { _title },
         };
         // The same room above the logo as the title takes under it: it stays centred, and a tall
         // one (Crystal's) shrinks instead of running under the title.
@@ -131,7 +122,6 @@ public sealed class GameHeroBackdrop : Grid
         _hero.Source = hero;
         _hero.IsVisible = hero is not null;
         _title.Text = game.GameLabel;
-        _meta.Text = "PKForge game library";
         _ = LoadLogoAsync(game);
     }
 

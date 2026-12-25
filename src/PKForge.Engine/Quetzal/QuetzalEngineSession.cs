@@ -35,7 +35,6 @@ internal sealed class QuetzalEngineSession : ISaveEngineSession
     internal const int PartyOtId = 0x04;
     internal const int PartyNickname = 0x08;
     internal const int PartyNicknameLength = 10;
-    private const int PartyLanguage = 0x12;
     internal const int PartyFlags = 0x13;
     internal const int PartyOtName = 0x14;
     internal const int PartyOtNameLength = 7;
@@ -104,7 +103,6 @@ internal sealed class QuetzalEngineSession : ISaveEngineSession
     public bool StoresAnyAbility => false;
 
     public bool StoresMove(int move) => move == 0 || QuetzalFormat.MoveFromNational(move) > 0;
-    public bool SupportsRTCRepair => false;
     public bool SupportsLegalFashionUnlock => false;
     public bool SupportsStylePoints => false;
     public bool SupportsCompassSettings => false;
@@ -188,14 +186,16 @@ internal sealed class QuetzalEngineSession : ISaveEngineSession
     }
 
     private static EntityDetail Detail(int box, int slot, QuetzalMon mon) => new(
-        box, slot, false, mon.National, QuetzalFormat.SpeciesName(mon.Species), mon.Form, mon.Name,
+        box, slot, false, mon.National, QuetzalFormat.SpeciesName(mon.Species), mon.LookForm, mon.Name,
         mon.Level, mon.Nature, mon.Ability, mon.HeldItem,
         QuetzalFormat.MoveToNational(mon.Moves[0]), QuetzalFormat.MoveToNational(mon.Moves[1]),
         QuetzalFormat.MoveToNational(mon.Moves[2]), QuetzalFormat.MoveToNational(mon.Moves[3]),
         mon.Ivs, mon.Evs, mon.IsShiny, ExpansionBalls.ToNational(mon.Ball), mon.TrainerName,
         QuetzalFormat.TypesOf(mon.National, mon.Form), mon.Gender, mon.Friendship, mon.Stats, mon.CurrentHp, 0,
         // A slot the personal data cannot name (a Gen 3 species' third, a species of the hack's own) never reads "(None)".
-        AbilityName: mon.Ability == 0 ? $"Ability slot {mon.AbilitySlot + 1}" : null);
+        AbilityName: mon.Ability == 0 ? $"Ability slot {mon.AbilitySlot + 1}" : null,
+        Traits: mon.Traits,
+        FormName: RadicalRed.RomhackForms.Word(mon.National, mon.LookForm, mon.Traits, QuetzalFormat.FormLabel(mon.Species)));
 
     internal static int PartyAbilitySlot(ReadOnlySpan<byte> record) =>
         (int)((BinaryPrimitives.ReadUInt32LittleEndian(record[PartyAbilityWord..]) >> 28) & 3);
@@ -551,7 +551,7 @@ internal sealed class QuetzalEngineSession : ISaveEngineSession
         QuetzalMon? mon = IsParty(box) ? slot < PartyCount ? QuetzalMon.FromParty(PartyRecord(slot)) : null
             : ReadBoxRecord(box, slot) is { Species: > 0 } record ? QuetzalMon.FromBox(record) : null;
         return mon is null ? new SlotSummary(box, slot, null, null, false, true)
-            : new SlotSummary(box, slot, mon.National, mon.Name, mon.IsShiny, true, mon.Form,
+            : new SlotSummary(box, slot, mon.National, mon.Name, mon.IsShiny, true, mon.LookForm,
                 HeldItem: QuetzalFormat.ItemToNational(mon.HeldItem), Traits: mon.Traits);
     }
 
@@ -686,6 +686,14 @@ internal sealed class QuetzalEngineSession : ISaveEngineSession
 
     public TrainingCaps GetTrainingCaps() => new(31, 255);
 
+    public BaseStats GetBaseStatsAt(int box, int slot)
+    {
+        var mon = IsParty(box)
+            ? (uint)slot < (uint)PartyCount ? QuetzalMon.FromParty(PartyRecord(slot)) : null
+            : ReadBoxRecord(box, slot) is { Species: > 0 } record ? QuetzalMon.FromBox(record) : null;
+        return mon is null ? BaseStats.None : BaseStats.Of(QuetzalFormat.BaseStats(mon.National, mon.Form));
+    }
+
     public RngInfo GetRngInfo(int box, int slot)
     {
         var detail = ReadEntity(box, slot);
@@ -711,7 +719,6 @@ internal sealed class QuetzalEngineSession : ISaveEngineSession
     public void SetDexEntry(int species, bool seen, bool caught) { }
     public bool IsDexSpecies(int species) => false;
     public DexProgress GetDexProgress() => new(0, 0, 0);
-    public void CompleteDex() => throw NotYet("The complete-dex action (Quetzal's regional dex blocks are not mapped)");
     public IReadOnlyList<NuzlockeCatch> GetNuzlockeReport() => [];
 
     // ── Showdown / export ──
@@ -810,7 +817,8 @@ internal sealed class QuetzalEngineSession : ISaveEngineSession
         }
         else if (ReadBoxRecord(box, slot) is { } record)
         {
-            for (var i = 0; i < 4; i++) pp[i] = record.Pp(i);
+            // Most PC layouts store no PP: the game gives it back full, with the three PP Ups its party has.
+            for (var i = 0; i < 4; i++) pp[i] = record.HasStoredPp ? record.Pp(i) : QuetzalFormat.FullPp(moves[i]);
         }
         var slots = new List<MoveSlotDetail>(4);
         for (var i = 0; i < 4; i++)
@@ -987,7 +995,6 @@ internal sealed class QuetzalEngineSession : ISaveEngineSession
     public void SetStylePoints(int value) { }
     public MysteryGiftInbox GetMysteryGiftInbox() => new(false, []);
     public TrainerRecordsInfo GetTrainerRecords() => new(false, []);
-    public void RepairRTC() { }
     public MetInfo GetMetInfo(int box, int slot) => throw NotYet("Met/origin editing");
     public void ApplyMetEdit(int box, int slot, MetEdit edit) => throw NotYet("Met/origin editing");
     public IReadOnlyList<NamedChoice> GetLocationChoices(int box, int slot, bool egg) => [];
@@ -1002,10 +1009,10 @@ internal sealed class QuetzalEngineSession : ISaveEngineSession
     public PokerusInfo GetPokerus(int box, int slot) => new(false, PokerusStatus.Susceptible, 0, 0);
     public void SetPokerus(int box, int slot, PokerusStatus status) { }
     public IReadOnlyList<RibbonEntry> GetRibbons(int box, int slot) => [];
+    public bool KeepsRibbons => false;
     public void SetRibbon(int box, int slot, string id, int value) { }
     public AffixedRibbonInfo GetAffixedRibbon(int box, int slot) => new(false, -1, string.Empty, []);
     public void SetAffixedRibbon(int box, int slot, int ribbonIndex) { }
-    public IReadOnlyDictionary<string, int> GetObtainableRibbonMaxima(int box, int slot) => new Dictionary<string, int>();
     public int AwardAllObtainableRibbons(int box, int slot) => 0;
     public IReadOnlyList<CompassSetting> GetCompassSettings() => [];
     public bool SetCompassSetting(string id, int choiceIndex) => false;
@@ -1018,5 +1025,5 @@ internal sealed class QuetzalEngineSession : ISaveEngineSession
     public void Dispose() => _disposed = true;
 
     private static NotSupportedException NotYet(string what) =>
-        new($"{what} is not available for Pokémon Quetzal yet.");
+        HackRefusal.NotYet($"{what} is not available for Pokémon Quetzal yet.");
 }

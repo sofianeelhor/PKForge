@@ -18,9 +18,9 @@ public enum WidgetSlot { Walker, Partner, Egg, Park, LivePark }
 /// <param name="WalkerBigNumber">The Pokéwalker's big number: steps today (true) or steps this walk.</param>
 /// <param name="WalkerAlert">Whether the Pokéwalker shows "!" when a Radar or Dowsing can be afforded.</param>
 /// <remarks>
-/// The layouts are null for "Auto": the widget follows the launcher's tile, as it always did. They
-/// replace the old WalkerSize/PartnerSize/EggSize fields, which only ever sized the menu's preview:
-/// those are ignored when read, so a widget nobody sized keeps fitting its launcher.
+/// The layouts are null for "Auto": the widget follows the launcher's tile. Files written by older
+/// versions hold WalkerSize/PartnerSize/EggSize, which only sized the menu's preview: they are
+/// ignored when read, so a widget nobody sized keeps fitting its launcher.
 /// </remarks>
 public sealed record HomeWidgetSettings(
     PartnerChoice? Partner = null,

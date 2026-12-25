@@ -6,7 +6,7 @@ namespace PKForge.Engine.Tests;
 
 /// <summary>
 /// Legalize must treat the party as first-class storage: the box accessors go out of
-/// range for box -1, which used to abort the mutation behind the loading overlay.
+/// range for box -1.
 /// </summary>
 public sealed class LegalizerSlotPartyTests
 {

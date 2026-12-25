@@ -155,8 +155,8 @@ public static class ItemBankService
     private static string[] EnglishNames(SaveFile save) => GameInfo.GetStrings("en").GetItemStrings(save.Context, save.Version);
 
     private static SaveFile? TryGetSave(ISaveEngineSession session) =>
-        session is SaveEngineSession engine ? engine.SaveFile : null;
+        session is SaveEngineSession { SaveFile: not SAV4BR } engine ? engine.SaveFile : null; // Battle Revolution has no bag
 
     private static SaveFile RequireSave(ISaveEngineSession session) =>
-        TryGetSave(session) ?? throw new NotSupportedException("The Item Bank needs a save PKHeX reads.");
+        TryGetSave(session) ?? throw new NotSupportedException("The Item Bank can't read this ROM hack.");
 }

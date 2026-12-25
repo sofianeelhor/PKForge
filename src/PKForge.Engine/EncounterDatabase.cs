@@ -25,7 +25,7 @@ internal static class EncounterDatabase
         pk.Form = (byte)Math.Clamp(form, 0, byte.MaxValue);
         pk.Version = version;
         EncounterMovesetGenerator.OptimizeCriteria(pk, save);
-        var encounters = EncounterMovesetGenerator.GenerateEncounters(pk, save, default, version);
+        var encounters = EncounterSearch.Find(pk, save, default, _ => true, int.MaxValue, version);
         return encounters
             .DistinctBy(e => (e.Name, e.LongName, ((IEncounterTemplate)e).LevelMin, ((IEncounterTemplate)e).LevelMax,
                 e is ILocation l ? l.GetLocation() : 0))
@@ -63,6 +63,8 @@ internal static class EncounterDatabase
         GameVersion.DP => [GameVersion.D, GameVersion.P],
         GameVersion.DPPt => [GameVersion.D, GameVersion.P, GameVersion.Pt],
         GameVersion.HGSS => [GameVersion.HG, GameVersion.SS],
+        // Nothing is caught in Battle Revolution: its Pokémon come over from the DS games.
+        GameVersion.BATREV => [GameVersion.D, GameVersion.P, GameVersion.Pt, GameVersion.HG, GameVersion.SS],
         GameVersion.BW => [GameVersion.B, GameVersion.W],
         GameVersion.B2W2 => [GameVersion.B2, GameVersion.W2],
         GameVersion.XY => [GameVersion.X, GameVersion.Y],

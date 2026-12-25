@@ -38,17 +38,18 @@ public static class BulkBoxActions
 
             var wasLegal = new LegalityAnalysis(pk).Valid;
             PKM? candidate = pk.Clone();
-            if (shiny) candidate.SetShiny(); else candidate.SetUnshiny();
+            if (shiny) candidate.SetShiny(); else ShinySwitch.TurnOff(candidate);
             candidate.RefreshChecksum();
             if (keepLegal && wasLegal && !new LegalityAnalysis(candidate).Valid)
             {
                 // A rebuild is a shiny toggle only when it stays this trainer's mon of this
                 // species, from the same origin; Auto-Legality may otherwise answer with a
                 // shiny event gift under the event's OT, or an egg, which is a replacement.
-                var rebuilt = LegalizerService.LegalizeKeepingOrigin(save, candidate);
+                var rebuilt = LegalizerService.GiveBack(LegalizerService.LegalizeKeepingOrigin(save, candidate), pk);
                 var sameMon = rebuilt.Species == pk.Species && rebuilt.ID32 == pk.ID32
                     && rebuilt.OriginalTrainerName == pk.OriginalTrainerName
-                    && rebuilt.WasEgg == pk.WasEgg && rebuilt.MetLocation == pk.MetLocation;
+                    && rebuilt.WasEgg == pk.WasEgg && rebuilt.MetLocation == pk.MetLocation
+                    && LegalizerService.IsAsTrained(rebuilt, pk);
                 candidate = sameMon && rebuilt.IsShiny == shiny && new LegalityAnalysis(rebuilt).Valid ? rebuilt : null;
             }
             if (candidate is null || candidate.IsShiny != shiny)
@@ -153,9 +154,11 @@ public static class BulkBoxActions
         var extras = new List<(int Box, int Slot)>();
         foreach (var group in CollectionAudit.GroupClones(fingerprints))
         {
+            // Let's Go's party stands in its boxes: a member marked there is one of the party all the same.
+            bool Kept((int Box, int Slot) m) => m.Box == -1 || session is SaveEngineSession engine && (engine.IsInParty(m.Box, m.Slot) || engine.WhyStays(m.Box, m.Slot) is not null);
             var members = group.Members.Select(m => bySlot[m.SlotLabel]).ToList();
-            var keep = members.Any(m => m.Box == -1) ? members.First(m => m.Box == -1) : members[0];
-            extras.AddRange(members.Where(m => m != keep && m.Box != -1));
+            var keep = members.Any(Kept) ? members.First(Kept) : members[0];
+            extras.AddRange(members.Where(m => m != keep && !Kept(m)));
         }
         return extras;
     }
@@ -172,7 +175,7 @@ public static class BulkBoxActions
     {
         ArgumentNullException.ThrowIfNull(session);
         if (session is not SaveEngineSession engine)
-            throw new NotSupportedException("Bulk edits need a stock game session; this ROM hack keeps its own format.");
+            throw HackRefusal.NotYet("Bulk edits need a stock game session; this ROM hack keeps its own format.");
         return (engine, engine.SaveFile);
     }
 }

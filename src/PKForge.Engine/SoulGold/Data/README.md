@@ -73,5 +73,5 @@ base stats and types equal PKHeX's (SV, else USUM), except Aegislash (140/140).
 ## Source
 
 These tables are names and numbers extracted from the hack's public source so PKForge
-can read its saves. The pin above reproduces the pack exactly. Credit goes to the author
-of the upstream project.
+can read its saves. The pin above reproduces the pack exactly. Credit goes to rahtak and
+the pokeemerald-expansion contributors.

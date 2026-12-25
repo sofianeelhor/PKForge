@@ -4,7 +4,7 @@ using Xunit;
 namespace PKForge.Domain.Tests;
 
 /// <summary>
-/// The pure half of the three new home-screen widgets: the Pokéwalker's steps counted in memory
+/// The pure half of three home-screen widgets: the Pokéwalker's steps counted in memory
 /// (never saved), today's pedometer steps, the partner's mood, and how close an egg is.
 /// </summary>
 public sealed class HomeWidgetsTests
@@ -98,8 +98,8 @@ public sealed class HomeWidgetsTests
     [Fact]
     public void Today_was_inflated_by_the_whole_counter_on_a_lower_reading_and_no_longer_is()
     {
-        // The file that showed "TODAY 111,540": an earlier lower reading had been taken for a restart
-        // and anchored at 0, so today counted the counter's whole history since boot.
+        // A lower reading must not be taken for a restart and anchored at 0: today would count the
+        // counter's whole history since boot.
         var day = new DateOnly(2026, 11, 17);
         var (count, _) = WalkerWidget.Today(null, 104_000, day, boot: 3);
         (count, var today) = WalkerWidget.Today(count, 105_000, day, boot: 3);

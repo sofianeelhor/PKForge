@@ -116,7 +116,8 @@ internal sealed class SoulGoldEntity : IHackRecord
     public static (int National, int Form, SpriteTraits Traits) LookOf(SoulGoldMon mon)
     {
         var (form, traits) = Data.FormOf(mon.Species);
-        return (Data.NationalIdOf(mon.Species), form, traits with { Female = GenderOf(mon) == 1 });
+        var national = Data.NationalIdOf(mon.Species);
+        return (national, form, RomhackForms.Drawn(national, form, traits, Data.FormLabel(mon.Species)) with { Female = GenderOf(mon) == 1 });
     }
 
     /// <summary>The held item's PKHeX id: 0 for none, -1 for one PKHeX does not have.</summary>

@@ -56,7 +56,7 @@ public sealed class TrainerOwnershipTests
         var engine = new SaveEngine();
         using var raw = engine.OpenBlankSession(generation);
         var session = (SaveEngineSession)raw;
-        // Every blank is international (Gen 1 is Red, no longer Japanese Blue): Latin names fit.
+        // Every blank is international (Gen 1 is Red): Latin names fit.
         var initialName = $"Gen{generation}";
         var ownerName = "Owner";
         session.SetTrainer(new TrainerInfo(initialName, 100 + generation, 200 + generation, 0, generation % 2));
@@ -159,7 +159,7 @@ public sealed class TrainerOwnershipTests
         Assert.Contains("fixed", outcome.Message, StringComparison.OrdinalIgnoreCase);
     }
 
-    /// <summary>Issue 93: since Gen 7 the games show six digits, which PKForge wrote as a 16-bit half.</summary>
+    /// <summary>Issue 93: since Gen 7 the games show six digits, which are not the stored 16-bit half.</summary>
     [Theory]
     [InlineData(GameVersion.OR, false)]
     [InlineData(GameVersion.SN, true)]

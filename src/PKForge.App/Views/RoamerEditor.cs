@@ -1,4 +1,4 @@
-using PKForge.App.Theme;
+using PKForge.App.Services;
 using PKForge.App.ViewModels;
 using PKForge.Domain;
 using PKForge.Engine;
@@ -6,105 +6,104 @@ using PKForge.Engine;
 namespace PKForge.App.Views;
 
 /// <summary>
-/// Roaming legendaries (PKHeX SAV_Roamer3 / Roamer4 / Roamer5 / SAV_Roamer6). Rerolls draw a new
-/// seed with the game's own generation method, so the caught Pokémon stays legal; shiny is a seed
-/// search, never a PID edit.
+/// The legendaries that roam: each stands whole, its IVs and state at the right. A new PID comes
+/// from the game's own generation, so the one caught stays legal; a shiny is looked for, never made.
 /// </summary>
-public static class RoamerEditor
+internal sealed class RoamerEditor : SaveWindow
 {
-    private const string Reroll = "Reroll PID and IVs";
-    private const string RerollShiny = "Reroll until shiny (legal)";
-    private const string SetState = "Set roam state…";
-    private const string Times = "Times encountered…";
+    private IReadOnlyList<RoamerInfo> _roamers = [];
+    private readonly IReadOnlyList<string> _species = IPlatformApplication.Current?.Services.GetService<IGameDataService>()?.SpeciesNames ?? [];
 
-    public static async Task ShowAsync(Grid host, ISaveEngineSession session, BoxBrowserViewModel viewModel)
+    public static async Task<Sister?> ShowAsync(Grid host, ISpriteService sprites, ISaveEngineSession session, BoxBrowserViewModel viewModel)
     {
-        while (true)
+        var window = new RoamerEditor(host, sprites, session, viewModel);
+        await window.Completion;
+        return window.Next;
+    }
+
+    protected override Sister? World => ByTouch ? Sister.Roaming : null;
+
+    private RoamerEditor(Grid host, ISpriteService sprites, ISaveEngineSession session, BoxBrowserViewModel viewModel)
+        : base(host, sprites, session, viewModel, SaveAction.EditWorld) => Open();
+
+    protected override IReadOnlyList<(string Name, string Icon)> Pages => [("Roaming", "art_origin")];
+
+    private RoamerInfo? Chosen => At("r") is { } i && i < _roamers.Count ? _roamers[i] : null;
+
+    private static string StateOf(RoamerInfo r) => r.State.StartsWith("Not roaming", StringComparison.Ordinal) ? "Gone" : r.State.StartsWith("Not released", StringComparison.Ordinal) ? "Not yet" : r.State;
+
+    /// <summary>Who roams there, told by the place's name until the game has let it out.</summary>
+    private SpriteLook? LookOf(RoamerInfo r)
+    {
+        var species = r.Species != 0 ? r.Species : Math.Max(0, _species.ToList().FindIndex(n => n.Length > 0 && r.Label.StartsWith(n, StringComparison.Ordinal)));
+        return species == 0 ? null : new(species, 0, r.IsShiny);
+    }
+
+    protected override void Lay()
+    {
+        _roamers = RoamerService.GetRoamers(Session);
+        var columns = _roamers.Count switch { 1 => 1, 2 or 4 => 2, _ => 3 };
+        Many("r", _roamers.Count, columns, 44, Foot, _roamers.Count > columns ? 138 : 210, i =>
         {
-            var roamers = RoamerService.GetRoamers(session);
-            var options = roamers.Select(r => new PadOption($"{r.Label} · {r.State}",
-                Accent: r.IsShiny ? UiTokens.Gold : null, IconPath: r.IsShiny ? "shiny" : "rarity",
-                Detail: r.Species == 0 ? null : $"{r.SpeciesName} Lv.{r.Level}")).ToArray();
-            var choice = await EditorMenu.ShowAsync(host, "Roaming legendaries", null, options);
-            var index = Array.FindIndex(options, o => o.Label == choice);
-            if (index < 0) return;
-            if (!await ShowRoamerAsync(host, session, viewModel, roamers[index])) return;
+            var r = _roamers[i];
+            return (Cell("", EditKind.Form) with { Look = LookOf(r), Value = r.Species == 0 ? r.Label : r.SpeciesName, Dark = !r.IsActive },
+                new Stop(null, r.Label, StateOf(r).ToLowerInvariant() + "."));
+        });
+        if (_roamers.Count == 0) _empty = "Nobody roams in this game.";
+        if (Chosen is not { } on) return;
+        if (on.CanReroll)
+        {
+            Do("New PID and IVs", "px_refresh", () => RerollAsync(on, false), "X", "Reroll", ReadOnly);
+            Do("Shiny, legally", "icon_shiny", () => RerollAsync(on, true), "Y", "Shiny", ReadOnly || on.IsShiny);
+        }
+        if (on.Generation == 6)
+        {
+            Do("Where it stands", "art_origin", () => StateAsync(on), "+", "State", ReadOnly);
+            Do("Times met", "art_records", () => TimesAsync(on), null, "Met", ReadOnly);
         }
     }
 
-    private static async Task<bool> ShowRoamerAsync(Grid host, ISaveEngineSession session, BoxBrowserViewModel viewModel, RoamerInfo roamer)
+    protected override EditScene Dress(EditScene scene)
     {
-        var detail = Describe(roamer);
-        if (await WorldEventsMenu.BlockedAsync(host, roamer.Label, detail)) return true;
-
-        var actions = new List<PadOption>();
-        if (roamer.CanReroll)
+        scene = scene with { Emblem = "art_origin", Note = ReadOnly ? Refused : "" };
+        if (Chosen is not { } on) return Said(scene);
+        var facts = new List<(string, string)> { ("State", StateOf(on)) };
+        if (on.Species != 0) facts.Add(("Level", $"{on.Level}"));
+        if (on.Nature is { } nature) facts.Add(("Nature", nature));
+        if (on.Species != 0 && on.Pid is { } pid) facts.Add(("PID", $"{pid:X8}"));
+        if (on.Species != 0 && on.IVs.Count == 6)
         {
-            actions.Add(new PadOption(Reroll, IconPath: "dice", Detail: "New PID and IVs."));
-            actions.Add(new PadOption(RerollShiny, IconPath: "shiny", Accent: UiTokens.Gold, Detail: "It stays legal."));
+            facts.Add(("IVs", string.Join(" ", on.IVs)));
+            // Some games copy only part of them onto the one that's caught.
+            if (!on.CatchIVs.SequenceEqual(on.IVs)) facts.Add(("Once caught", string.Join(" ", on.CatchIVs)));
         }
-        if (roamer.Generation == 6)
+        if (on.TimesEncountered is { } times) facts.Add(("Met", times == 1 ? "Once" : $"{times} times"));
+        return Said(scene with
         {
-            actions.Add(new PadOption(SetState, IconPath: "map"));
-            actions.Add(new PadOption(Times, IconPath: "records"));
-        }
-        if (actions.Count == 0)
-        {
-            await EditorMenu.ShowAsync(host, roamer.Label, detail, "OK");
-            return true;
-        }
-
-        var choice = await EditorMenu.ShowAsync(host, roamer.Label, detail, actions.ToArray());
-        switch (choice)
-        {
-            case Reroll:
-            case RerollShiny:
-                var shiny = choice == RerollShiny;
-                return await WorldEventsMenu.WriteAsync(viewModel, s =>
-                {
-                    var after = RoamerService.Reroll(s, roamer.Index, shiny);
-                    return $"{after.SpeciesName}: new PID {after.Pid:X8}{(after.IsShiny ? " (shiny)" : "")}, IVs {string.Join("/", after.CatchIVs)}.";
-                });
-            case SetState:
-            {
-                var states = RoamerService.Gen6States.ToArray();
-                var picked = await EditorMenu.ShowAsync(host, "Roam state",
-                    null, states);
-                var state = Array.IndexOf(states, picked);
-                if (state < 0) return true;
-                return await WorldEventsMenu.WriteAsync(viewModel, s =>
-                    $"{RoamerService.SetGen6State(s, state).Label} is now {states[state].ToLowerInvariant()}.");
-            }
-            case Times:
-            {
-                var times = await StatsPopup.ShowSingleAsync(host, "Times encountered", (int)(roamer.TimesEncountered ?? 0), 9999, "0 - 9999");
-                if (times is not { } value) return true;
-                var current = RoamerService.Gen6States.ToList().IndexOf(roamer.State);
-                return await WorldEventsMenu.WriteAsync(viewModel, s =>
-                    $"{RoamerService.SetGen6State(s, Math.Max(0, current), (uint)value).Label}: met {value} time(s).");
-            }
-            default:
-                return true;
-        }
+            Look = LookOf(on), Types = LookOf(on) is { } look ? Session.GetSpeciesTypes(look.Species) : [], Name = on.Species == 0 ? on.Label : on.SpeciesName,
+            Facts = facts, Note = ReadOnly ? Refused : on.Note ?? "",
+        });
     }
 
-    private static string Describe(RoamerInfo r)
+    protected override IEnumerable<(string, string)> LastKeys => [("B", "Close")];
+
+    private Task RerollAsync(RoamerInfo on, bool shiny) => WriteAsync(s =>
     {
-        if (r.Species == 0)
-            return r.Note is null ? r.State : $"{r.State}{Environment.NewLine}{r.Note}";
-        var lines = new List<string> { $"{r.SpeciesName} · Lv.{r.Level} · {r.State}" };
-        if (r.Pid is { } pid)
-            lines.Add($"PID {pid:X8}{(r.Nature is null ? "" : $" · {r.Nature}")}{(r.IsShiny ? " · SHINY" : "")}");
-        if (r.IVs.Count == 6 && r.Species != 0)
-        {
-            lines.Add($"IVs {string.Join("/", r.IVs)} (HP/Atk/Def/SpA/SpD/Spe)");
-            if (!r.CatchIVs.SequenceEqual(r.IVs))
-                lines.Add($"Catch IVs {string.Join("/", r.CatchIVs)}");
-        }
-        if (r.TimesEncountered is { } times)
-            lines.Add($"Met {times} time(s)");
-        if (r.Note is not null)
-            lines.Add(r.Note);
-        return string.Join(Environment.NewLine, lines);
+        var after = RoamerService.Reroll(s, on.Index, shiny);
+        return $"{after.SpeciesName}: PID {after.Pid:X8}{(after.IsShiny ? ", shiny" : "")}.";
+    });
+
+    private async Task StateAsync(RoamerInfo on)
+    {
+        var states = RoamerService.Gen6States.ToArray();
+        if (await PadMenu.ShowAsync(_host, on.SpeciesName, null, states) is not { } picked || Array.IndexOf(states, picked) is not (>= 0 and var state)) return;
+        await WriteAsync(s => $"{RoamerService.SetGen6State(s, state).Label} is now {picked.ToLowerInvariant()}.");
+    }
+
+    private async Task TimesAsync(RoamerInfo on)
+    {
+        if (await StatsPopup.ShowSingleAsync(_host, "Times met", (int)(on.TimesEncountered ?? 0), 9999) is not { } times) return;
+        var state = Math.Max(0, RoamerService.Gen6States.ToList().IndexOf(on.State));
+        await WriteAsync(s => $"{RoamerService.SetGen6State(s, state, (uint)times).Label}: met {Words.Count(times, "time")}.");
     }
 }

@@ -45,16 +45,6 @@ public sealed class JsonSaveIdentityStore : ISaveIdentityStore
         Changed?.Invoke(identity.DocumentId);
     }
 
-    public void Reset(string documentId)
-    {
-        lock (_gate)
-        {
-            if (!_entries.Remove(documentId)) return;
-            Persist();
-        }
-        Changed?.Invoke(documentId);
-    }
-
     private void Persist()
     {
         if (_path is null) return;
@@ -76,7 +66,7 @@ public sealed class JsonSaveIdentityStore : ISaveIdentityStore
             foreach (var entry in JsonSerializer.Deserialize<List<SaveIdentity>>(File.ReadAllText(path)) ?? [])
                 if (entry is not null && !string.IsNullOrWhiteSpace(entry.DocumentId) && !entry.IsEmpty) entries[entry.DocumentId] = entry;
         }
-        catch (JsonException) { }
+        catch (JsonException) { AtomicFile.KeepDamaged(path); }
         catch (NotSupportedException) { }
         catch (IOException) { }
         return entries;

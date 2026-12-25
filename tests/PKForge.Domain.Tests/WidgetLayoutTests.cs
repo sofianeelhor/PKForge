@@ -53,7 +53,7 @@ public sealed class WidgetLayoutTests
     [Fact]
     public void Old_preview_sizes_and_new_installs_stay_on_auto()
     {
-        // What the Thor's file held: the old preview-only sizes, which never sized a widget.
+        // A file of an older version: its sizes were the preview's only, and never sized a widget.
         var old = HomeWidgetSettings.FromJson("""{"Partner":null,"EggSave":null,"WalkerBigNumber":true,"WalkerAlert":true,"WalkerSize":0,"PartnerSize":0,"EggSize":0}""");
         foreach (var slot in Enum.GetValues<WidgetSlot>())
         {

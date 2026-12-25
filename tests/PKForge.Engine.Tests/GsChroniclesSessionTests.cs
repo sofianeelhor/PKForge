@@ -41,9 +41,9 @@ public sealed class GsChroniclesSessionTests
             var off = (slot * 14 + id) * 0x1000;
             if (id == 0)
             {
-                StringConverter3.SetString(data.AsSpan(off, 7), "Mia", 7, jp: false);
-                BinaryPrimitives.WriteUInt16LittleEndian(data.AsSpan(off + 0xA), 4572);
-                BinaryPrimitives.WriteUInt16LittleEndian(data.AsSpan(off + 0xC), 10025);
+                StringConverter3.SetString(data.AsSpan(off, 7), "Lyra", 7, jp: false);
+                BinaryPrimitives.WriteUInt16LittleEndian(data.AsSpan(off + 0xA), 12345);
+                BinaryPrimitives.WriteUInt16LittleEndian(data.AsSpan(off + 0xC), 54321);
             }
             if (id == 1)
             {
@@ -114,7 +114,7 @@ public sealed class GsChroniclesSessionTests
         Assert.Equal("Mesprit", mesprit.SpeciesName);
         Assert.Equal(5, mesprit.Level);
         Assert.Equal(15, mesprit.Move1);
-        Assert.Equal("Mia", session.GetTrainer().Name);
+        Assert.Equal("Lyra", session.GetTrainer().Name);
     }
 
     [Fact]
@@ -261,11 +261,11 @@ public sealed class GsChroniclesSessionTests
         Assert.Equal(15, mesprit.Move1); // Cut
         Assert.Equal(814, mesprit.Move2); // GSC 730 Dual Wingbeat -> national 814
         Assert.Equal(155, mesprit.HeldItem); // GSC 139 Oran Berry -> national 155
-        Assert.Equal("Mia", mesprit.OriginalTrainer);
+        Assert.Equal(session.GetTrainer().Name, mesprit.OriginalTrainer);
         Assert.True(session.ReadEntity(-1, 1).IsEmpty);
 
         var trainer = session.GetTrainer();
-        Assert.Equal(("Mia", 4572, 10025, 10000u), (trainer.Name, trainer.TID, trainer.SID, trainer.Money));
+        Assert.Equal("3FED8332D5E9", PlayerFacts.Of(trainer.Name, trainer.TID, trainer.SID, trainer.Money));
         Assert.Equal(new DexEntryState(true, true), session.GetDexEntry(481));
         Assert.Equal(1, session.GetDexProgress().Caught);
 
@@ -297,6 +297,6 @@ public sealed class GsChroniclesSessionTests
         Assert.True(reopened.DuplicateSlot(-1, 0, 24, 0));
         using var boxed = new GsChroniclesEngineSession(reopened.Serialize());
         Assert.Equal(481, boxed.ReadEntity(24, 0).Species);
-        Assert.Equal("Mia", boxed.GetTrainer().Name);
+        Assert.Equal(session.GetTrainer().Name, boxed.GetTrainer().Name);
     }
 }

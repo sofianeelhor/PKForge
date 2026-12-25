@@ -51,13 +51,16 @@ public static class ItemLores
     /// <summary>The latest English description; the short effect when the games wrote none.</summary>
     private static string? About(JsonElement root)
     {
+        // A machine teaches another move in each game, and this text doesn't say which game's it is.
+        if (root.TryGetProperty("name", out var name) && name.GetString() is { Length: > 2 } slug
+            && slug[..2] is "tm" or "hm" or "tr" && slug.AsSpan(2).IndexOfAnyExceptInRange('0', '9') < 0) return null;
         string? latest = null;
         var latestOrder = -1;
         foreach (var entry in Array(root, "flavor_text_entries"))
         {
             if (Name(entry, "language") != "en") continue;
             var order = System.Array.FindIndex(Groups, g => g.Group == Name(entry, "version_group"));
-            if (order < latestOrder || !entry.TryGetProperty("text", out var text)) continue;
+            if (order < latestOrder || !entry.TryGetProperty("text", out var text) || text.GetString() is null or "N/A") continue;
             latestOrder = order;
             latest = text.GetString();
         }

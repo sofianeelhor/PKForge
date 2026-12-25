@@ -183,8 +183,9 @@ public sealed record WalkerPendingCatch(string Data, string Format, string Name,
 /// in the same write that records this, each catch is marked as it reaches the Bank, and the finds
 /// reach the Item Bank under <see cref="Key"/>, which the Item Bank takes only once.
 /// </summary>
+/// <param name="Waits">Everything is banked, but the Pokémon's save could not be written: it grows when that save can be.</param>
 public sealed record WalkerPendingHome(string Key, WalkerWalk Walk, WalkerHomecoming Home,
-    IReadOnlyList<WalkerPendingCatch> Catches, IReadOnlyList<string> Notes, bool ItemsBanked = false);
+    IReadOnlyList<WalkerPendingCatch> Catches, IReadOnlyList<string> Notes, bool ItemsBanked = false, bool Waits = false);
 
 /// <summary>
 /// The Pokéwalker's rules, pure: 20 steps a watt, courses opened by lifetime watts (and the
@@ -365,12 +366,12 @@ public static class WalkerRules
         return (state, left, Math.Abs(patch - round.Patch) == 1 ? WalkerDowsingOutcome.Close : WalkerDowsingOutcome.Far);
     }
 
-    /// <summary>The walk ends: what the Pokémon brings home. EXP is one per step, friendship one
-    /// per 256 steps; the state forgets the walk and keeps the watts.</summary>
     /// <summary>The once-only key of a walk's homecoming: when it started, its seed and who walked.</summary>
     public static string HomeKey(WalkerWalk walk) =>
         $"walk:{walk.Started.ToUnixTimeMilliseconds()}:{walk.Seed}:{walk.ResidentId}";
 
+    /// <summary>The walk ends: what the Pokémon brings home. EXP is one per step, friendship one
+    /// per 256 steps; the state forgets the walk and keeps the watts.</summary>
     public static (WalkerState State, WalkerHomecoming Homecoming) Return(WalkerState state)
     {
         if (state.Walk is not { } walk) throw new InvalidOperationException("Nobody is on a walk.");

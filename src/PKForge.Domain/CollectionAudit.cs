@@ -105,4 +105,14 @@ public static class RibbonAlbum
         }
         return entries;
     }
+
+    /// <summary>Whether what it has of a ribbon is legal, or would be once given; null when nobody can say.
+    /// A mark comes from how it was met, so one it doesn't have is never judged.</summary>
+    public static bool? Legal(RibbonEntry ribbon, IReadOnlyDictionary<string, int>? legalMaxima)
+    {
+        if (legalMaxima is null || ribbon.IsReadOnly) return null;
+        var most = legalMaxima.GetValueOrDefault(ribbon.Id);
+        if (ribbon.Value == 0 && most == 0) return ribbon.IsMark ? null : false;
+        return ribbon.Value <= most;
+    }
 }

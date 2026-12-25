@@ -85,8 +85,6 @@ public static class PksmBankFile
     public const int CurrentVersion = 3;
     public const int SlotsPerBox = 30;
     public const int MaxBoxes = 500;
-    /// <summary>PKSM's <c>BANK_DEFAULT_SIZE</c> - the size a bank gets when banks.json names none.</summary>
-    public const int DefaultBoxes = 50;
     public const int HeaderSize = 16;
     public const int V1HeaderSize = 12;
     public const int EntrySize = 0x150;

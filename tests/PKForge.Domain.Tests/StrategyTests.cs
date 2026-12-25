@@ -85,6 +85,22 @@ public sealed class StrategyTests
     // ── Abilities ─────────────────────────────────────────────────────────────
 
     [Fact]
+    public void EvolvingSaysWhatTheAbilityItLosesOrGainsChanges()
+    {
+        // Haunter to Gengar in Gen 8: Levitate gives way to Cursed Body.
+        var haunter = Matchup.Defense(8, [Ghost, Poison], Matchup.Levitate, "Levitate");
+        var gengar = Matchup.Defense(8, [Ghost, Poison], 130, "Cursed Body");
+        Assert.Equal([(Ground, 0d, 2d)], Matchup.Changes(haunter, gengar));
+        Assert.Equal("Without Levitate, Ground moves land", Matchup.Said(haunter, gengar));
+        Assert.Equal("Ground moves do nothing to it now", Matchup.Said(gengar, haunter));
+        // A type that changes says nothing of an ability: Charmeleon to Charizard.
+        var charizard = Matchup.Defense(8, [Fire, 2]);
+        Assert.Contains((Ground, 2d, 0d), Matchup.Changes(Matchup.Defense(8, [Fire]), charizard));
+        Assert.Null(Matchup.Said(Matchup.Defense(8, [Fire]), charizard));
+        Assert.Empty(Matchup.Changes(charizard, charizard));
+    }
+
+    [Fact]
     public void Levitate_and_absorbing_abilities_make_immunities()
     {
         var card = Matchup.Defense(9, [Ghost, Poison], Matchup.Levitate, "Levitate"); // Gengar (Gen 9 has no Levitate Gengar, the maths is the same)

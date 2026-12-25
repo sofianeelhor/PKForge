@@ -3,9 +3,9 @@ using SkiaSharp;
 namespace PKForge.Chrome;
 
 /// <summary>
-/// The cry button: a flat pill in the name banner's frame colour, the pixel speaker (px_cry)
+/// The cry button: a flat pill in the name banner's frame colour, the cry icon
 /// and "Cry" in ink, an ink rim so it reads as something to press. While a cry plays it turns
-/// the theme's rim cyan and the speaker shows its second wave (px_cry_waves). No gradient, no
+/// the theme's rim cyan. No gradient, no
 /// glow: two flat states, like the level chip it sits beside.
 /// </summary>
 public static class CryChipPaint
@@ -21,7 +21,7 @@ public static class CryChipPaint
     }
 
     /// <summary>
-    /// Paints the chip. <paramref name="speaker"/> is the white px_cry or px_cry_waves icon (tinted
+    /// Paints the chip. <paramref name="speaker"/> is the white cry icon (tinted
     /// here), null while it loads. <paramref name="playing"/> is the short frame shown while a cry plays.
     /// </summary>
     public static void Draw(SKCanvas c, SKRect chip, SKImage? speaker, SKFont font, bool playing)
@@ -30,9 +30,9 @@ public static class CryChipPaint
         var radius = chip.Height / 2;
         var rim = MathF.Max(2, MathF.Round(chip.Height / 15));
         using (var fill = new SKPaint { Color = playing ? theme.Rim : theme.NameFrame, IsAntialias = true })
-            c.DrawRoundRect(chip, radius, radius, fill);
+            c.DrawRoundRectPx(chip, radius, radius, fill);
         using (var edge = new SKPaint { Color = playing ? Pksm.Ink : theme.Rim, IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = rim })
-            c.DrawRoundRect(SKRect.Inflate(chip, -rim / 2, -rim / 2), radius - rim / 2, radius - rim / 2, edge);
+            c.DrawRoundRectPx(SKRect.Inflate(chip, -rim / 2, -rim / 2), radius - rim / 2, radius - rim / 2, edge);
 
         // The frame's dark on cyan while it plays, the banner's pale ink on the dark frame at rest.
         var ink = playing ? theme.NameFrame : Pksm.Ink;

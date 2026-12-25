@@ -27,8 +27,6 @@ internal static class RadicalRedFormat
     public const int PartyCountOffset = 0x34;
     public const int PartyOffset = 0x38;
     public const int PartyMonSize = 100;
-
-    public const int StreamSections = 9; // section ids 5..13
     public const int StreamSize = 8 * 0xFF0 + 0x450; // 0x83D0, the whole PokemonStorage block
     public const int PcMonSize = 58;
     public const int BoxSlotCount = 30;
@@ -158,8 +156,6 @@ internal static class RadicalRedFormat
     // (1-based 20-22) sit at RAM 0x203CB44 + 1740*i (pokemon_storage_system.c), i.e.
     // region offset 0xB0C; box 19 straddles the sector boundary at file 0x1F000.
     public const int RawRegionFile = 0x1E000;
-    public const int RawRegionSize = 0x1FE0;
-    public const int RawBoxesRegionOffset = 0xB0C;
 
     /// <summary>File offset of a raw-region offset, accounting for the footer gap.</summary>
     public static int RawFileOffset(int regionOffset) =>

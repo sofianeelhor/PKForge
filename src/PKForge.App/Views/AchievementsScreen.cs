@@ -10,23 +10,19 @@ using SkiaSharp.Views.Maui.Controls;
 namespace PKForge.App.Views;
 
 /// <summary>
-/// The achievements as a Trainer Passport (<see cref="AchievementsPaint"/>), opened from
-/// Home and from the Hall of Fame museum (Y): each category a visa page of ink stamps, the
-/// stamp under the cursor in the note on the right page (and on the second screen). The d-pad
-/// walks the stamps, L/R turn the page, A puts the cursor on the note, B goes back. A tap picks
-/// a tab or a stamp, a second tap on the picked stamp focuses the note, a sideways swipe on the
-/// book turns the page. Nothing here writes.
+/// The achievements as a medal box (<see cref="MedalBoxPaint"/>), opened from
+/// Home and from the Hall of Fame museum (Y): each category a box of medals in a honeycomb, the
+/// medal under the cursor on the sheet on the right (the second screen shows every category). The
+/// d-pad walks the medals, L/R change category, A puts the cursor on the sheet, B goes back. A tap
+/// picks a category or a medal, a second tap on the picked medal focuses the sheet, a sideways swipe on the
+/// box opens the next category. Nothing here writes.
 /// </summary>
-internal sealed class AchievementsScreen : IPadHandler
+internal sealed partial class AchievementsScreen : IPadHandler
 {
     // Item sprites trimmed to their pixels: decoded once, kept across openings.
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, SKImage?> Sprites = new(StringComparer.Ordinal);
     private static Task? _warming;
     private static int _warmedTheme = -1;
-
-    // The page turn: whole steps, a frame each.
-    private const int TurnSteps = 6;
-    private const int TurnFrameMs = 36;
 
     private readonly Grid _host;
     private readonly Grid _overlay;
@@ -35,7 +31,7 @@ internal sealed class AchievementsScreen : IPadHandler
     private readonly AchievementService? _service;
     private readonly SecondScreenState? _second;
     private readonly SecondScreenClaim? _claim;
-    private readonly float _slop;
+    private readonly FingerTracker _finger = new();
     private readonly long _opened = Stopwatch.GetTimestamp();
     private IReadOnlyList<AchievementProgress> _all;
     private List<AchievementTile> _tiles = [];
@@ -44,16 +40,12 @@ internal sealed class AchievementsScreen : IPadHandler
     private int _cursor;
     private bool _detail;
     private bool _painted;
-    private SKPoint? _press;
-    private AchievementsScene? _turning;
-    private int _turnStep;
-    private int _turnDirection;
-    private IDispatcherTimer? _turnTimer;
 
     /// <summary>Shows the achievements over <paramref name="host"/> until the player goes back.</summary>
     public static async Task ShowAsync(Grid host)
     {
         PerfTrace.Mark("achievements.open");
+        HomeNews.AchievementsSeen();
         var screen = new AchievementsScreen(host);
         var router = IPlatformApplication.Current?.Services.GetService<GamepadRouter>();
         router?.Push(screen);
@@ -73,7 +65,7 @@ internal sealed class AchievementsScreen : IPadHandler
     }
 
     /// <summary>
-    /// Decodes the sprites and bakes every stamp for the current theme off the UI thread (the
+    /// Decodes the item sprites off the UI thread (the
     /// Home button and the museum call it before the screen can be opened).
     /// </summary>
     public static void Prewarm(IReadOnlyList<AchievementProgress>? all = null)
@@ -88,9 +80,8 @@ internal sealed class AchievementsScreen : IPadHandler
             var watch = Stopwatch.StartNew();
             try
             {
-                PassportArt.Trim();
                 foreach (var category in AchievementsPaint.Categories) Sprite(AchievementsPaint.TabSprite(category));
-                PassportArt.Warm(snapshot.Select(p => new AchievementTile(p, Sprite(p.Definition.Icon))));
+                foreach (var progress in snapshot) Sprite(progress.Definition.Icon);
                 PerfTrace.Log("achievements.prewarm", watch);
             }
             catch (Exception error) { AppLog.Warn("achievements", $"Prewarm failed: {error.Message}"); }
@@ -108,24 +99,27 @@ internal sealed class AchievementsScreen : IPadHandler
         Page(0);
 
         _canvas.PaintSurface += PaintGuard.Wrap("AchievementsScreen.OnPaint", OnPaint);
-        _canvas.Touch += OnTouch;
-        _slop = 10 * (float)Math.Max(1, DeviceDisplay.Current.MainDisplayInfo.Density);
-        var footer = DsChrome.Footer(
-            ("◀▶", "Move", null),
-            ("LR", "Category", () => OnPadButton(PadButton.R)),
-            ("A", "Details", () => OnPadButton(PadButton.A)),
-            ("B", "Back", () => OnPadButton(PadButton.B)));
-        var screen = new Grid
+        _canvas.Touch += TouchGuard.Wrap("AchievementsScreen.OnTouch", OnTouch);
+        if (TouchMode.On) _overlay = Kit.AttachOverlay(host, _canvas);
+        else
         {
-            Padding = new Thickness(14, 12, 14, 0),
-            RowSpacing = 10,
-            RowDefinitions = [new(GridLength.Star), new(GridLength.Auto)],
-            Children = { _canvas, footer },
-        };
-        Grid.SetRow(footer, 1);
-        _overlay = Kit.AttachOverlay(host, new Grid { Children = { DsChrome.GridBackground(), screen } });
+            var footer = DsChrome.Footer(
+                ("◀▶", "Move", null),
+                ("LR", "Category", () => OnPadButton(PadButton.R)),
+                ("A", "Details", () => OnPadButton(PadButton.A)),
+                ("B", "Back", () => OnPadButton(PadButton.B)));
+            var screen = new Grid
+            {
+                Padding = new Thickness(14, 12, 14, 0),
+                RowSpacing = 10,
+                RowDefinitions = [new(GridLength.Star), new(GridLength.Auto)],
+                Children = { _canvas, footer },
+            };
+            Grid.SetRow(footer, 1);
+            _overlay = Kit.AttachOverlay(host, new Grid { Children = { DsChrome.GridBackground(), screen } });
+        }
 
-        // The lower screen shows the stamp under the cursor until the screen closes.
+        // The lower screen shows the overview until the screen closes.
         _claim = _second?.Routes.OpenOverlay(SecondScreenOwner.Achievements);
         Publish();
         if (_service is not null)
@@ -141,11 +135,11 @@ internal sealed class AchievementsScreen : IPadHandler
 
     private void Close()
     {
-        _turnTimer?.Stop();
         if (_service is not null) _service.Unlocked -= OnUnlocked;
         _claim?.Release();
         if (_second is not null) _second.Achievement = null;
         _host.Remove(_overlay);
+        _board?.Free();
     }
 
     private void OnUnlocked(AchievementEvaluation _) => MainThread.BeginInvokeOnMainThread(Reload);
@@ -157,7 +151,6 @@ internal sealed class AchievementsScreen : IPadHandler
         var at = _cursor;
         Page(_category);
         _cursor = Math.Clamp(at, 0, Math.Max(0, _tiles.Count - 1));
-        LoadReward();
         Publish();
         _canvas.InvalidateSurface();
     }
@@ -170,58 +163,24 @@ internal sealed class AchievementsScreen : IPadHandler
         var page = AchievementsPaint.Categories[_category];
         _tiles = [.. _all.Where(p => p.Definition.Category == page).Select(p => new AchievementTile(p, Sprite(p.Definition.Icon)))];
         _cursor = 0;
-        LoadReward();
-    }
-
-    /// <summary>The scene of the colour scheme the stamp under the cursor gives (kept once read).</summary>
-    private void LoadReward()
-    {
-        if (Current is { Hidden: false, RewardScene: null, Scheme: { } scheme } tile)
-            _tiles[_cursor] = tile with { RewardScene = DsChrome.ThemeArt(scheme.BackdropIn(DateTime.Now.Month)) };
     }
 
     private int Rows => (_tiles.Count + AchievementsPaint.Columns - 1) / AchievementsPaint.Columns;
 
-    /// <summary>Turns to another category, the page flipping over when motion is on.</summary>
+    /// <summary>Opens another category.</summary>
     private void TurnPage(int delta)
     {
         if (delta == 0) return;
-        var before = Scene();
         Page(_category + delta);
         _detail = false;
-        if (MotionSetting.Decorative)
-        {
-            _turning = before with { Turning = null };
-            _turnStep = 1;
-            _turnDirection = Math.Sign(delta);
-            _turnTimer ??= CreateTurnTimer();
-            _turnTimer.Start();
-        }
         Publish();
         _canvas.InvalidateSurface();
-    }
-
-    private IDispatcherTimer CreateTurnTimer()
-    {
-        var timer = _canvas.Dispatcher.CreateTimer();
-        timer.Interval = TimeSpan.FromMilliseconds(TurnFrameMs);
-        timer.Tick += (_, _) =>
-        {
-            if (++_turnStep >= TurnSteps)
-            {
-                _turning = null;
-                timer.Stop();
-            }
-            _canvas.InvalidateSurface();
-        };
-        return timer;
     }
 
     private void Move(int index)
     {
         if (_tiles.Count == 0) return;
         _cursor = Math.Clamp(index, 0, _tiles.Count - 1);
-        LoadReward();
         Publish();
         _canvas.InvalidateSurface();
     }
@@ -235,7 +194,7 @@ internal sealed class AchievementsScreen : IPadHandler
 
     private AchievementTile? Current => _tiles.Count == 0 ? null : _tiles[Math.Clamp(_cursor, 0, _tiles.Count - 1)];
 
-    /// <summary>The stamp under the cursor, for the second screen.</summary>
+    /// <summary>The medal under the cursor, for the second screen.</summary>
     private void Publish()
     {
         if (_second is not null && _claim is not null) _second.Achievement = Current;
@@ -245,7 +204,8 @@ internal sealed class AchievementsScreen : IPadHandler
 
     /// <summary>An item sprite trimmed to its pixels; a missing one falls back to the Poké Ball.</summary>
     internal static SKImage? Sprite(string name) =>
-        Sprites.GetOrAdd(name, n => Load(n) ?? (n == AchievementCatalog.FallbackIcon ? null : Sprite(AchievementCatalog.FallbackIcon)));
+        // The Pokédex's own sprite reads badly on a medal: the blue recorder stands for it.
+        Sprites.GetOrAdd(name == "pokedex" ? "vs-recorder" : name, n => Load(n) ?? (n == AchievementCatalog.FallbackIcon ? null : Sprite(AchievementCatalog.FallbackIcon)));
 
     private static SKImage? Load(string name)
     {
@@ -260,12 +220,19 @@ internal sealed class AchievementsScreen : IPadHandler
         }
         catch (Exception error) when (error is IOException or FileNotFoundException)
         {
-            AppLog.Warn("achievements", $"No stamp sprite {name}: {error.Message}");
+            AppLog.Warn("achievements", $"No medal sprite {name}: {error.Message}");
             return null;
         }
     }
 
     private static IReadOnlyList<SKImage?> TabIcons => [.. AchievementsPaint.Categories.Select(c => Sprite(AchievementsPaint.TabSprite(c)))];
+
+    /// <summary>The second screen's overview, the category of <paramref name="current"/> lit.</summary>
+    internal static void PaintOverview(SKCanvas c, SKImageInfo info, AchievementTile? current)
+    {
+        var category = current is null ? -1 : AchievementsPaint.Categories.ToList().IndexOf(current.Progress.Definition.Category);
+        MedalBoxPaint.PaintOverview(c, info, Read(AchievementService.Current), TabIcons, category);
+    }
 
     // ── Paint and input ──
 
@@ -274,9 +241,8 @@ internal sealed class AchievementsScreen : IPadHandler
     private void OnPaint(object? sender, SKPaintSurfaceEventArgs args)
     {
         args.Surface.Canvas.Clear(SKColors.Transparent);
-        var scene = Scene();
-        if (_turning is not null) scene = scene with { Turning = _turning, Turn = _turnStep / (float)TurnSteps, TurnDirection = _turnDirection };
-        _hits = AchievementsPaint.Paint(args.Surface.Canvas, args.Info, scene, BoxBrowserPage.PixelTypeface());
+        if (TouchMode.On) Board.Paint(args.Surface.Canvas, args.Info, PaintTouch);
+        else _hits = MedalBoxPaint.Paint(args.Surface.Canvas, args.Info, Scene(), BoxBrowserPage.PixelTypeface());
         if (!_painted)
         {
             _painted = true;
@@ -287,26 +253,13 @@ internal sealed class AchievementsScreen : IPadHandler
 
     private void OnTouch(object? sender, SKTouchEventArgs args)
     {
-        args.Handled = true;
-        switch (args.ActionType)
+        if (TouchMode.On) { args.Handled = true; Board.Touch(args); return; }
+        switch (_finger.Handle(_canvas, args))
         {
-            case SKTouchAction.Pressed:
-                _press = args.Location;
-                return;
-            case SKTouchAction.Released when _press is { } start:
-                _press = null;
-                var dx = args.Location.X - start.X;
-                // A sideways swipe on the book turns the page, the way a finger would.
-                if (Math.Abs(dx) > _slop * 4 && Math.Abs(dx) > 2 * Math.Abs(args.Location.Y - start.Y) && _hits is { } book && book.Book.Contains(start))
-                {
-                    TurnPage(dx < 0 ? 1 : -1);
-                    return;
-                }
-                if (Math.Abs(dx) <= _slop && Math.Abs(args.Location.Y - start.Y) <= _slop) Tap(start);
-                return;
-            case SKTouchAction.Cancelled:
-                _press = null;
-                return;
+            case FingerResult.Tap: Tap(_finger.Start); return;
+            // A sideways swipe on the box opens the next category.
+            case FingerResult.SwipeLeft when _hits?.Box.Contains(_finger.Start) == true: TurnPage(1); return;
+            case FingerResult.SwipeRight when _hits?.Box.Contains(_finger.Start) == true: TurnPage(-1); return;
         }
     }
 
@@ -324,10 +277,20 @@ internal sealed class AchievementsScreen : IPadHandler
             else { Move(index); Focus(false); }
             return;
         }
-        if (hits.Note.Contains(point)) Focus(true);
+        if (hits.Sheet.Contains(point)) Focus(true);
     }
 
     public bool OnPadButton(PadButton button)
+    {
+        _board?.Drop();
+        var was = _cursor;
+        var taken = Press(button);
+        // The cursor is where it was: no tick.
+        if (_cursor == was) IPlatformApplication.Current?.Services.GetService<GamepadRouter>()?.Still();
+        return taken;
+    }
+
+    private bool Press(PadButton button)
     {
         const int columns = AchievementsPaint.Columns;
         switch (button)
@@ -338,6 +301,7 @@ internal sealed class AchievementsScreen : IPadHandler
             case PadButton.Down when _cursor / columns < Rows - 1: Move(_cursor + columns); return true;
             case PadButton.L: TurnPage(-1); return true;
             case PadButton.R: TurnPage(1); return true;
+            case PadButton.A when TouchMode.On: return true; // the sheet is never out of reach
             case PadButton.A: Focus(true); return true;
             case PadButton.B when _detail: Focus(false); return true;
             case PadButton.B: _closed.TrySetResult(); return true;

@@ -5,7 +5,7 @@ using Xunit;
 
 namespace PKForge.Engine.Tests;
 
-/// <summary>Regression coverage for the app/PKHeX stat-order boundary and no-op editor saves.</summary>
+/// <summary>The app/PKHeX stat-order boundary and no-op editor saves.</summary>
 public sealed class StatOrderAndNoOpEditTests
 {
     private static string TestsRoot()

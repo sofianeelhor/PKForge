@@ -13,7 +13,7 @@ namespace PKForge.App;
 /// <summary>
 /// Counts the Pokéwalker's steps with PKForge closed. On some devices (the AYN Thor) the step
 /// counter only counts while an app holds a listener on it; nothing else does there, so steps
-/// walked with PKForge closed were lost. During a walk, and only then, this foreground service
+/// walked with PKForge closed would be lost. During a walk, and only then, this foreground service
 /// (type <c>health</c>) holds that listener, counts each batch with the Pokéwalker's own code
 /// (<see cref="WalkerRules.Count"/>), keeps the walk file, the widget and a silent notification
 /// up to date. The player can turn it off ("Count steps with the app closed", the Pokéwalker's
@@ -83,7 +83,7 @@ public sealed class WalkerStepService : Service
     /// Starts the service (<paramref name="run"/>) or stops it, and enables the boot receiver only
     /// while a walk should count. Call from the foreground: Android 12+ refuses a foreground service
     /// started from the background (<c>ForegroundServiceStartNotAllowedException</c>, caught here:
-    /// counting then waits for PKForge to open, as before the service).
+    /// counting then waits for PKForge to open).
     /// </summary>
     public static void Sync(Context context, bool run)
     {

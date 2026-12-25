@@ -18,11 +18,11 @@ internal static class RetroArchSaveContainer
     {
         if (!IsCompressed(bytes)) return bytes.ToArray();
         if (bytes.Length < 20 || !bytes.StartsWith(Magic))
-            throw new InvalidDataException("Unsupported or incomplete RetroArch compressed save header.");
+            throw Damaged("Unsupported or incomplete header.");
         var chunkSize = BinaryPrimitives.ReadUInt32LittleEndian(bytes[8..]);
         var length = BinaryPrimitives.ReadUInt64LittleEndian(bytes[12..]);
         if (chunkSize is 0 or > 64 * 1024 * 1024 || length is 0 or > MaxSaveSize)
-            throw new InvalidDataException("Invalid RetroArch compressed save size (maximum 32 MB).");
+            throw Damaged("Invalid size (maximum 32 MB).");
         var output = new byte[(int)length];
         var position = 20;
         for (var offset = 0; offset < output.Length;)
@@ -36,19 +36,19 @@ internal static class RetroArchSaveContainer
             using var input = new MemoryStream(bytes.Slice(position, (int)compressedLength).ToArray(), writable: false);
             using var zlib = new ZLibStream(input, CompressionMode.Decompress);
             try { zlib.ReadExactly(output.AsSpan(offset, count)); }
-            catch (EndOfStreamException error) { throw new InvalidDataException("Truncated RetroArch compressed save chunk.", error); }
+            catch (EndOfStreamException error) { throw Damaged("Truncated chunk.", error); }
             if (zlib.ReadByte() != -1)
-                throw new InvalidDataException("RetroArch compressed save chunk exceeds its declared size.");
+                throw Damaged("A chunk exceeds its declared size.");
             // ZLibStream can report EOF for a truncated trailer after returning all
             // payload bytes. Require the Adler-32 trailer explicitly as well.
             var expectedChecksum = BinaryPrimitives.ReadUInt32BigEndian(bytes.Slice(position + (int)compressedLength - 4, 4));
             if (Adler32(output.AsSpan(offset, count)) != expectedChecksum)
-                throw new InvalidDataException("Missing or invalid RetroArch compressed save checksum.");
+                throw Damaged("Missing or invalid checksum.");
             position += (int)compressedLength;
             offset += count;
         }
         if (position != bytes.Length)
-            throw new InvalidDataException("Unexpected trailing data in RetroArch compressed save.");
+            throw Damaged("Unexpected trailing data.");
         return output;
     }
 
@@ -97,5 +97,8 @@ internal static class RetroArchSaveContainer
         return (b << 16) | a;
     }
 
-    private static InvalidDataException Truncated() => new("Invalid or truncated RetroArch compressed save chunk.");
+    private static InvalidDataException Truncated() => Damaged("Invalid or truncated chunk.");
+
+    private static InvalidDataException Damaged(string detail, Exception? error = null) =>
+        new("PKForge can't read this RetroArch save. It may be damaged.", new InvalidDataException(detail, error));
 }

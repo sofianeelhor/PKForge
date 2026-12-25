@@ -21,6 +21,25 @@ public static class WidgetLinks
 
     private static Page? Top => Navigation?.NavigationStack.LastOrDefault();
 
+    /// <summary>The page the player sees.</summary>
+    internal static ContentPage? Front => Top as ContentPage;
+
+    /// <summary>Whether the page a view is on is the one in front.</summary>
+    internal static bool IsFront(Element view)
+    {
+        for (Element? at = view; at is not null; at = at.Parent)
+            if (at is Page page) return ReferenceEquals(page, Top);
+        return false;
+    }
+
+    /// <summary>Whether the page a view is on is still open, in front or under another one.</summary>
+    internal static bool IsOpen(Element view)
+    {
+        for (Element? at = view; at is not null; at = at.Parent)
+            if (at is Page page) return Navigation?.NavigationStack.Contains(page) == true;
+        return false;
+    }
+
     /// <summary>
     /// Asks for a screen (from MainActivity, on a widget's or a shortcut's intent). Runs on the main
     /// thread, after any link still in progress; a second request for a link already waiting or
@@ -71,6 +90,8 @@ public static class WidgetLinks
             if (!home.Appeared.IsCompleted) return false;
             await Task.Delay(400);
         }
+        // The setup stands before every page: the link waits for its end.
+        await SetupWizard.OverAsync();
         return true;
     }
 

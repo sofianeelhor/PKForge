@@ -9,8 +9,8 @@ namespace PKForge.Engine.Tests;
 
 /// <summary>
 /// A CFRU record crossing to another game goes through a PK3, and every id in it must be the
-/// national twin of the hack's own: v3.0.3 copied Radical Red's internal numbers across, so a
-/// Lairon (Radical Red 383) arrived as Groudon (national 383) and a Castform as Jirachi.
+/// national twin of the hack's own: with Radical Red's internal numbers copied across, a
+/// Lairon (Radical Red 383) would arrive as Groudon (national 383) and a Castform as Jirachi.
 /// Every Pokémon of the real and demo saves converts out with the same species, moves, held
 /// item, ability and ball names the hack shows, or is refused with the reason; every Pokémon
 /// of a vanilla FireRed save converts in the same way. Saves are gitignored (skipped in CI).
@@ -24,8 +24,6 @@ public sealed class CfruPk3ConversionTests(ITestOutputHelper output)
     {
         "thor/retroarch/mGBA/Radical-red-champ.sav",
         "thor/retroarch/mGBA/Pokémon Unbound (v2.1.1.1).srm",
-        "romhacks/demo/Radical Red.sav",
-        "romhacks/demo/Pokemon Unbound.srm",
         "romhacks/batch-2026-11-12/romhack/romhack saves/Pokemon - GS Chronicles.sav",
     };
 
@@ -114,8 +112,8 @@ public sealed class CfruPk3ConversionTests(ITestOutputHelper output)
 
     public static TheoryData<string> Destinations => new()
     {
-        "romhacks/demo/Radical Red.sav",
-        "romhacks/demo/Pokemon Unbound.srm",
+        "thor/retroarch/mGBA/Radical-red-champ.sav",
+        "thor/retroarch/mGBA/Pokémon Unbound (v2.1.1.1).srm",
         "romhacks/batch-2026-11-12/romhack/romhack saves/Pokemon - GS Chronicles.sav",
     };
 
@@ -137,7 +135,7 @@ public sealed class CfruPk3ConversionTests(ITestOutputHelper output)
             {
                 var why = TransferCompatibility.ExplainRefusal(export.Data, "It", hack.Snapshot.Format, 3, file, export.Format);
                 Assert.NotNull(why);
-                Assert.Contains("It cannot go to", why);
+                Assert.Contains("It can't go to", why);
                 Assert.True(hack.ReadEntity(free.Box, free.Slot).IsEmpty); // a refusal writes nothing
                 output.WriteLine(why);
                 refused++;

@@ -62,8 +62,6 @@ internal sealed class ExceededEngineSession : ISaveEngineSession
     public int Generation => 3;
     public IReadOnlyList<string> GameNames => [ExceededFormat.GameName];
     public int MaxSpeciesId => _tables.MaxSpecies;
-    public int BoxCount => ExceededFormat.BoxCount;
-    public int BoxSlotCount => ExceededFormat.BoxSlotCount;
 
     private int PartySector => _sections[ExceededFormat.SaveBlock1Section];
     private int PartyCount => Math.Min((int)_data[PartySector + ExceededFormat.PartyCountOffset], 6);
@@ -184,7 +182,8 @@ internal sealed class ExceededEngineSession : ISaveEngineSession
             mon.Stats, mon.CurrentHp, mon.StatusCondition, traits,
             // The record's ability is decoded nowhere (Data/README.md): say so instead of "(None)".
             AbilityName: "Not read from this save",
-            MoveNames: HackNames.UnmappedMoves(moves, MoveToNational, MoveName));
+            MoveNames: HackNames.UnmappedMoves(moves, MoveToNational, MoveName),
+            FormName: RadicalRed.RomhackForms.Word(national, form, traits, Expansion.ExpansionData.Instance.FormLabel(mon.Species)));
     }
 
     /// <summary>The PKHeX id of a raw expansion move, below the Z-moves where both builds agree; 0 past it.</summary>
@@ -235,10 +234,10 @@ internal sealed class ExceededEngineSession : ISaveEngineSession
         else if (edit.Gender is { } gender && gender != current.Gender) refused = "gender";
         else if (edit.Friendship is { } friendship && friendship != current.Friendship) refused = "friendship";
         if (refused is not null)
-            throw NotYet($"Changing a Pokémon's {refused}");
+            throw Expansion.ExpansionMon.Unproven($"A Pokémon's {refused}");
 
         if (edit.HeldItem is { } item && item != mon.HeldItem && !_tables.IsKnownItem(item))
-            throw new NotSupportedException($"Item {item} is not in Emerald Exceeded's item table.");
+            throw HackRefusal.Because("This item isn't in this game.", $"Item {item} is not in Emerald Exceeded's item table.");
         int?[] moves = [edit.Move1, edit.Move2, edit.Move3, edit.Move4];
         var stored = mon.Moves;
         // Edits speak PKHeX ids; the echo of a move shown as its national id (or as 0, unnamed) keeps the stored one.
@@ -251,8 +250,8 @@ internal sealed class ExceededEngineSession : ISaveEngineSession
         if (edit.Level is { } level && Math.Clamp(level, 1, 100) != current.Level)
         {
             if (mon.IsParty)
-                throw NotYet("Changing a party Pokémon's level (Emerald Exceeded computes party stats with a formula of its own; " +
-                    "move it to a box first, the game recalculates it when it rejoins the party)");
+                throw HackRefusal.Because("PKForge can't change its level in the party. Move it to a box, then edit it there.",
+                    "Emerald Exceeded computes party stats with a formula of its own; the game recalculates them when it rejoins the party.");
             if (!SpeciesKnown(mon))
                 throw NotYet("Changing the level of a species this Exceeded build numbers differently");
         }
@@ -321,8 +320,8 @@ internal sealed class ExceededEngineSession : ISaveEngineSession
         if (toBox == -1)
         {
             if (fromBox != -1)
-                throw NotYet("Moving a boxed Pokémon into the party (the game computes party stats with a formula of its own; " +
-                    "withdraw it in the game instead)");
+                throw HackRefusal.Because("PKForge can't take this Pokémon out of its box. Do it in the game.",
+                    "Emerald Exceeded computes party stats with a formula of its own.");
             MoveWithinParty(fromSlot, toSlot);
             return;
         }
@@ -333,7 +332,8 @@ internal sealed class ExceededEngineSession : ISaveEngineSession
         if (fromBox == -1)
         {
             if (!target.IsEmpty)
-                throw NotYet("Swapping a party Pokémon with a boxed one (the boxed one would need party stats)");
+                throw HackRefusal.Because("PKForge can't take this Pokémon out of its box. Do it in the game.",
+                    "Swapped with a party Pokémon, the boxed one would need party stats.");
             if (PartyCount <= 1)
                 throw new InvalidOperationException("The party must keep at least one Pokémon.");
             source.BoxPart.CopyTo(_storage.AsSpan(targetOffset));
@@ -548,6 +548,13 @@ internal sealed class ExceededEngineSession : ISaveEngineSession
 
     public TrainingCaps GetTrainingCaps() => new(31, 255);
 
+    /// <summary>Its IVs and EVs are decoded nowhere, and a party record's stats follow a formula of the game's own.</summary>
+    public TuneLimits GetTuneLimits(int box, int slot) => TuneLimits.For(Generation, GetTrainingCaps()) with
+    {
+        LevelWhy = box == -1 ? TuneLimits.OnlyInABox : TryMon(box, slot) is { IsEmpty: false } mon && SpeciesKnown(mon) ? null : TuneLimits.NotHere,
+        NatureWhy = TuneLimits.NotHere, IvWhy = TuneLimits.CantRead, TrainingWhy = TuneLimits.CantRead, ValuesKnown = false,
+    };
+
     public bool RerollNatureKeepShiny(int box, int slot, int nature) => false;
 
     public GenerationOutcome MakeMine(int box, int slot, TrainerProfile? profile = null)
@@ -568,7 +575,6 @@ internal sealed class ExceededEngineSession : ISaveEngineSession
     public bool IsDexSpecies(int species) => false;
     public DexProgress GetDexProgress() => new(0, 0, 0);
     public void SetDexEntry(int species, bool seen, bool caught) => throw NotYet("The Pokédex editor");
-    public void CompleteDex() => throw NotYet("The complete-dex action");
 
     // ── Unsupported bulk / bank surfaces ──
 
@@ -598,8 +604,6 @@ internal sealed class ExceededEngineSession : ISaveEngineSession
     public void SetStylePoints(int value) { }
     public MysteryGiftInbox GetMysteryGiftInbox() => new(false, []);
     public TrainerRecordsInfo GetTrainerRecords() => new(false, []);
-    public bool SupportsRTCRepair => false;
-    public void RepairRTC() { }
 
     public MetInfo GetMetInfo(int box, int slot) => throw NotYet("Met/origin editing");
     public void ApplyMetEdit(int box, int slot, MetEdit edit) => throw NotYet("Met/origin editing");
@@ -661,10 +665,10 @@ internal sealed class ExceededEngineSession : ISaveEngineSession
     public PokerusInfo GetPokerus(int box, int slot) => new(false, PokerusStatus.Susceptible, 0, 0);
     public void SetPokerus(int box, int slot, PokerusStatus status) => throw NotYet("Pokérus editing");
     public IReadOnlyList<RibbonEntry> GetRibbons(int box, int slot) => [];
+    public bool KeepsRibbons => false;
     public void SetRibbon(int box, int slot, string id, int value) => throw NotYet("Ribbon editing");
     public AffixedRibbonInfo GetAffixedRibbon(int box, int slot) => new(false, -1, string.Empty, []);
     public void SetAffixedRibbon(int box, int slot, int ribbonIndex) => throw NotYet("Title ribbon editing");
-    public IReadOnlyDictionary<string, int> GetObtainableRibbonMaxima(int box, int slot) => new Dictionary<string, int>();
     public int AwardAllObtainableRibbons(int box, int slot) => 0;
 
     public bool SupportsLegalityAnalysis => false;
@@ -676,5 +680,5 @@ internal sealed class ExceededEngineSession : ISaveEngineSession
 
     public void Dispose() => _disposed = true;
 
-    private static NotSupportedException NotYet(string what) => new($"{what} is not available for Emerald Exceeded saves.");
+    private static NotSupportedException NotYet(string what) => HackRefusal.NotYet($"{what} is not available for Emerald Exceeded saves.");
 }

@@ -90,8 +90,8 @@ public sealed class BankBoxRemapTests
         Assert.All(listed, asset => Assert.Equal("art:" + asset, BankWallpaper.Art(asset).Id));
         // PKHeX 26.10 (86afdc9f4) bundles 17 more pictures: Emerald's Walda wallpaper, Pokémon Box
         // Ruby & Sapphire's extras (the last one is the empty "My Wallpaper" frame) and Colosseum /
-        // XD backdrops at another size (384x320). Offering them in the Bank picker is a visual
-        // choice left to the maintainer; every other bundled picture must still be listed.
+        // XD backdrops at another size (384x320). The Bank picker leaves them out; every other
+        // bundled picture must be listed.
         Assert.Equal(bundled.Except(NotOfferedYet).Order(), listed.Order());
     }
 

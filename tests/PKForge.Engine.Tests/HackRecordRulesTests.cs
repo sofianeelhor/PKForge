@@ -45,7 +45,7 @@ public sealed class HackRecordRulesTests
         if (!shared) Assert.Equal($"Species {id}", ExpansionData.Instance.SpeciesName(id));
     }
 
-    /// <summary>Emerald Enhanced's boxes showed Growlithe three levels under the party's.</summary>
+    /// <summary>Read with the usual growth, Growlithe comes out three levels lower.</summary>
     [Fact]
     public void EmeraldEnhancedLevelsFollowItsOwnGrowth()
     {
@@ -73,7 +73,7 @@ public sealed class HackRecordRulesTests
         Assert.Equal(export.Data, enhanced.ExportSlot(box, at).Data);
     }
 
-    /// <summary>The app called it "Egg", gave it no summary, and the Living Dex Autopilot took its slot for a free one.</summary>
+    /// <summary>It is not called "Egg", it has a summary, and the Living Dex Autopilot does not take its slot for a free one.</summary>
     [Fact]
     public void AnUnnamedPokemonIsNeitherAnEggNorAnEmptySlot()
     {
@@ -178,12 +178,39 @@ public sealed class HackRecordRulesTests
     [InlineData(1340, 0, 0)]
     [InlineData(1351, (int)Species.Tauros, 2)]
     [InlineData(1362, (int)Species.Poltchageist, 1)]
-    [InlineData(1364, 0, 0)]
+    [InlineData(1364, 1017, 0)]
+    [InlineData(1366, 1017, 0)]
+    [InlineData(1367, 0, 0)]
+    [InlineData(1373, (int)Species.GougingFire, 0)]
     [InlineData(1374, (int)Species.RagingBolt, 0)]
+    [InlineData(1375, (int)Species.IronBoulder, 0)]
+    [InlineData(1376, (int)Species.IronCrown, 0)]
     [InlineData(1469, (int)Species.Pikachu, 8)]
-    [InlineData(1494, 0, 0)]
+    [InlineData(1470, 0, 0)]
+    [InlineData(1471, (int)Species.Clefable, 1)]
+    [InlineData(1489, (int)Species.Floette, 6)]
+    [InlineData(1494, (int)Species.Zygarde, 5)]
+    [InlineData(1519, (int)Species.Baxcalibur, 1)]
+    [InlineData(1520, 0, 0)]
     public void QuetzalSpeciesAreOnlyThoseProven(int id, int national, int form) =>
         Assert.Equal((national, form), QuetzalFormat.LookOf(id));
+
+    /// <summary>A permanent Mega is Quetzal's alone: anywhere else it is the regular Pokémon, and a note says so.</summary>
+    [Fact]
+    public void QuetzalPermanentMegasLeaveAsTheRegularPokemon()
+    {
+        using var session = Open("reports/quetzal-9.1-permanent-megas.sav");
+        if (session is null) return;
+        foreach (var slot in new[] { (-1, 0), (-1, 2), (-1, 3), (-1, 5), (0, 26) })
+        {
+            var export = session.ExportSlot(slot.Item1, slot.Item2);
+            using var violet = new SaveEngineSession(BlankSaveFile.Get(GameVersion.VL, "Sof", LanguageID.English), null);
+            var reading = HackEntity.For(export.Data, export.Format!, violet.SaveFile, out _);
+            Assert.NotNull(reading);
+            Assert.Equal(0, reading.Entity.Form);
+            Assert.Contains(reading.Notes, note => note.Contains("form") && note.Contains("cannot leave that game"));
+        }
+    }
 
     /// <summary>A form PKHeX numbers only in generation 6 is read as the species, with its form's name.</summary>
     [Fact]

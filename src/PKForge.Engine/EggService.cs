@@ -38,7 +38,7 @@ public static class EggService
 {
     /// <summary>Eggs exist from Gen 3 on here, except in Let's Go, Legends: Arceus and Legends: Z-A.</summary>
     public static bool IsSupported(ISaveEngineSession session) =>
-        session is BoundlessBlack2EngineSession || Save(session) is { Generation: >= 3 } save && HasEggs(save.Context);
+        session is BoundlessBlack2EngineSession || Save(session) is { Generation: >= 3 } save && save is not SAV4BR && HasEggs(save.Context);
 
     public static EggStatus Get(ISaveEngineSession session, int box, int slot)
     {
@@ -202,7 +202,7 @@ public static class EggService
     internal static PKM? CreateEgg(SaveFile save, ushort species, byte form, EncounterCriteria criteria, out bool kept)
     {
         kept = false;
-        if (!HasEggs(save.Context) || !Breeding.CanHatchAsEgg(species) || !Breeding.CanHatchAsEgg(species, form, save.Context))
+        if (save is SAV4BR || !HasEggs(save.Context) || !Breeding.CanHatchAsEgg(species) || !Breeding.CanHatchAsEgg(species, form, save.Context))
             return null;
         var version = save.Version.IsValidSavedVersion() ? save.Version : save.Context.GetSingleGameVersion();
         var template = save.BlankPKM;
@@ -211,8 +211,7 @@ public static class EggService
         template.CurrentLevel = EggStateLegality.GetEggLevel(save.Generation);
         template.Version = version;
         template.Language = save.Language > 0 ? save.Language : (int)LanguageID.English;
-        var encounters = EncounterMovesetGenerator.GenerateEncounters(template, save, ReadOnlyMemory<ushort>.Empty, version)
-            .Where(e => e.IsEgg).Take(4).ToArray();
+        var encounters = EncounterSearch.Find(template, save, ReadOnlyMemory<ushort>.Empty, e => e.IsEgg, 4, version);
         foreach (var (wanted, attempt) in new[] { (true, criteria), (false, EncounterCriteria.Unrestricted) })
         {
             foreach (var encounter in encounters)
@@ -268,7 +267,7 @@ public static class EggService
     private static string? MakeEggRefusalFor(SaveFile save, PKM pk, int box, int slot)
     {
         if (pk.IsEgg) return "It is already an egg.";
-        if (!HasEggs(save.Context) || save.Generation < 3) return "This game has no eggs.";
+        if (save is SAV4BR || !HasEggs(save.Context) || save.Generation < 3) return "This game has no eggs.";
         var (species, form) = EvolutionTree.GetEvolutionTree(pk.Context).GetBaseSpeciesForm(pk.Species, pk.Form);
         if (!Breeding.CanHatchAsEgg(species) || !Breeding.CanHatchAsEgg(species, form, pk.Context))
             return $"{GameInfo.Strings.specieslist[pk.Species]} never comes from an egg.";

@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 
 namespace PKForge.Domain;
@@ -5,9 +6,8 @@ namespace PKForge.Domain;
 /// <summary>
 /// Pokémon Showdown's Black/White-style art for a look: the static front sprite (normal and
 /// shiny) and the box icon on Showdown's icon sheet. The table is generated ahead of
-/// time and covers every PKHeX form. A form outside it (a ROM hack's
-/// own forms, such as Luminescent Platinum's Clone Charizard) returns null, so callers use
-/// PKHeX's art, which has those.
+/// time and covers every PKHeX form. A second one holds what only a ROM hack has (Elite Redux's
+/// and Radical Red's own Pokémon and forms), under <see cref="SpriteTraits.Own"/>.
 /// </summary>
 public static class ShowdownCatalog
 {
@@ -25,14 +25,52 @@ public static class ShowdownCatalog
 
     private static readonly Lazy<IReadOnlyDictionary<string, Entry>> Table = new(Load);
 
-    /// <summary>The entry for a look's form, or null when Showdown does not know it (it has no
-    /// Gigantamax art: PKHeX's is drawn).</summary>
-    public static Entry? For(SpriteLook look) =>
-        look.Traits.Gigantamax ? null : Table.Value.GetValueOrDefault($"{look.Species}-{look.Form}");
+    /// <summary>The whole table: "species-form", with a letter for a costume, a Gigantamax or a female.</summary>
+    public static IReadOnlyDictionary<string, Entry> Entries => Table.Value;
+
+    private sealed record HackTable(IReadOnlyDictionary<string, Entry> Entries, IReadOnlyDictionary<(int National, string Form), string> ByForm);
+
+    private static readonly Lazy<HackTable> Hacks = new(LoadHacks);
+
+    /// <summary>Every ROM hack picture, by key: the hack's letters and its own species number.</summary>
+    public static IReadOnlyDictionary<string, Entry> HackEntries => Hacks.Value.Entries;
+
+    public const string EliteRedux = "er", RadicalRed = "rr";
+
+    /// <summary>The picture a hack drew for one of its species ids, or null when it is a Pokémon the official art covers.</summary>
+    public static string? HackPicture(string hack, int species) =>
+        $"{hack}{species}" is var key && Hacks.Value.Entries.ContainsKey(key) ? key : null;
+
+    /// <summary>The picture for a form no official game has, whichever hack drew it.</summary>
+    /// <param name="form">The hack's word for it, lowercase letters and digits only ("sevii", "megax").</param>
+    public static string? HackPicture(int national, string form) =>
+        national > 0 ? Hacks.Value.ByForm.GetValueOrDefault((national, form)) : null;
+
+    /// <summary>The front of a hack's own look, and whether it is in the look's shiny colours. Null for any other look.</summary>
+    public static (string Path, bool Shiny)? HackFront(SpriteLook look)
+    {
+        if (look.Traits.Own is not { } own || !Hacks.Value.Entries.TryGetValue(own, out var entry)) return null;
+        var shiny = look.Shiny && entry.ShinyFront;
+        return ($"showdown/{(shiny ? "front-shiny" : "front")}/{entry.Stem}.png", shiny);
+    }
+
+    /// <summary>The entry for a look's form, or null when neither table knows it. The cosplay Pikachu ("c") share their numbers with the
+    /// caps, a Gigantamax ("g") looks alike in every form but Urshifu's, and many females ("f") have
+    /// a picture of their own.</summary>
+    public static Entry? For(SpriteLook look)
+    {
+        var (species, form, _, traits) = look;
+        if (traits.Own is { } own && Hacks.Value.Entries.TryGetValue(own, out var hack)) return hack;
+        if (traits.Gigantamax) return Table.Value.GetValueOrDefault($"{species}-{form}g") ?? Table.Value.GetValueOrDefault($"{species}-0g");
+        if (species == SpriteCatalog.Alcremie && traits.FormArgument > 0) return Table.Value.GetValueOrDefault($"{species}-{form}-{traits.FormArgument}");
+        if (species == SpriteCatalog.Pikachu && traits.Cosplay && form > 0) return Table.Value.GetValueOrDefault($"{species}-{form}c");
+        return traits.Female && Table.Value.TryGetValue($"{species}-{form}f", out var hers) ? hers : Table.Value.GetValueOrDefault($"{species}-{form}");
+    }
 
     /// <summary>Asset path of the static front sprite, or null when Showdown has none for this look.</summary>
     public static string? FrontPath(SpriteLook look)
     {
+        if (HackFront(look) is { } own) return own.Path;
         if (For(look) is not { } exact) return null;
         if (look.Shiny) return exact.ShinyFront ? $"showdown/front-shiny/{exact.Stem}.png" : null;
         return exact.Front ? $"showdown/front/{exact.Stem}.png" : null;
@@ -45,8 +83,9 @@ public static class ShowdownCatalog
     /// hack's Pokémon PKForge cannot name, is the sheet's "?".</summary>
     public static SheetCell? IconCell(SpriteLook look)
     {
-        if (look.Species == 0) return new SheetCell(0, 0, IconWidth, IconHeight);
-        if (For(look) is not { } entry) return null;
+        var entry = For(look);
+        if (entry is null && look.Species == 0) return new SheetCell(0, 0, IconWidth, IconHeight);
+        if (entry is not { Icon: >= 0 }) return null;
         var x = entry.Icon % SheetColumns * IconWidth;
         var y = entry.Icon / SheetColumns * IconHeight;
         return new SheetCell(x, y, IconWidth, IconHeight);
@@ -57,6 +96,23 @@ public static class ShowdownCatalog
         using var stream = typeof(ShowdownCatalog).Assembly.GetManifestResourceStream("PKForge.Domain.showdownsprites.tsv")
             ?? throw new InvalidOperationException("showdownsprites.tsv is not embedded");
         return Parse(new StreamReader(stream, Encoding.UTF8));
+    }
+
+    private static HackTable LoadHacks()
+    {
+        using var stream = typeof(ShowdownCatalog).Assembly.GetManifestResourceStream("PKForge.Domain.hacksprites.tsv")
+            ?? throw new InvalidOperationException("hacksprites.tsv is not embedded");
+        using var reader = new StreamReader(stream, Encoding.UTF8);
+        var entries = new Dictionary<string, Entry>(StringComparer.Ordinal);
+        var forms = new Dictionary<(int, string), string>();
+        while (reader.ReadLine() is { } line)
+        {
+            if (line.Length == 0 || line[0] == '#' || line.Split('\t') is not [var key, var flags, var icon, var national, var form]) continue;
+            var drawn = int.Parse(flags, CultureInfo.InvariantCulture);
+            entries[key] = new Entry(key, (drawn & 1) != 0, (drawn & 2) != 0, int.Parse(icon, CultureInfo.InvariantCulture));
+            if (form.Length > 0) forms.TryAdd((int.Parse(national, CultureInfo.InvariantCulture), form), key);
+        }
+        return new HackTable(entries, forms);
     }
 
     /// <summary>Reads the table: comments and malformed rows are skipped.</summary>

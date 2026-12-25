@@ -195,9 +195,7 @@ internal sealed class SoulGoldMon
         set => Write(1, Read(1) & ~0xFF_FFFFu, value & 0xFF_FFFF, 0xFF_FFFF);
     }
 
-    /// <summary>move1/2 live in word 3, move3/4 in word 4, both layouts, with
-    /// evolution trackers in the gaps (left untouched by these accessors).</summary>
-    /// <summary>move1 and move2 share word 3 (an evolution tracker in each gap). V19 repeats
+    /// <summary>move1 and move2 share word 3 (an evolution tracker in each gap, left untouched). V19 repeats
     /// that in word 4; BX21 packs move3 and move4 back to back there, so move4 starts at bit 11.</summary>
     public int[] Moves
     {
@@ -238,18 +236,6 @@ internal sealed class SoulGoldMon
                 Write(2, Read(2) & ~0xFFu, (uint)value, 0xFF);
             else
                 _buffer[Secure + 0x0B] = (byte)value;
-        }
-    }
-
-    public int Pokerus
-    {
-        get => _era == StorageEra.Bx21 ? (int)((Read(2) >> 8) & 0xFF) : _buffer[Secure + 0x24];
-        set
-        {
-            if (_era == StorageEra.Bx21)
-                Write(2, Read(2) & ~(0xFFu << 8), (uint)value << 8, 0xFF << 8);
-            else
-                _buffer[Secure + 0x24] = (byte)value;
         }
     }
 

@@ -31,6 +31,16 @@ public sealed class ParkSpritesTests
     public void Without_a_drawing_it_keeps_the_still_sprite(int species, int form, bool shiny) =>
         Assert.Null(ParkSprites.Key(species, form, shiny));
 
+    [Fact]
+    public void A_look_keeps_its_sprite_however_often_it_is_asked()
+    {
+        var first = ParkSprites.Key(25, 0, shiny: true);
+        Assert.Equal("0025", ParkSprites.Key(25, 0, shiny: false));
+        Assert.Null(ParkSprites.Key(25, 1, shiny: false));
+        Assert.Null(ParkSprites.Key(25, 1, shiny: false));
+        Assert.Same(first, ParkSprites.Key(25, 0, shiny: true));
+    }
+
     [Theory]
     [InlineData(25, 0, false, "0025")]
     [InlineData(25, 0, true, "0025/0000/0001")]

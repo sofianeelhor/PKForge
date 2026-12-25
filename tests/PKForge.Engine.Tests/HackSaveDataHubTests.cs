@@ -4,12 +4,11 @@ using Xunit;
 namespace PKForge.Engine.Tests;
 
 /// <summary>
-/// QA 3.2 #1: Save data did nothing on every custom-engine ROM hack. The hub probes each
-/// service with the open session, and seven of them hard-cast it to the PKHeX-backed
-/// <see cref="SaveEngineSession"/>; a hack session threw, and the fire-and-forget task hid it.
-/// Every hub service must now answer a hack session (unsupported, empty, or a clean
-/// <see cref="NotSupportedException"/> for a write), and the hub must list what the hack's
-/// own engine can back. Real saves live in .local-testdata (gitignored); a missing one skips.
+/// The Save data hub on custom-engine ROM hacks. It probes each service with the open session,
+/// which is not always the PKHeX-backed <see cref="SaveEngineSession"/>. Every hub service must
+/// answer a hack session (unsupported, empty, or a clean <see cref="NotSupportedException"/> for
+/// a write), and the hub must list what the hack's own engine can back. Real saves live in
+/// .local-testdata (gitignored); a missing one skips.
 /// </summary>
 public sealed class HackSaveDataHubTests
 {

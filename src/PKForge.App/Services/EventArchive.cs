@@ -12,35 +12,40 @@ namespace PKForge.App.Services;
 /// </summary>
 public static class EventArchive
 {
-    private static int _loadedGeneration = -1;
+    // Every generation read so far stays loaded: the album can show several at once.
+    private static readonly SortedSet<int> Loaded = [];
     private static readonly Lock Gate = new();
 
-    public static void EnsureLoaded(int generation)
+    public static void EnsureLoaded(params int[] generations)
     {
-        if (generation is < 4 or > 9) return;
         lock (Gate)
         {
-            if (_loadedGeneration == generation) return;
-            try
+            var added = false;
+            foreach (var generation in generations)
             {
-                var target = Extract(generation);
-                EncounterEvent.RefreshMGDB(target);
-                PKForge.Engine.EventDatabaseService.IndexArchive(target);
-                _loadedGeneration = generation;
+                if (generation is < 4 or > 9 || Loaded.Contains(generation)) continue;
+                try
+                {
+                    PKForge.Engine.EventDatabaseService.IndexArchive(Extract(generation), generation);
+                    added |= Loaded.Add(generation);
+                }
+                catch (Exception error)
+                {
+                    AppLog.Error("events", $"The Generation {generation} event archive could not be read", error);
+                    // A missing or corrupt archive must never break the wonder card menu;
+                    // the embedded database still works.
+                }
             }
-            catch (Exception error)
-            {
-                AppLog.Error("events", $"The Generation {generation} event archive could not be read", error);
-                // A missing or corrupt archive must never break the wonder card menu;
-                // the embedded database still works.
-                _loadedGeneration = -1;
-            }
+            // PKHeX replaces its tables whole, so it is given every folder each time.
+            if (added) EncounterEvent.RefreshMGDB([.. Loaded.Select(Folder)]);
         }
     }
 
+    private static string Folder(int generation) => Path.Combine(FileSystem.CacheDirectory, "events", $"g{generation}");
+
     private static string Extract(int generation)
     {
-        var target = Path.Combine(FileSystem.CacheDirectory, "events", $"g{generation}");
+        var target = Folder(generation);
         if (Directory.Exists(target) && Directory.EnumerateFiles(target, "*", SearchOption.AllDirectories).Any())
             return target;
         Directory.CreateDirectory(target);

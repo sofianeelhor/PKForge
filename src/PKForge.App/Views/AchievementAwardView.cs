@@ -3,7 +3,6 @@ using PKForge.App.Services;
 using PKForge.Chrome;
 using PKForge.Domain;
 using PKForge.Domain.Achievements;
-using SkiaSharp;
 using SkiaSharp.Views.Maui.Controls;
 
 namespace PKForge.App.Views;

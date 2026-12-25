@@ -14,7 +14,7 @@ public static class GrandUndergroundEditor
             var items = session.GetGrandUndergroundItems();
             if (items.Count == 0)
             {
-                await EditorMenu.ShowAsync(host, "Grand underground", "This game has no Grand Underground inventory.", "OK");
+                await EditorMenu.ShowAsync(host, "Grand Underground", "This game has no Grand Underground inventory.", "OK");
                 return;
             }
 
@@ -22,7 +22,7 @@ public static class GrandUndergroundEditor
                 .Append(new PadOption("Fill every stack", IconPath: "fill"))
                 .Append(new PadOption("Clear every stack", IconPath: "clear"))
                 .ToArray();
-            var choice = await EditorMenu.ShowAsync(host, "Grand underground", "Spheres, treasures, statues, and pedestals", options);
+            var choice = await EditorMenu.ShowAsync(host, "Grand Underground", "Spheres, treasures, statues, and pedestals", options);
             if (choice is null) return;
 
             if (choice is "Fill every stack" or "Clear every stack")

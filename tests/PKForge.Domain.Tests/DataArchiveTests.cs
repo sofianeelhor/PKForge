@@ -132,6 +132,104 @@ public sealed class DataArchiveTests : IDisposable
     }
 
     [Fact]
+    public void AnEmptyBankTakesTheLocksGroupsAndPickedSprites()
+    {
+        var bank = new FileBankService(Path.Combine(Old, "bank"));
+        var added = bank.AddMany([new([1, 1], Info(25), 0, 3), new([2, 2], Info(133), 1, 0)]);
+        bank.SetBoxGroups(BankBoxGroups.Create([], "Shiny", 1, 0));
+        bank.SetBoxLocked(1, true);
+        File.WriteAllText(Path.Combine(Old, "bank-sprites.json"), $$$"""{"{{{added[1].Id}}}":{"Game":"emerald","Shiny":true,"Female":false} }""");
+        var archive = ExportOld();
+        using (var zip = new ZipArchive(new MemoryStream(archive)))
+            Assert.NotNull(zip.GetEntry("data/bank/bank-sprites.json")); // a place older versions accept
+
+        ImportInto(New, archive, out var here, out _);
+
+        Assert.Equal([1], here.LockedBoxes);
+        Assert.Equal("Shiny", Assert.Single(here.BoxGroups).Name);
+        Assert.Equal([0, 1], here.BoxGroups[0].Boxes);
+        var eevee = here.GetAll().Single(e => e.Info.Species == 133);
+        var picks = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(New, "bank-sprites.json"))).RootElement;
+        Assert.Equal(eevee.Id.ToString(), Assert.Single(picks.EnumerateObject()).Name);
+        Assert.Equal("emerald", picks.GetProperty(eevee.Id.ToString()).GetProperty("Game").GetString());
+
+        // Added to the picks of a Bank that has its own.
+        var third = Path.Combine(_root, "third");
+        var mine = new FileBankService(Path.Combine(third, "bank")).Add([7], Info(1));
+        File.WriteAllText(Path.Combine(third, "bank-sprites.json"), $$$"""{"{{{mine.Id}}}":{"Game":"ruby","Shiny":false,"Female":false} }""");
+        ImportInto(third, archive, out here, out _);
+        Assert.Empty(here.LockedBoxes); // its boxes are its own
+        picks = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(third, "bank-sprites.json"))).RootElement;
+        Assert.Equal(2, picks.EnumerateObject().Count());
+        Assert.Equal("ruby", picks.GetProperty(mine.Id.ToString()).GetProperty("Game").GetString());
+    }
+
+    [Fact]
+    public void IdenticalTwinsBothCome()
+    {
+        new FileBankService(Path.Combine(Old, "bank")).AddMany([new([4, 4], Info(25), 0, 0), new([4, 4], Info(25), 2, 5)]);
+        var archive = ExportOld();
+
+        var result = ImportInto(New, archive, out var bank, out _);
+        Assert.Equal((2, 0), (result.BankImported, result.BankDuplicates));
+        Assert.Equal([(0, 0), (2, 5)], bank.GetAll().OrderBy(e => e.Box).Select(e => (e.Box, e.Slot)));
+        result = ImportInto(New, archive, out _, out _);
+        Assert.Equal((0, 2), (result.BankImported, result.BankDuplicates));
+
+        // One of the two is already here: the other one comes.
+        var third = Path.Combine(_root, "third");
+        new FileBankService(Path.Combine(third, "bank")).Add([4, 4], Info(25));
+        result = ImportInto(third, archive, out _, out _);
+        Assert.Equal((1, 1), (result.BankImported, result.BankDuplicates));
+    }
+
+    [Fact]
+    public void ABankFileMissingOnEitherSideDoesNotStopAnImport()
+    {
+        FillOldDevice();
+        var old = new FileBankService(Path.Combine(Old, "bank"));
+        File.Delete(Path.Combine(Old, "bank", old.GetAll().Single(e => e.Info.Species == 25).Id.ToString("N") + ".bin"));
+        var here = new FileBankService(Path.Combine(New, "bank"));
+        var broken = here.Add([8], Info(8));
+        File.Delete(Path.Combine(New, "bank", broken.Id.ToString("N") + ".bin"));
+
+        var result = ImportInto(New, ExportOld(), out var bank, out _);
+
+        Assert.Equal((1, 0, 1), (result.BankImported, result.BankDuplicates, result.BankUnreadable));
+        Assert.Equal([8, 133], bank.GetAll().Select(e => e.Info.Species).Order());
+    }
+
+    [Fact]
+    public void ABankOpenedFromItsBackupIsExportedWithTheIndexItOpenedWith()
+    {
+        FillOldDevice();
+        new FileBankService(Path.Combine(Old, "bank")).AddBox();
+        File.WriteAllText(Path.Combine(Old, "bank", "index.json"), "{ not json");
+        File.WriteAllText(Path.Combine(Old, "bank", "index.json.damaged"), "{ older");
+        var archive = ExportOld();
+
+        using (var reader = DataArchive.Open(new MemoryStream(archive))) Assert.Equal(2, reader.Manifest.ItemsIn(DataTransfer.BankSection));
+        using (var zip = new ZipArchive(new MemoryStream(archive)))
+            Assert.Single(zip.Entries, e => e.Name.StartsWith("index.json", StringComparison.Ordinal));
+        Assert.Equal(2, ImportInto(New, archive, out _, out _).BankImported);
+    }
+
+    [Fact]
+    public void AFileDeletedWhileTheArchiveIsMadeIsLeftOutWithItsNote()
+    {
+        FillOldDevice();
+        // Listed, but nothing there to open: a restore point pruned between the listing and the packing.
+        File.CreateSymbolicLink(Path.Combine(Old, "backups", "p2.bin"), Path.Combine(Old, "nowhere"));
+        File.WriteAllText(Path.Combine(Old, "backups", "p2.json"), "{}");
+        File.SetLastWriteTimeUtc(Path.Combine(Old, "backups", "p1.bin"), new DateTime(2026, 3, 4, 5, 6, 8, DateTimeKind.Utc));
+
+        ImportInto(New, ExportOld(), out _, out _);
+
+        Assert.Equal(["p1.bin", "p1.json"], Directory.GetFiles(Path.Combine(New, "backups")).Select(Path.GetFileName).Order());
+        Assert.Equal(new DateTime(2026, 3, 4, 5, 6, 8, DateTimeKind.Utc), File.GetLastWriteTimeUtc(Path.Combine(New, "backups", "p1.bin")));
+    }
+
+    [Fact]
     public void DeviceBoundPreferencesAreNotAppliedAndLinkedFoldersWaitToBeRelinked()
     {
         var apply = DataTransfer.ToApply(Preferences);
@@ -220,6 +318,7 @@ public sealed class DataArchiveTests : IDisposable
     [InlineData("pkforge-folder.name")]
     [InlineData("pkforge-folder.report")]
     [InlineData("livingdex_destination")]
+    [InlineData("play_style")] // touch on a phone, buttons on a handheld
     public void ThePkforgeFolderGrantAndLivingDexDestinationStayOnTheirDevice(string key)
     {
         // Another device's SAF tree or document is a grant this device does not hold.
@@ -277,6 +376,32 @@ public sealed class DataArchiveTests : IDisposable
             }
         }
         return output.ToArray();
+    }
+
+    [Theory]
+    [InlineData("primary:ROMs/nds", "ROMs/nds")]
+    [InlineData("1A2B-3C4D:Saves", "Saves")]
+    [InlineData("raw:/storage/emulated/0/Download/saves", "Download/saves")]
+    [InlineData("msd:1234", "Downloads")]
+    [InlineData("primary:", "Internal storage")]
+    [InlineData("home:", "Documents")]
+    [InlineData("1A2B-3C4D:", "SD card")]
+    [InlineData("ROMs/nds", "ROMs/nds")]
+    [InlineData("Internal storage", "Internal storage")]
+    [InlineData("PKForge folder", "PKForge folder")]
+    public void AFolderIsNamedAsThePlayerKnowsIt(string id, string name)
+    {
+        Assert.Equal(name, PickedFolder.NameOf(id));
+        Assert.Equal(name, PickedFolder.NameOf(PickedFolder.NameOf(id)));
+    }
+
+    [Fact]
+    public void FoldersLinkedByAnOlderVersionLoseTheirStorageNameAndFilesKeepTheirs()
+    {
+        var file = (int)EmulatorKind.LinkedFile;
+        var roots = DataTransfer.ReadRoots($$"""[{"Kind":0,"TreeId":"a","DisplayName":"primary:ROMs/nds"},{"Kind":{{file}},"TreeId":"b","DisplayName":"Black.sav"}]""");
+        Assert.Equal(["ROMs/nds", "Black.sav"], roots.Select(root => root.DisplayName));
+        Assert.Empty(DataTransfer.ReadRoots("not json"));
     }
 
     public void Dispose()

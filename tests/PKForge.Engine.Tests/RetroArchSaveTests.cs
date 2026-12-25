@@ -51,7 +51,9 @@ public sealed class RetroArchSaveTests
     {
         var bytes = RetroArchSaveContainer.Encode(new byte[100]);
         Assert.Throws<InvalidDataException>(() => RetroArchSaveContainer.Decode(bytes.AsSpan(0, 12)));
-        Assert.Throws<InvalidDataException>(() => RetroArchSaveContainer.Decode(bytes.AsSpan(0, bytes.Length - 1)));
+        var cut = Assert.Throws<InvalidDataException>(() => RetroArchSaveContainer.Decode(bytes.AsSpan(0, bytes.Length - 1)));
+        Assert.Equal("PKForge can't read this RetroArch save. It may be damaged.", cut.Message);
+        Assert.Equal(cut.InnerException!.Message, new SaveEngine().DescribeRejection(bytes.AsMemory(0, bytes.Length - 1)));
         BinaryPrimitives.WriteUInt64LittleEndian(bytes.AsSpan(12), ulong.MaxValue);
         Assert.False(new SaveEngine().Validate(bytes));
         Assert.Throws<InvalidDataException>(() => new SaveEngine().OpenSession(bytes));

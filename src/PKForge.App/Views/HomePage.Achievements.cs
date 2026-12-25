@@ -8,6 +8,12 @@ public sealed partial class HomePage
 {
     private Border _achievementsButton = null!;
     private Label _achievementsCount = null!;
+    // Hung on the button's top edge: achievements earned since the screen was last open.
+    private readonly NewsTag _achievementsNews = new()
+    {
+        HorizontalOptions = LayoutOptions.End, TranslationY = -17, Margin = new Thickness(0, 0, 10, 0),
+    };
+    private bool _updateWaiting;
 
     private Border BuildAchievementsButton()
     {
@@ -20,13 +26,15 @@ public sealed partial class HomePage
         _achievementsButton = Kit.Tab("Achievements");
         _achievementsButton.Content = new HorizontalStackLayout
         {
-            Spacing = 8,
-            Children = { PksmIcons.Icon("achievements", 22, PksmIcons.Ink), Text("Achievements", UiTokens.Ink0), _achievementsCount },
+            Spacing = 10,
+            // Half its 64 px art: sharp pixels, and room above and below inside the button.
+            Children = { PksmIcons.Icon("achievements", 16, PksmIcons.Ink), Text("Achievements", UiTokens.Ink0), _achievementsCount },
         };
         // No taller than the Filter button: on a 20:9 phone the shelf needs every line.
-        _achievementsButton.Padding = new Thickness(10, 1, 12, 1);
+        // As much room left of the badge as between the badge and the words.
+        _achievementsButton.Padding = new Thickness(16, 1, 12, 1);
         var tap = new TapGestureRecognizer();
-        tap.Tapped += (_, _) => _ = ShowAchievementsAsync();
+        tap.Tapped += (_, _) => ShowAchievementsAsync().Observe("home", ReportError);
         _achievementsButton.GestureRecognizers.Add(tap);
         return _achievementsButton;
     }
@@ -55,8 +63,38 @@ public sealed partial class HomePage
         try
         {
             var text = AchievementsScreen.Count();
-            MainThread.BeginInvokeOnMainThread(() => _achievementsCount.Text = text);
+            MainThread.BeginInvokeOnMainThread(() =>
+            {
+                _achievementsCount.Text = text;
+                RedrawTouch();
+            });
         }
         catch (Exception error) { AppLog.Warn("achievements", $"The count could not be read: {error.Message}"); }
+        RefreshNews();
+    });
+
+    private void OnNewsChanged() => RefreshNews();
+
+    /// <summary>
+    /// The tags on the tiles, read off the UI thread: Bank arrivals, achievements since the
+    /// screen was open, the egg Blissey keeps, an update put off at launch.
+    /// </summary>
+    private void RefreshNews() => _ = Task.Run(() =>
+    {
+        try
+        {
+            var arrived = HomeNews.BankCount(() => IPlatformApplication.Current?.Services.GetService<PKForge.Domain.IBankService>());
+            var earned = AchievementService.Current is { } service ? HomeNews.AchievementsCount(service.Progress()) : 0;
+            var egg = PokeparkDaycareService.EggWaiting;
+            MainThread.BeginInvokeOnMainThread(() =>
+            {
+                _cards[0].ShowNews(_bankNews = HomeNews.Text(arrived));
+                _cards[3].ShowNews(_parkNews = egg ? "Egg" : null);
+                _cards[5].ShowNews(_settingsNews = _updateWaiting ? "Update" : null);
+                _achievementsNews.Text = HomeNews.Text(earned);
+                RedrawTouch();
+            });
+        }
+        catch (Exception error) { AppLog.Warn("home", $"The tile tags could not be read: {error.Message}"); }
     });
 }

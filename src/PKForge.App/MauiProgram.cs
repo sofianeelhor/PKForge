@@ -20,7 +20,9 @@ public static class MauiProgram
         var builder = MauiApp.CreateBuilder();
         App.Trace("CreateMauiApp enter");
 #if ANDROID
-        Views.CapsuleSkin.Register();
+        Views.PixelText.Register();
+        Views.PixelButtons.Register();
+        Views.InPlaceTyping.Register();
 #endif
         // The artist's egg frames, read from the package the first time a painter asks for one.
         PKForge.Chrome.EggSprite.Load = frame =>
@@ -31,14 +33,12 @@ public static class MauiProgram
                 using var bitmap = SkiaSharp.SKBitmap.Decode(stream);
                 return bitmap is null ? null : SkiaSharp.SKImage.FromBitmap(bitmap);
             }
-            catch (Exception) { return null; } // a missing frame draws nothing, as before
+            catch (Exception) { return null; } // a missing frame draws nothing
         };
         builder.UseMauiApp<App>().UseSkiaSharp()
             .ConfigureFonts(fonts =>
             {
                 fonts.AddFont("MPLUSRounded1c-Regular.ttf", "Rounded");
-                fonts.AddFont("MPLUSRounded1c-Bold.ttf", "RoundedBold");
-                fonts.AddFont("MPLUSRounded1c-ExtraBold.ttf", "RoundedBlack");
                 // The DS-menu voice: NDS12, a recreation of the Nintendo DS system font.
                 // Best displayed at font-size 16 or multiples (it is a pixel font).
                 fonts.AddFont("NDS12.ttf", "PixelUI");
@@ -61,6 +61,13 @@ public static class MauiProgram
             // entry is read again on later launches. Concurrent bank edits are never undone.
             _ = Task.Run(() =>
             {
+                try
+                {
+                    if (bank.IndexUnreadable) Services.AppLog.Warn("bank", "The Bank's index and its backup could not be read; the Bank is read-only");
+                    else if (bank.LoadedFromBackup)
+                        Services.AppLog.Warn("bank", $"The Bank was opened from its backup index; {bank.CountUnlistedFiles()} files are listed by no entry");
+                }
+                catch (Exception) { /* only a line in the log */ }
                 try { PKForge.Engine.EntityBytes.MigrateBank(bank); }
                 catch (Exception) { /* a failed migration leaves the index as it was; retried next launch */ }
             });
@@ -73,7 +80,8 @@ public static class MauiProgram
             new ItemBankStore(Path.Combine(FileSystem.AppDataDirectory, "item-bank")));
         builder.Services.AddSingleton(_ =>
             new NationalDexStore(Path.Combine(FileSystem.AppDataDirectory, NationalDexStore.Folder)));
-        builder.Services.AddSingleton<Services.NationalDexService>();
+        builder.Services.AddSingleton(sp => new Services.NationalDexService(
+            sp.GetRequiredService<NationalDexStore>(), sp.GetRequiredService<IBankService>));
         builder.Services.AddSingleton(_ =>
             new AchievementStore(Path.Combine(FileSystem.AppDataDirectory, AchievementStore.Folder)));
         builder.Services.AddSingleton<Services.AchievementFactsBuilder>();
@@ -94,7 +102,9 @@ public static class MauiProgram
         builder.Services.AddSingleton<Services.PkforgeFolder>();
         // The saves PKForge has written on this device: the achievements never read their money as the game's own.
         builder.Services.AddSingleton(_ => new SaveWriteLog(Path.Combine(FileSystem.AppDataDirectory, "save-writes.json")));
-        builder.Services.AddSingleton<ISafeSaveWriter, SafeSaveWriter>();
+        builder.Services.AddSingleton<ISafeSaveWriter>(sp => new SafeSaveWriter(sp.GetRequiredService<ISaveEngine>(), sp.GetRequiredService<IBackupService>(),
+            sp.GetRequiredService<ISaveFileAccess>(), sp.GetRequiredService<ISaveIdentityStore>(), sp.GetRequiredService<SaveWriteLog>(),
+            message => Services.AppLog.Warn("write", message)));
         builder.Services.AddSingleton<ILegalityService, LegalityService>();
         builder.Services.AddSingleton<ILegalityAssistService>(LegalityAssistService.Shared);
         builder.Services.AddSingleton<IStatPreviewService, StatPreviewService>();
@@ -114,14 +124,13 @@ public static class MauiProgram
         builder.Services.AddSingleton<PokeparkWildsStore>();
         builder.Services.AddSingleton<PokeparkWeatherService>();
         builder.Services.AddSingleton<CryService>();
-        builder.Services.AddSingleton<IParkOfflineStateStore, PokeparkOfflinePreferencesStore>();
-        builder.Services.AddSingleton<ParkOfflineJournalService>();
         builder.Services.AddTransient<PokeparkPage>();
         builder.Services.AddSingleton<ThemeService>();
         builder.Services.AddSingleton<GamepadRouter>();
         builder.Services.AddSingleton<SecondScreenState>();
         builder.Services.AddSingleton<SpritePackDownloader>();
         builder.Services.AddSingleton<AppUpdateService>();
+        builder.Services.AddSingleton<SaveCopier>();
         builder.Services.AddSingleton<TransferService>();
 #if ANDROID
         builder.Services.AddSingleton<ISaveFileAccess, AndroidSafFileAccess>();
@@ -138,9 +147,12 @@ public static class MauiProgram
         builder.Services.AddSingleton<IBoxPager>(sp => sp.GetRequiredService<BoxBrowserViewModel>());
         builder.Services.AddTransient<BoxBrowserPage>();
         builder.Services.AddTransient<BackupHistoryViewModel>();
+        builder.Services.AddSingleton<SaveRestorer>();
+        builder.Services.AddTransient<RestoreLibrary>();
         builder.Services.AddTransient<BackupHistoryPage>();
         builder.Services.AddTransient<SaveLibraryViewModel>();
         builder.Services.AddTransient<SaveLibraryPage>();
+        builder.Services.AddTransient<GameCardModel>();
         builder.Services.AddSingleton<SavePickerViewModel>();
         builder.Services.AddTransient<HomePage>();
         builder.Services.AddTransient<SecondScreenBoxPage>();

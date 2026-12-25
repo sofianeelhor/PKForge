@@ -106,14 +106,14 @@ public static class PksmBankTransfer
 {
     /// <summary>Help copy: where the files live on the 3DS and how to bring a bank back.</summary>
     public const string SdCardHelp =
-        "On the 3DS SD card PKSM keeps banks in /3ds/PKSM/banks/ (NAME.bnk + NAME.json; the default bank is pksm_1) " +
-        "and single-mon dumps in /3ds/PKSM/dumps/. If that folder is empty, PKSM is storing banks in extdata: " +
-        "turn off \"Use extdata\" in PKSM's settings, reopen PKSM, then copy the files over.";
+        "On the SD card, PKSM keeps its banks in /3ds/PKSM/banks. Each one is two files, NAME.bnk and NAME.json, and the default one is pksm_1. " +
+        "Single Pokémon are in /3ds/PKSM/dumps. If the banks folder is empty, turn off \"Use extdata\" in PKSM's settings, " +
+        "reopen PKSM, then copy the files over.";
 
     public const string ReturnHelp =
-        "To use an exported bank on the 3DS, copy NAME.bnk and NAME.json into /3ds/PKSM/banks/ and list it in " +
-        "/3ds/PKSM/banks.json as \"NAME\": box count (or name it pksm_1 to replace the default bank - back that up first). " +
-        "PKSM resizes a bank to the count in banks.json, so never give it fewer boxes than the file holds.";
+        "To use it on the 3DS:\n1. Copy NAME.bnk and NAME.json to /3ds/PKSM/banks on the SD card.\n" +
+        "2. Add \"NAME\": box count to /3ds/PKSM/banks.json. With a smaller number, PKSM cuts the last boxes off.\n" +
+        "You can also name both files pksm_1 to replace the default bank. Back that one up first.";
 
     /// <summary>
     /// Sorts picked files: .bnk files (or anything carrying the PKSMBANK magic, or a legacy

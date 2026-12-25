@@ -81,7 +81,7 @@ public static class ItemBankTransfer
         try { bank.Update(current => ItemBank.ThreeWay(before, current, after)); }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or JsonException)
         {
-            return new ItemBankMoveResult(false, $"The Item Bank could not be written: {error.Message}", 0);
+            return new ItemBankMoveResult(false, ErrorText.After("The Item Bank couldn't be written.", error), 0);
         }
         try
         {
@@ -97,9 +97,9 @@ public static class ItemBankTransfer
             try { bank.Update(current => ItemBank.ThreeWay(after, current, before)); }
             catch (Exception restore) when (restore is IOException or UnauthorizedAccessException or InvalidDataException or JsonException)
             {
-                return new ItemBankMoveResult(false, $"{undone} The Item Bank could not be put back: {restore.Message}", 0);
+                return new ItemBankMoveResult(false, ErrorText.After($"{undone} The Item Bank couldn't be put back.", restore), 0);
             }
-            return new ItemBankMoveResult(false, $"{undone} {error.Message}", 0);
+            return new ItemBankMoveResult(false, $"{undone} {ErrorText.Plain(error)}", 0);
         }
         return new ItemBankMoveResult(true, done, moved);
     }

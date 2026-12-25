@@ -59,11 +59,11 @@ public sealed class BadAppleEgg : IPadHandler
 
         _canvas = new SKCanvasView { EnableTouchEvents = true };
         _canvas.PaintSurface += PaintGuard.Wrap("BadAppleEgg.Paint", Paint);
-        _canvas.Touch += (_, args) =>
+        _canvas.Touch += TouchGuard.Wrap("BadAppleEgg.Touch", (_, args) =>
         {
             args.Handled = true;
             if (args.ActionType == SKTouchAction.Released) Close();
-        };
+        });
         _frame = new FrameInvalidator(_canvas);
         _overlay = new Grid { BackgroundColor = Colors.Transparent, Children = { _canvas } };
         Grid.SetRowSpan(_overlay, Math.Max(1, host.RowDefinitions.Count));
@@ -107,6 +107,7 @@ public sealed class BadAppleEgg : IPadHandler
 
     public bool OnPadButton(PadButton button)
     {
+        _router?.Still(); // a film: nothing to move
         if (button == PadButton.B) Close();
         return true; // nothing reaches the About window beneath
     }

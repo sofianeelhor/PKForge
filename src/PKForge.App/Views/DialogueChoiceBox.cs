@@ -1,6 +1,6 @@
-using Microsoft.Maui.Controls.Shapes;
 using PKForge.App.Services;
 using PKForge.App.Theme;
+using PKForge.Domain;
 
 namespace PKForge.App.Views;
 
@@ -9,8 +9,12 @@ namespace PKForge.App.Views;
 /// visible while a compact vertical list of plain-text answers appears beside it.
 /// No menu chrome, header, hint bar, or icons.
 /// </summary>
-public sealed class DialogueChoiceBox : IPadHandler
+public sealed class DialogueChoiceBox : IPadHandler, IPadSounds
 {
+    // Its letters are heard, not its window.
+    public MenuSound? Opens => null;
+    public MenuSound? Closes => null;
+
     private readonly TaskCompletionSource<string?> _result = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly Grid _host;
     private readonly Grid _overlay;
@@ -39,7 +43,7 @@ public sealed class DialogueChoiceBox : IPadHandler
         _message = new Label
         {
             FontFamily = DsChrome.PixelFont,
-            FontSize = 16,
+            FontSize = TouchMode.On ? 20 : 16,
             TextColor = UiTokens.Bright,
             LineBreakMode = LineBreakMode.WordWrap,
             VerticalOptions = LayoutOptions.Start,
@@ -53,7 +57,7 @@ public sealed class DialogueChoiceBox : IPadHandler
             {
                 Text = choices[i],
                 FontFamily = DsChrome.PixelFont,
-                FontSize = 15,
+                FontSize = TouchMode.On ? 19 : 15,
                 TextColor = UiTokens.Ink0,
                 VerticalTextAlignment = TextAlignment.Center,
                 Padding = new Thickness(2, 4),
@@ -70,6 +74,7 @@ public sealed class DialogueChoiceBox : IPadHandler
             {
                 ColumnDefinitions = [new(GridLength.Auto), new(GridLength.Star)],
                 ColumnSpacing = 5,
+                MinimumHeightRequest = TouchMode.On ? 46 : -1,
                 Children = { _cursors[i], _labels[i] },
             };
             Grid.SetColumn(_labels[i], 1);
@@ -92,10 +97,10 @@ public sealed class DialogueChoiceBox : IPadHandler
             BackgroundColor = UiTokens.Paper,
             Stroke = UiTokens.ShellEdge,
             StrokeThickness = UiTokens.PanelEdge,
-            StrokeShape = new RoundRectangle { CornerRadius = UiTokens.PanelRadius },
+            StrokeShape = new PixelRoundRectangle { CornerRadius = UiTokens.PanelRadius },
             Shadow = Kit.HardShadow(),
             Padding = new Thickness(10, 7),
-            WidthRequest = Math.Max(160, choices.Max(c => c.Length) * 11 + 44),
+            WidthRequest = Math.Max(160, choices.Max(c => c.Length) * (TouchMode.On ? 14 : 11) + 44),
             HorizontalOptions = LayoutOptions.End,
             VerticalOptions = LayoutOptions.End,
             Margin = new Thickness(18, 0, 18, 126),
@@ -108,7 +113,7 @@ public sealed class DialogueChoiceBox : IPadHandler
             BackgroundColor = UiTokens.Maroon,
             Stroke = UiTokens.Outline,
             StrokeThickness = UiTokens.PanelEdge,
-            StrokeShape = new RoundRectangle { CornerRadius = UiTokens.PanelRadius },
+            StrokeShape = new PixelRoundRectangle { CornerRadius = UiTokens.PanelRadius },
             Shadow = Kit.HardShadow(),
             Padding = new Thickness(16, 13),
             Margin = new Thickness(18, 0, 18, 16),
@@ -131,8 +136,10 @@ public sealed class DialogueChoiceBox : IPadHandler
         Grid.SetRowSpan(_overlay, Math.Max(1, host.RowDefinitions.Count));
         Grid.SetColumnSpan(_overlay, Math.Max(1, host.ColumnDefinitions.Count));
 
+        var talk = new Talk(_text, TalkVoice.Narrator);
+        var since = System.Diagnostics.Stopwatch.StartNew();
         _typer = host.Dispatcher.CreateTimer();
-        _typer.Interval = TimeSpan.FromMilliseconds(24);
+        _typer.Interval = TimeSpan.FromMilliseconds(Talk.LetterMs);
         _typer.Tick += (_, _) =>
         {
             if (_charIndex >= _text.Length)
@@ -141,8 +148,10 @@ public sealed class DialogueChoiceBox : IPadHandler
                 ShowChoices();
                 return;
             }
-            _charIndex++;
+            _charIndex = talk.Written(since.ElapsedMilliseconds);
             _message.Text = _text[.._charIndex];
+            // Another page may have come over it.
+            if (_router?.IsTop(this) != false) MenuSounds.Say(talk, _charIndex);
         };
         _typer.Start();
         _router?.Push(this);
@@ -153,6 +162,7 @@ public sealed class DialogueChoiceBox : IPadHandler
         if (!_choicesVisible)
         {
             if (button is PadButton.A or PadButton.B or PadButton.Start) Reveal();
+            _router?.Still();
             return true;
         }
 
@@ -173,6 +183,7 @@ public sealed class DialogueChoiceBox : IPadHandler
                 Close(null);
                 return true;
             default:
+                _router?.Still();
                 return true;
         }
     }

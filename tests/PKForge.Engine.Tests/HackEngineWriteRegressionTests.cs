@@ -10,7 +10,7 @@ using Xunit;
 namespace PKForge.Engine.Tests;
 
 /// <summary>
-/// Write regressions of the ROM hack engines, each on a real gitignored save (skipped when absent). Every write is checked the same
+/// Writes of the ROM hack engines, each on a real gitignored save (skipped when absent). Every write is checked the same
 /// way: the untouched round trip stays byte-identical, the edit survives a reopen, every
 /// live sector checksum holds over the game's window, and the backup copy is untouched.
 /// </summary>
@@ -31,7 +31,7 @@ public sealed class HackEngineWriteRegressionTests
     private const string RadicalRedFile = "thor/retroarch/mGBA/Radical-red-champ.sav";
     private const string UnboundFile = "thor/retroarch/mGBA/Pokémon Unbound (v2.1.1.1).srm";
 
-    // ── Recharged Yellow #12: the bag editor sees the list the bag view shows ──
+    // ── Recharged Yellow: the bag editor sees the list the bag view shows ──
 
     [Fact]
     public void RechargedYellowMedicineEditsNeverTouchTheHiddenEntry58()
@@ -50,7 +50,7 @@ public sealed class HackEngineWriteRegressionTests
         {
             Assert.Equal(bytes, session.Serialize().ToArray());
             Assert.Empty(session.GetBag().Single(pouch => pouch.Name == "Medicine").Items);
-            // Before the fix this wrote into the hidden entry 58 and the view still showed nothing.
+            // It must not go into the hidden entry 58, which the view does not show.
             Assert.Equal(1, session.SetItemCount("Medicine", 13, 1));
             Assert.Equal([new BagItem(13, 1)], session.GetBag().Single(pouch => pouch.Name == "Medicine").Items);
             added = session.Serialize().ToArray();
@@ -59,8 +59,7 @@ public sealed class HackEngineWriteRegressionTests
         using (var reopened = new RechargedYellowEngineSession(added))
             Assert.Equal([new BagItem(13, 1)], reopened.GetBag().Single(pouch => pouch.Name == "Medicine").Items);
 
-        // Removing it clears only the list's own entry: before the fix this cleared
-        // entry 58 and compacted the whole array.
+        // Removing it clears only the list's own entry: entry 58 stays, and the array is not compacted.
         byte[] removed;
         using (var session = new RechargedYellowEngineSession(added))
         {
@@ -87,7 +86,7 @@ public sealed class HackEngineWriteRegressionTests
                 Assert.True(before.AsSpan(offset, 0x1000).SequenceEqual(after.AsSpan(offset, 0x1000)), $"backup sector 0x{offset:X} changed");
     }
 
-    // ── Team Rocket Edition #17, and the Expansion engine's empty source ──
+    // ── Team Rocket Edition, and the Expansion engine's empty source ──
 
     private static void AssertExpansionBackupUntouched(byte[] before, byte[] after)
     {
@@ -106,8 +105,8 @@ public sealed class HackEngineWriteRegressionTests
         {
             Assert.Equal(bytes, session.Serialize().ToArray());
             Assert.Equal(139, session.ReadEntity(0, 0).Species); // Omastar
-            // Before the fix Omastar entered the party with stats rebuilt from base stats
-            // this hack changed: the exact corruption the withdraw guard exists to prevent.
+            // Omastar can't enter the party: its stats would be rebuilt from base stats this hack
+            // changed, the exact corruption the withdraw guard exists to prevent.
             Assert.Throws<NotSupportedException>(() => session.MoveSlot(-1, 1, 0, 0));
             Assert.Equal(bytes, session.Serialize().ToArray());
             // Dropping onto an empty box slot still works: no stats are computed.
@@ -132,7 +131,7 @@ public sealed class HackEngineWriteRegressionTests
         var party = session.Snapshot.Slots.Count(slot => slot.Box == -1 && slot.Species is not null);
         if (party >= 6) session.ReleaseSlot(-1, 5);
         var before = session.Serialize().ToArray();
-        // Before the fix this appended an empty record and raised the party count.
+        // Moving an empty slot must not append an empty record and raise the party count.
         Assert.Throws<InvalidOperationException>(() => session.MoveSlot(empty.Box, empty.Slot, -1, 0));
         Assert.Equal(before, session.Serialize().ToArray());
     }
@@ -181,7 +180,7 @@ public sealed class HackEngineWriteRegressionTests
             written = session.Serialize().ToArray();
         }
         AssertCfruWrite(bytes, written);
-        // Before the fix only the in-memory box was cleared: the file kept the Pokémon in
+        // The box is cleared in the file too, not only in memory: the Pokémon must not stay in
         // its box and in the party.
         using var reopened = new RadicalRedEngineSession(written);
         Assert.True(reopened.ReadEntity(from.Box, from.Slot).IsEmpty);
@@ -197,15 +196,15 @@ public sealed class HackEngineWriteRegressionTests
         Assert.Equal(6, PartyCount(session));
         var money = session.GetTrainer().Money;
 
-        // A full party refuses a generated Pokémon: before the fix its record landed on
-        // money, coins and what follows, and the count became 7.
+        // A full party refuses a generated Pokémon: a seventh record would land on money, coins
+        // and what follows.
         Assert.False(session.GenerateFromShowdownText(-1, 0, "Pikachu").Success);
         // An empty box slot cannot join the party.
         var empty = FirstEmpty(session, 1);
         session.ReleaseSlot(-1, 5);
         var five = session.Serialize().ToArray();
         Assert.Throws<InvalidOperationException>(() => session.MoveSlot(empty.Box, empty.Slot, -1, 0));
-        // Releasing an empty slot changes nothing: before the fix it removed member 5.
+        // Releasing an empty slot changes nothing: member 5 stays.
         session.ReleaseSlot(-1, 5);
         Assert.Equal(five, session.Serialize().ToArray());
         AssertCfruWrite(bytes, five);
@@ -215,8 +214,8 @@ public sealed class HackEngineWriteRegressionTests
         Assert.Equal(money, reopened.GetTrainer().Money);
         Assert.Equal(bytes.Length, five.Length);
 
-        // An emptied party stays at count 0 (before the fix: 0xFFFFFFFF, and the 100 bytes
-        // before the party, the previous sector's footer included, were cleared).
+        // An emptied party stays at count 0, never 0xFFFFFFFF, and the 100 bytes before the party
+        // (the previous sector's footer included) stay.
         for (var i = 0; i < 5; i++) reopened.ReleaseSlot(-1, 0);
         var zero = reopened.Serialize().ToArray();
         reopened.ReleaseSlot(-1, 0);
@@ -252,7 +251,7 @@ public sealed class HackEngineWriteRegressionTests
         var landed = reopened.ReadEntity(-1, 5);
         Assert.Equal(25, landed.Species);
         Assert.Equal(20, landed.Level);
-        // Before the fix: 0 HP and every stat 0.
+        // Its HP and stats are computed, never left at 0.
         Assert.All(landed.Stats!, stat => Assert.True(stat > 0));
         Assert.Equal(landed.Stats![0], landed.CurrentHp);
         Assert.True(reopened.GetMoveDetails(-1, 5).Moves[0].PP > 0);
@@ -271,7 +270,7 @@ public sealed class HackEngineWriteRegressionTests
             session.ApplyEdit(boxed.Box, boxed.Slot, new EntityEdit(Level: 1)); // stores EXP 0
             boxedSpecies = session.ReadEntity(boxed.Box, boxed.Slot).Species;
             partySpecies = session.ReadEntity(-1, 0).Species;
-            // Before the fix an EXP-0 occupant counted as empty: it was overwritten and lost.
+            // An EXP-0 occupant is not an empty slot: it must not be overwritten.
             session.MoveSlot(-1, 0, boxed.Box, boxed.Slot);
             written = session.Serialize().ToArray();
         }
@@ -306,7 +305,7 @@ public sealed class HackEngineWriteRegressionTests
         Assert.Equal(image, edit.Serialize().ToArray());
         var first = edit.GetBag().Single(pouch => pouch.Name == "Balls").Items[0];
         Assert.Equal(count, edit.GetBag().Single(pouch => pouch.Name == "Balls").Items.Count);
-        // Before the fix the pocket was rebuilt from the short list and the ball behind cleared.
+        // Rebuilding the pocket from the short list would clear the ball behind.
         Assert.Throws<InvalidOperationException>(() => edit.SetItemCount("Balls", first.Id, first.Count + 1));
         Assert.Equal(image, edit.Serialize().ToArray());
     }
@@ -350,8 +349,8 @@ public sealed class HackEngineWriteRegressionTests
             foreach (var (box, slot) in targets)
             {
                 Assert.True(session.ReadEntity(box, slot).IsEmpty);
-                // Before the fix (22, 3) wrote over section 2's footer, boxes 22-23 were never
-                // checksummed, and (2, 10)/(4, 20) wrote the padding before a footer.
+                // (22, 3) stands next to section 2's footer, (2, 10) and (4, 20) next to the padding
+                // before a footer, and boxes 22-23 must be checksummed too.
                 Assert.True(session.DuplicateSlot(-1, 0, box, slot));
             }
             written = session.Serialize().ToArray();
@@ -378,7 +377,7 @@ public sealed class HackEngineWriteRegressionTests
             written = session.Serialize().ToArray();
         }
         AssertUnboundWrite(bytes, written);
-        // Before the fix the pocket ran to 100 slots and every berry edit zeroed these bytes.
+        // The pocket ends at 75 slots: read as 100, a berry edit would zero these bytes.
         Assert.Equal(after75, SramPadding.Trim(written).AsSpan(0x1E710, 0x64).ToArray());
         using var reopened = new UnboundEngineSession(written);
         Assert.Single(reopened.GetBag().Single(pouch => pouch.Name == "Berries").Items);
@@ -396,7 +395,7 @@ public sealed class HackEngineWriteRegressionTests
         {
             count = PartyCount(session);
             Assert.InRange(count, 1, 4);
-            // Releasing an empty slot changes nothing (before: the last member was removed).
+            // Releasing an empty slot changes nothing: the last member stays.
             session.ReleaseSlot(-1, 5);
             Assert.Equal(bytes, session.Serialize().ToArray());
             // An empty box slot cannot join the party.
@@ -428,7 +427,7 @@ public sealed class HackEngineWriteRegressionTests
         Assert.Equal(movedSpecies, reopened.ReadEntity(-1, count).Species);
         var pikachu = reopened.ReadEntity(-1, count + 1);
         Assert.Equal((25, 20), (pikachu.Species, pikachu.Level));
-        // Before the fix a foreign import landed with 0 HP and every stat 0.
+        // A foreign import's HP and stats are computed, never left at 0.
         Assert.All(pikachu.Stats!, stat => Assert.True(stat > 0));
         Assert.Equal(pikachu.Stats![0], pikachu.CurrentHp);
     }

@@ -32,26 +32,9 @@ public sealed class SaveEngine : IFormatAwareSaveEngine
         if (route == format)
             return OpenHack(route.Value, bytes, displayName);
         throw new InvalidDataException(
-            $"This save was set to open as {FormatName(format)}, but its bytes carry the {LayoutName(route)} layout. " +
-            "Change the game from the save's menu on the home screen.");
+            $"This save was set to open as {FormatName(format)}, but it's from {FormatName(route ?? SaveFormat.Standard)}. " +
+            "Change the game from the save's card on Home.");
     }
-
-    private static string LayoutName(SaveFormat? route) => route switch
-    {
-        SaveFormat.Unbound => "Unbound",
-        SaveFormat.GsChronicles => "GS Chronicles",
-        SaveFormat.RadicalRed => "CFRU (Radical Red)",
-        SaveFormat.RechargedYellow => "Recharged Yellow",
-        SaveFormat.Quetzal => "Quetzal",
-        SaveFormat.SoulGold => "Soul Gold",
-        SaveFormat.Expansion => "pokeemerald-expansion",
-        SaveFormat.OriginHeartGold => "Origin HeartGold",
-        SaveFormat.EliteRedux => "Elite Redux",
-        SaveFormat.FireRedExtended => "Fire Red Extended",
-        SaveFormat.CrystalAdvanceRedux => "Crystal Advance Redux",
-        SaveFormat.BoundlessBlack2 => "Boundless Black 2",
-        _ => "standard",
-    };
 
     /// <summary>The dedicated engine for a ROM-hack route from <see cref="SaveParser.HackRoute"/>.</summary>
     private static ISaveEngineSession OpenHack(SaveFormat route, ReadOnlyMemory<byte> bytes, string? displayName) => route switch
@@ -93,6 +76,7 @@ public sealed class SaveEngine : IFormatAwareSaveEngine
             return OpenHack(route, bytes, displayName).Snapshot;
         if (!SaveParser.TryGetSaveFile(bytes.ToArray(), out var save) || save is null)
             throw SaveParser.NotReadable(bytes.Span);
+        if (save is SAV4BR revolution) BattleRevolutionTrainers.Open(revolution, displayName);
 
         var slots = new List<SlotSummary>(save.BoxCount * save.BoxSlotCount);
         for (var box = 0; box < save.BoxCount; box++)
@@ -131,8 +115,6 @@ public sealed class SaveEngine : IFormatAwareSaveEngine
 
     private static RadicalRed.RadicalRedEngineSession OpenRadicalRed(ReadOnlyMemory<byte> bytes, string? displayName) =>
         new(bytes, displayName);
-
-    public ReadOnlyMemory<byte> Serialize(SaveSnapshot snapshot) => snapshot.OriginalBytes.ToArray();
 
     public bool Validate(ReadOnlyMemory<byte> bytes)
     {
@@ -192,12 +174,13 @@ public sealed class SaveEngine : IFormatAwareSaveEngine
         }
         catch (Exception error)
         {
-            throw new InvalidOperationException($"No editable context for this {entity.Context} Pokémon: {error.Message}", error);
+            throw new InvalidOperationException("PKForge can't edit this Pokémon.", error);
         }
 
-        var converted = EntityConverter.ConvertToType(entity, blank.PKMType, out var result);
+        var converted = BattleRevolutionTrainers.Convert(entity, blank.PKMType, out var result);
         if (converted is null)
-            throw new InvalidOperationException($"This {entity.Context} Pokémon could not be loaded into a {blank.Version} editor ({result}).");
+            throw new InvalidOperationException("PKForge can't edit this Pokémon.",
+                new InvalidOperationException($"This {entity.Context} Pokémon could not be loaded into a {blank.Version} editor ({result})."));
         converted.RefreshChecksum();
         // Surgical: seeding the editor must not dex-mark or rewrite handler data on
         // the loose entity being edited.
@@ -208,8 +191,8 @@ public sealed class SaveEngine : IFormatAwareSaveEngine
     /// <summary>One representative game per generation for blank generation contexts.</summary>
     private static GameVersion VersionFor(int generation) => generation switch
     {
-        // Not Blue (Japan): BU only exists in Japanese, so its blank save took the Japanese
-        // layout while the session labelled it English and reparsed it as international.
+        // Not Blue (Japan): BU only exists in Japanese, so its blank save takes the Japanese
+        // layout while the session labels it English and reparses it as international.
         1 => GameVersion.RD,
         2 => GameVersion.C,
         3 => GameVersion.E,
@@ -246,11 +229,14 @@ public sealed class SaveEngine : IFormatAwareSaveEngine
     /// <summary>
     /// The games a blank "generation" session stands for, in the order the generator tries
     /// them: the first whose data has the species and form wins. Gen 8 is three games with
-    /// three formats: Sword/Shield, Brilliant Diamond/Shining Pearl, Legends: Arceus.
+    /// three formats: Sword/Shield, Brilliant Diamond/Shining Pearl, Legends: Arceus. Gen 9 is
+    /// Scarlet/Violet, then Legends: Z-A; Gen 7 the Alola games, then Let's Go.
     /// </summary>
     internal static IReadOnlyList<GameVersion> BlankGames(int generation) => generation switch
     {
+        7 => [VersionFor(7), GameVersion.GP],
         8 => [GameVersion.SW, GameVersion.BD, GameVersion.PLA],
+        9 => [VersionFor(9), GameVersion.ZA],
         _ => [VersionFor(generation)],
     };
 
@@ -319,63 +305,105 @@ public sealed class SaveEngine : IFormatAwareSaveEngine
             {
                 using var quetzal = new Quetzal.QuetzalEngineSession(bytes, displayName);
                 var trainer = quetzal.GetTrainer();
-                return new SaveDescription("Quetzal", 3, trainer.Name, quetzal.PlayTimeText(), TrainerId: trainer.TID, Dex: NationalDexReader.FromSession(quetzal));
+                return new SaveDescription("Quetzal", 3, trainer.Name, quetzal.PlayTimeText(), TrainerId: trainer.TID, Dex: NationalDexReader.FromSession(quetzal), Lead: LeadOf(quetzal));
             }
             case SaveFormat.SoulGold:
             {
                 using var soulgold = new SoulGold.SoulGoldEngineSession(bytes, displayName);
                 var trainer = soulgold.GetTrainer();
-                return new SaveDescription("Soul Gold", 3, trainer.Name, soulgold.PlayTimeText(), TrainerId: trainer.TID, Dex: NationalDexReader.FromSession(soulgold));
+                return new SaveDescription("Soul Gold", 3, trainer.Name, soulgold.PlayTimeText(), TrainerId: trainer.TID, Dex: NationalDexReader.FromSession(soulgold), Lead: LeadOf(soulgold));
             }
             case SaveFormat.Expansion when Exceeded.ExceededFormat.Matches(SramPadding.Trim(raw)):
             {
                 using var exceeded = new Exceeded.ExceededEngineSession(bytes, displayName);
                 var trainer = exceeded.GetTrainer();
-                return new SaveDescription(exceeded.GameNames[0], 3, trainer.Name, exceeded.PlayTimeText(), TrainerId: trainer.TID, Dex: NationalDexReader.FromSession(exceeded));
+                return new SaveDescription(exceeded.GameNames[0], 3, trainer.Name, exceeded.PlayTimeText(), TrainerId: trainer.TID, Dex: NationalDexReader.FromSession(exceeded), Lead: LeadOf(exceeded));
             }
             case SaveFormat.Expansion:
             {
                 using var expansion = new Expansion.ExpansionEngineSession(bytes, displayName);
                 var trainer = expansion.GetTrainer();
-                return new SaveDescription(expansion.GameNames[0], 3, trainer.Name, expansion.PlayTimeText(), TrainerId: trainer.TID, Dex: NationalDexReader.FromSession(expansion));
+                return new SaveDescription(expansion.GameNames[0], 3, trainer.Name, expansion.PlayTimeText(), TrainerId: trainer.TID, Dex: NationalDexReader.FromSession(expansion), Lead: LeadOf(expansion));
             }
             case SaveFormat.OriginHeartGold:
             {
                 using var origin = new OriginHeartGold.OriginHeartGoldEngineSession(bytes, displayName);
                 var trainer = origin.GetTrainer();
-                return new SaveDescription(OriginHeartGold.OriginHeartGoldEngineSession.GameName, 4, trainer.Name, origin.PlayTimeText(), TrainerId: trainer.TID, Dex: NationalDexReader.FromSession(origin));
+                return new SaveDescription(OriginHeartGold.OriginHeartGoldEngineSession.GameName, 4, trainer.Name, origin.PlayTimeText(), TrainerId: trainer.TID, Dex: NationalDexReader.FromSession(origin), Lead: LeadOf(origin));
             }
             case SaveFormat.EliteRedux:
             {
                 using var eliteRedux = new EliteRedux.EliteReduxEngineSession(bytes, displayName);
                 var trainer = eliteRedux.GetTrainer();
-                return new SaveDescription(EliteRedux.EliteReduxEngineSession.GameName, 3, trainer.Name, eliteRedux.PlayTimeText(), TrainerId: trainer.TID, Dex: NationalDexReader.FromSession(eliteRedux));
+                return new SaveDescription(EliteRedux.EliteReduxEngineSession.GameName, 3, trainer.Name, eliteRedux.PlayTimeText(), TrainerId: trainer.TID, Dex: NationalDexReader.FromSession(eliteRedux), Lead: LeadOf(eliteRedux));
             }
             case SaveFormat.BoundlessBlack2:
             {
                 using var boundless = new BoundlessBlack2.BoundlessBlack2EngineSession(bytes, displayName);
                 var trainer = boundless.GetTrainer();
                 return new SaveDescription(BoundlessBlack2.BoundlessBlack2EngineSession.GameName, 5, trainer.Name, boundless.PlayTimeText(),
-                    boundless.LanguageTag, TrainerId: trainer.TID, Dex: NationalDexReader.FromSession(boundless));
+                    boundless.LanguageTag, TrainerId: trainer.TID, Dex: NationalDexReader.FromSession(boundless), Lead: LeadOf(boundless));
             }
             case SaveFormat.FireRedExtended or SaveFormat.CrystalAdvanceRedux:
             {
                 using var fireRed = new FireRedHacks.FireRedHackEngineSession(bytes, displayName);
                 var trainer = fireRed.GetTrainer();
-                return new SaveDescription(fireRed.GameNames[0], 3, trainer.Name, fireRed.PlayTimeText(), TrainerId: trainer.TID, Dex: NationalDexReader.FromSession(fireRed));
+                return new SaveDescription(fireRed.GameNames[0], 3, trainer.Name, fireRed.PlayTimeText(), TrainerId: trainer.TID, Dex: NationalDexReader.FromSession(fireRed), Lead: LeadOf(fireRed));
             }
         }
         if (!SaveParser.TryGetSaveFile(raw, out var save) || save is null)
             return null;
         // The trainer ID tells two playthroughs under one name apart (the Saves list groups by it).
-        return Describe(raw, save) with { TrainerId = save.TID16, Dex = NationalDexReader.FromSave(save) };
+        var description = Describe(raw, save) with { TrainerId = save.TID16, Dex = NationalDexReader.FromSave(save), Lead = LeadOf(save) };
+        return save is SAV4BR revolution && BattleRevolutionTrainers.In(revolution).Count > 1 ? description with { TrainerId = null, Lead = null } : description;
     }
+
+    public IReadOnlyList<SaveTrainer> TrainersIn(ReadOnlyMemory<byte> bytes) =>
+        SaveParser.TryGetSaveFile(bytes.ToArray(), out var save) && save is SAV4BR revolution ? BattleRevolutionTrainers.In(revolution) : [];
+
+    public IReadOnlyList<EditionWitness> EditionWitnesses(ReadOnlyMemory<byte> bytes)
+    {
+        var raw = RetroArchSaveContainer.Decode(bytes.Span);
+        if (SaveParser.HackRoute(raw) is not null || !SaveParser.TryGetSaveFile(raw, out var save) || save is null) return [];
+        return
+        [
+            .. SaveParser.OwnPokemonByEdition(save).Select(own => new EditionWitness(
+                own.Key switch
+                {
+                    GameVersion.R => "ruby",
+                    GameVersion.S => "sapphire",
+                    GameVersion.FR => "firered",
+                    GameVersion.LG => "leafgreen",
+                    GameVersion.D => "diamond",
+                    _ => "pearl",
+                },
+                own.Count(),
+                // The team stands first: it is who the player knows.
+                [.. own.Where(pk => !pk.IsEgg).Select(pk => LookOf(pk, save)).Distinct().Take(6)])),
+        ];
+    }
+
+    private static SpriteLook LookOf(PKM pk, SaveFile save) =>
+        SpriteLook.Of(pk.Species, pk.Form, pk.IsShiny, pk.Gender, pk is IFormArgument arg ? arg.FormArgument : 0, save.Generation);
+
+    /// <summary>The party's first Pokémon that is not an egg, as the save choosers draw it.</summary>
+    private static SpriteLook? LeadOf(SaveFile save)
+    {
+        for (var place = 0; place < SaveParser.PartySlots(save); place++)
+            if (save.GetPartySlotAtIndex(place) is { IsEgg: false, Species: not 0 } pk)
+                return LookOf(pk, save);
+        return null;
+    }
+
+    private static SpriteLook? LeadOf(ISaveEngineSession session) =>
+        session.Snapshot.Slots.Where(slot => slot.Box == -1 && slot.Species is > 0 && !slot.IsEgg).OrderBy(slot => slot.Slot)
+            .Select(slot => (SpriteLook?)slot.Look).FirstOrDefault();
 
     public string? DescribeRejection(ReadOnlyMemory<byte> bytes)
     {
         byte[] data;
         try { data = SramPadding.Trim(RetroArchSaveContainer.Decode(bytes.Span)); }
-        catch (InvalidDataException error) { return error.Message; }
+        catch (InvalidDataException error) { return (error.InnerException ?? error).Message; }
         if (data.Length == 0) return "empty file";
         // A cartridge that was never saved in game holds erased SRAM, not a save.
         if (data.AsSpan().IndexOfAnyExcept(data[0]) < 0)
@@ -418,10 +446,19 @@ public sealed class SaveEngine : IFormatAwareSaveEngine
         if (SaveParser.IsPokemonRechargedYellow(raw))
             return new SaveDescription("Recharged Yellow", save.Generation, save.OT, PlayTime(save), LanguageTag(save));
 
-        // A hack recognized from its bytes but with no editor (R.O.W.E., Fire Red Extended…):
+        // A hack recognized from its bytes but with no editor (R.O.W.E., some Heart and Soul builds…):
         // named for what it is, never "Emerald" or "FireRed". The layout guard keeps it read-only.
         if (save is SAV3 && RecognizedHacks.Identify(raw) is { } hack)
             return new SaveDescription(hack.Name, save.Generation, save.OT, PlayTime(save), LanguageTag(save));
+
+        // Several trainers can share a Battle Revolution file: all of them are named, and what is one
+        // trainer's alone (their play time) is left out.
+        if (save is SAV4BR revolution)
+        {
+            var trainers = BattleRevolutionTrainers.In(revolution);
+            return new SaveDescription("Battle Revolution", save.Generation, string.Join(", ", trainers.Select(trainer => trainer.Name)),
+                trainers.Count == 1 ? PlayTime(save) : "", LanguageTag(save));
+        }
 
         // GameCube-only versions sit outside the handheld game-name table.
         var sideGameName = save switch
@@ -475,14 +512,14 @@ public sealed class SaveEngine : IFormatAwareSaveEngine
         return editions.Length >= 2 ? string.Join(" / ", editions) : null;
     }
 
-    /// <summary>
-    /// The cartridge language the save itself records ("FR"), for telling saves of one game
-    /// apart. Gen 1-3 saves only record Japanese vs. international, so only JA is trusted there.
-    /// </summary>
     /// <summary>Play time as "h:mm:ss". PKHeX joins it with "ː" (a letter, safe in file names), which
     /// the pixel font does not have; PKForge shows it as text, so it gets the plain colon.</summary>
     internal static string PlayTime(SaveFile save) => save.PlayTimeString.Replace('ː', ':');
 
+    /// <summary>
+    /// The cartridge language the save itself records ("FR"), for telling saves of one game
+    /// apart. Gen 1-3 saves only record Japanese vs. international, so only JA is trusted there.
+    /// </summary>
     private static string? LanguageTag(SaveFile save)
     {
         var tag = (LanguageID)save.Language switch

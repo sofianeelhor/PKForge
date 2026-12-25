@@ -61,7 +61,7 @@ public static class BdspIcons
             if (!list.Contains(path)) list.Add(path);
         }
         var variant = look.Traits.FormArgument > 0 ? look.Traits.FormArgument : (int?)null;
-        if (look.Traits.Gigantamax) return list; // no BDSP-style G-Max art: the pixel set keeps it
+        if (look.Traits.Gigantamax || look.Traits.Own is not null) return list; // no BDSP-style G-Max or ROM hack art: the pixel set keeps it
         if (look.Traits.Female) { Add(true, variant); Add(true, null); }
         Add(false, variant);
         Add(false, null);

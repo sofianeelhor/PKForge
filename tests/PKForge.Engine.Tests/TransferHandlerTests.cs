@@ -5,9 +5,8 @@ using Xunit;
 namespace PKForge.Engine.Tests;
 
 /// <summary>
-/// "When moving a Pokémon from a Generation 1 to 5 game to a Gen 6 onwards game, the handler
-/// changes to a male trainer named PKHEX instead of the save's trainer." From Generation 6
-/// on a Pokémon records who holds it now, and the one taking it in is the receiving save.
+/// From Generation 6 on a Pokémon records who holds it now, and the one taking it in is the
+/// receiving save's trainer, not PKHeX's default one ("PKHeX").
 /// </summary>
 [Collection(nameof(LegalityEraCollection))] // sets PKHeX's process-wide RecentTrainerCache
 public sealed class TransferHandlerTests
@@ -60,6 +59,33 @@ public sealed class TransferHandlerTests
         Assert.Equal(1, arrived.HandlingTrainerGender);
         Assert.Equal(1, arrived.CurrentHandler);
         Assert.Equal("Ash", arrived.OriginalTrainerName);
+    }
+
+    /// <summary>A creation reads its item in the game of the trainer PKHeX loaded last: a transfer into an
+    /// older game made meanwhile took a Mega's stone away.</summary>
+    [Fact]
+    public async Task A_transfer_made_meanwhile_takes_nothing_from_a_creation()
+    {
+        using var session = new SaveEngineSession(BlankSaveFile.Get(GameVersion.US, "Selene", LanguageID.English), null);
+        var look = PokemonForms.Creatable(session, (int)Species.Sceptile).Single(f => f.Name == "Mega");
+        var legalizer = new LegalizerService();
+        var older = Receiver(GameVersion.C);
+        using var over = new CancellationTokenSource();
+        var transfers = Task.Run(() =>
+        {
+            while (!over.IsCancellationRequested) CrossFormatConverter.Convert(Caught(new PK1()), older, out _);
+        });
+
+        var items = new HashSet<int>();
+        for (var i = 0; i < 2000; i++)
+        {
+            Assert.True(legalizer.Generate(session, 0, 0, new GenerationRequest((int)Species.Sceptile, null, false, null, null, null, null, look.Stored, Look: look)).Success);
+            items.Add(session.SaveFile.GetBoxSlotAtIndex(0, 0).HeldItem);
+        }
+        await over.CancelAsync();
+        await transfers;
+
+        Assert.Equal([look.Item], items);
     }
 
     private static SaveEngineSession Game(GameVersion version, string trainer, IPokemonHistoryStore? history = null)

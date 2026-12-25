@@ -23,12 +23,12 @@ public sealed class PkforgeFolder
     private CancellationTokenSource? _pending;
     private FileSystemWatcher? _watcher;
     private volatile bool _syncing;
+    // A watched file was written while a sync ran: by the sync, or by the player.
+    private volatile bool _missed;
+    private bool _followUp;
     private bool _started;
 
     public PkforgeFolder(IServiceProvider services) => _services = services;
-
-    /// <summary>Raised (on any thread) when a sync starts or ends.</summary>
-    public event Action? Changed;
 
     private static string Root => FileSystem.AppDataDirectory;
     private static string StatePath => Path.Combine(Root, "mirror-state.json");
@@ -40,15 +40,13 @@ public sealed class PkforgeFolder
         {
             var tree = Preferences.Default.Get(TreeKey, string.Empty);
             if (tree.Length == 0) return null;
-            // SAF names a folder "primary:PKForge"; the player knows it as "PKForge".
-            var name = Preferences.Default.Get(NameKey, "PKForge folder");
-            return new PickedFolder(tree, name[(name.LastIndexOf(':') + 1)..] is { Length: > 0 } shown ? shown : name);
+            return new PickedFolder(tree, PickedFolder.NameOf(Preferences.Default.Get(NameKey, "PKForge folder")));
         }
     }
 
     public bool IsSyncing => _syncing;
 
-    public record Stored(DateTimeOffset FinishedUtc, int Pushed, int Pulled, int Removed, List<string> Conflicts, List<string> LeftAlone, string? Error, string Summary);
+    public record Stored(DateTimeOffset FinishedUtc, int Pushed, int Pulled, int Removed, List<string> Conflicts, List<string> LeftAlone, string? Error, string Summary, bool NotReady = false);
 
     public Stored? LastReport
     {
@@ -70,7 +68,7 @@ public sealed class PkforgeFolder
         Preferences.Default.Set(TreeKey, folder.TreeId);
         Preferences.Default.Set(NameKey, folder.DisplayName);
         Preferences.Default.Remove(ReportKey);
-        Start(syncNow: false); // the caller runs the first sync itself, with its progress shown
+        Start(); // the caller runs the first sync itself, with its progress shown
     }
 
     /// <summary>Stops syncing. Both copies stay as they are.</summary>
@@ -81,17 +79,17 @@ public sealed class PkforgeFolder
         Preferences.Default.Remove(ReportKey);
         try { File.Delete(StatePath); } catch (IOException) { }
         lock (_gate) _pending?.Cancel();
-        Changed?.Invoke();
     }
 
-    /// <summary>Watches the private data for writes and syncs once at launch and on every resume.</summary>
-    public void Start(bool syncNow = true)
+    /// <summary>Watches the private data for writes and syncs on every resume. Home asks for the launch's own sync.</summary>
+    public void Start()
     {
-        if (Folder is null) return;
-        if (!_started)
+        if (Folder is null || _started) return;
+        _started = true;
+        App.Resumed += () => RequestSync(TimeSpan.Zero);
+        // Every folder under the private data is registered one by one: not on the UI thread.
+        _ = Task.Run(() =>
         {
-            _started = true;
-            App.Resumed += () => RequestSync(TimeSpan.Zero);
             try
             {
                 _watcher = new FileSystemWatcher(Root) { IncludeSubdirectories = true, EnableRaisingEvents = true };
@@ -104,17 +102,19 @@ public sealed class PkforgeFolder
             {
                 AppLog.Warn("folder", $"Data writes cannot be watched; the folder syncs on launch, resume and Sync now ({error.Message})");
             }
-        }
-        if (syncNow) RequestSync(TimeSpan.Zero);
+        });
     }
 
     private void OnWrite(object sender, FileSystemEventArgs change)
     {
-        if (_syncing || Folder is null) return;
+        if (Folder is null) return;
         var path = Path.GetRelativePath(Root, change.FullPath).Replace('\\', '/');
         if (path.StartsWith("bank/") || path.StartsWith("pokepark-album/") || path.StartsWith("backups/") || path.StartsWith(CustomGameArt.Folder + "/") || path == "item-presets.json" || path == "item-bank/item-bank.json" || path == "mon-presets.json"
             || path == AchievementStore.Folder + "/" + AchievementStore.FileName)
-            RequestSync(Debounce);
+        {
+            _missed = true; // before the look at _syncing, so a sync ending right now still sees it
+            if (!_syncing) RequestSync(Debounce);
+        }
     }
 
     /// <summary>Syncs after <paramref name="delay"/>; a newer request replaces a waiting one.</summary>
@@ -141,18 +141,25 @@ public sealed class PkforgeFolder
         if (Folder is not { } folder) return null;
         await _one.WaitAsync().ConfigureAwait(false);
         _syncing = true;
-        Changed?.Invoke();
+        _missed = false;
         try
         {
             return await Task.Run(async () =>
             {
                 MirrorReport report;
+                var notReady = false;
                 try
                 {
                     RecentlyRemoved.Prune(DateTimeOffset.UtcNow);
                     var access = (IFolderTreeAccess)_services.GetRequiredService<IFolderFileAccess>();
+                    // What another device (or a file dropped in) brings is news on Home's Bank
+                    // tile; not the first sync, when a whole Bank may arrive at once.
+                    var bank = _services.GetRequiredService<IBankService>();
+                    var first = !File.Exists(StatePath);
+                    var before = first ? null : bank.GetAll().Select(e => e.Id).ToHashSet();
                     var (result, state) = await FolderMirrorSync.SyncAsync(access, folder.TreeId, Sources(), MirrorState.Load(StatePath), DateTimeOffset.Now).ConfigureAwait(false);
                     state.Save(StatePath);
+                    if (before is not null) HomeNews.BankArrived(bank.GetAll().Select(e => e.Id).Where(id => !before.Contains(id)));
                     report = result;
                     AppLog.Info("folder", $"PKForge folder synced: {report.Summary}");
                     foreach (var line in report.LeftAlone) AppLog.Info("folder", $"Left alone: {line}");
@@ -162,32 +169,39 @@ public sealed class PkforgeFolder
                     // A revoked grant, a provider error: the private data is untouched, the next sync retries.
                     AppLog.Error("folder", "Syncing the PKForge folder failed", error);
                     report = new MirrorReport(DateTimeOffset.Now, 0, 0, 0, 0, [], [], error.Message);
+                    notReady = error is MirrorNotReadyException;
                 }
                 var stored = new Stored(report.FinishedUtc, report.Pushed, report.Pulled, report.DeletedRemote + report.MovedToRecentlyRemoved,
-                    [.. report.Conflicts], [.. report.LeftAlone], report.Error, report.Summary);
-                Preferences.Default.Set(ReportKey, JsonSerializer.Serialize(stored));
+                    [.. report.Conflicts], [.. report.LeftAlone], report.Error, report.Summary, notReady);
+                // A follow-up with nothing new to say leaves the report of the sync it follows, conflicts included.
+                if (!_followUp || LastReport is not { Error: null } last || !AddsNothingTo(last, stored))
+                    Preferences.Default.Set(ReportKey, JsonSerializer.Serialize(stored));
                 return stored;
             }).ConfigureAwait(false);
         }
         finally
         {
-            // Writes the sync itself made (pulled Pokémon, photos) must not schedule another.
+            // Something was written meanwhile, maybe a deposit the sync did not see: one more sync settles
+            // it, and never a second in a row, since the sync's own writes (pulled Pokémon, photos) count too.
             await Task.Delay(500).ConfigureAwait(false);
             _syncing = false;
+            _followUp = _missed && !_followUp;
+            if (_followUp) RequestSync(Debounce);
             _one.Release();
-            Changed?.Invoke();
         }
     }
+
+    private static bool AddsNothingTo(Stored last, Stored next) =>
+        next is { Error: null, Pushed: 0, Pulled: 0, Removed: 0, Conflicts.Count: 0 } && next.LeftAlone.All(last.LeftAlone.Contains);
 
     private IReadOnlyList<IMirrorSource> Sources()
     {
         var engine = _services.GetRequiredService<ISaveEngine>();
         var bank = _services.GetRequiredService<IBankService>();
-        var names = new BankBoxNames(Path.Combine(Root, "bank"));
         var species = PKHeX.Core.GameInfo.GetStrings("en").specieslist;
         return
         [
-            new BankMirrorSource(bank, names, (bytes, file, format) => engine.TryDescribeEntity(bytes, file, format),
+            new BankMirrorSource(bank, BankBoxDecor.Names, (bytes, file, format) => engine.TryDescribeEntity(bytes, file, format),
                 info => (uint)info.Species < (uint)species.Length ? species[info.Species] : $"Species {info.Species}", RecentlyRemoved),
             new DirectoryMirrorSource("Album/", PokeparkAlbum.Folder, RecentlyRemoved),
             // History records merge by Pokémon, never side by side as conflict copies.

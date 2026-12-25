@@ -13,6 +13,10 @@
     <EmbeddedResource Include="Resources/spriteforms.tsv" LogicalName="PKForge.Domain.spriteforms.tsv" />
     <!-- PKHeX form -> Pokémon Showdown front sprite / icon. -->
     <EmbeddedResource Include="Resources/showdownsprites.tsv" LogicalName="PKForge.Domain.showdownsprites.tsv" />
+    <!-- A ROM hack's own Pokémon -> front sprite / icon; credits in the app's Resources/Showdown/ATTRIBUTION.md. -->
+    <EmbeddedResource Include="Resources/hacksprites.tsv" LogicalName="PKForge.Domain.hacksprites.tsv" />
+    <!-- Where the face is on each front sprite, marked by hand: "name x y", then r (looks right) or n (never mirrored). -->
+    <EmbeddedResource Include="Resources/frontfocus.tsv" LogicalName="PKForge.Domain.frontfocus.tsv" />
     <!-- PKHeX form -> PMDCollab sprite folder for the Poképark, built by tools/SpriteForms/pmd.py. -->
     <EmbeddedResource Include="Resources/pmdforms.tsv" LogicalName="PKForge.Domain.pmdforms.tsv" />
     <!-- Species -> pre-evolution and evolution family (PokeAPI, BSD-3), built by tools/DexFacts/evolutions.py. -->

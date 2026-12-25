@@ -1,8 +1,6 @@
 using System.Globalization;
 using PKForge.App.Services;
-using PKForge.App.Theme;
 using PKForge.App.ViewModels;
-using PKForge.Chrome;
 using PKForge.Domain;
 using SkiaSharp;
 using SkiaSharp.Views.Maui;
@@ -16,10 +14,10 @@ namespace PKForge.App.Views;
 /// byte shape every engine (PKHeX-backed, Unbound, Radical Red) produces — and never
 /// parses them, so the same screen works on any open save.
 ///
-/// Layout is the classic hex dump PKSM never had: a hex offset gutter on the left,
+/// Layout is the classic hex dump: a hex offset gutter on the left,
 /// 16 bytes per row, and an ASCII column on the right. The cursor is byte-level
-/// (yellow focus), the D-pad walks it, L/R jump a page, and Y opens a jump-to-offset
-/// popup that accepts 0x hex or decimal.
+/// (yellow focus), the D-pad walks it, L/R (or a swipe) jump a page, and Y opens a
+/// jump-to-offset popup that accepts 0x hex or decimal.
 ///
 /// Safety model: every edit is staged in a local offset→value diff (green bytes,
 /// "N bytes changed" in the header, undo-all in Actions). Nothing touches the file
@@ -29,11 +27,10 @@ namespace PKForge.App.Views;
 /// every surface. Only byte VALUE changes are possible (no inserts or deletes), so
 /// the candidate can never resize the save.
 /// </summary>
-public sealed class HexEditorPage : IPadHandler
+public sealed partial class HexEditorPage : IPadHandler
 {
     private const int Columns = 16;
 
-    private static SKTypeface? _hexTypeface; // lazy: type init must not do font I/O
     private static readonly char[] HexLetters = ['A', 'B', 'C', 'D', 'E', 'F', 'a', 'b', 'c', 'd', 'e', 'f'];
 
     private readonly TaskCompletionSource<bool> _result = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -45,9 +42,12 @@ public sealed class HexEditorPage : IPadHandler
     private readonly byte[] _bytes; // the Serialize() truth this editor works on
     private readonly SortedDictionary<int, byte> _edits = []; // offset → staged value
     private readonly SKCanvasView _canvas;
-    private readonly Label _title;
-    private readonly Label _progress;
-    private readonly Label _cursorInfo;
+    private readonly Grid _body;
+    private readonly View _footer;
+    private readonly FingerTracker _finger = new();
+    private readonly SecondScreenState? _second;
+    private readonly SecondScreenClaim? _claim;
+    private HexHits? _hits;
     private int _rows = 12; // refined from the canvas at every paint
     private int _offset; // absolute cursor byte offset
 
@@ -71,200 +71,118 @@ public sealed class HexEditorPage : IPadHandler
         _bytes = session.Serialize().ToArray();
         _router = IPlatformApplication.Current?.Services.GetService<GamepadRouter>();
 
-        _title = new Label { Text = "Byte manipulation", TextColor = UiTokens.Ink0, FontFamily = DsChrome.PixelFont, FontSize = 15 };
-        _progress = new Label { TextColor = UiTokens.Ink1, FontFamily = DsChrome.PixelFont, FontSize = UiTokens.TextBody, HorizontalTextAlignment = TextAlignment.End, HorizontalOptions = LayoutOptions.End };
-        _cursorInfo = new Label { TextColor = UiTokens.Ink1, FontFamily = DsChrome.PixelFont, FontSize = UiTokens.TextBody };
+        _second = IPlatformApplication.Current?.Services.GetService<SecondScreenState>();
 
-        _canvas = new SKCanvasView { EnableTouchEvents = true, VerticalOptions = LayoutOptions.Fill };
+        _canvas = new SKCanvasView { EnableTouchEvents = true };
         _canvas.PaintSurface += PaintGuard.Wrap("HexEditorPage.Paint", Paint);
-        _canvas.Touch += Touch;
+        _canvas.Touch += TouchGuard.Wrap("HexEditorPage.Touch", Touch);
 
-        View hints = Kit.WindowHints(
+        // Y has its own plate on the screen (Jump to), so the footer leaves it out.
+        var footer = DsChrome.Footer(
             ("A", "Edit", () => OnPadButton(PadButton.A)),
             ("B", "Done", () => _ = CloseAsync()),
             ("X", "Actions", () => _ = ShowActionsAsync()),
-            ("Y", "Jump", () => _ = JumpAsync()),
             ("LR", "Page", () => OnPadButton(PadButton.R)));
-
-        var content = new Grid
+        var body = new Grid { Padding = new Thickness(14, 12, 14, 8), Children = { _canvas } };
+        var root = new Grid
         {
-            RowSpacing = 6,
-            // header / HEX GRID (the only elastic row) / cursor line / hints.
-            RowDefinitions = [new(GridLength.Auto), new(GridLength.Star), new(GridLength.Auto), new(GridLength.Auto)],
-            Children =
-            {
-                new Grid
-                {
-                    ColumnDefinitions = [new(GridLength.Star), new(GridLength.Star)],
-                    Children = { _title, _progress },
-                },
-                _canvas,
-                _cursorInfo,
-                hints,
-            },
+            RowDefinitions = [new(GridLength.Star), new(GridLength.Auto)],
+            Children = { DsChrome.GridBackground(), body, footer },
         };
-        Grid.SetRow(_canvas, 1);
-        Grid.SetRow(_cursorInfo, 2);
-        Grid.SetRow(hints, 3);
-
-        var window = Kit.DevicePanel(content, padding: 10);
-        window.Margin = new Thickness(24, 12);
-        var scrim = new BoxView { Color = UiTokens.Scrim };
-        var scrimTap = new TapGestureRecognizer();
-        scrimTap.Tapped += (_, _) => _ = CloseAsync();
-        scrim.GestureRecognizers.Add(scrimTap);
-        _overlay = new Grid { Children = { scrim, window } };
+        Grid.SetRowSpan((View)root.Children[0], 2);
+        Grid.SetRow(footer, 1);
+        _overlay = root;
         _host.Add(_overlay);
         Grid.SetRowSpan(_overlay, Math.Max(1, _host.RowDefinitions.Count));
         Grid.SetColumnSpan(_overlay, Math.Max(1, _host.ColumnDefinitions.Count));
-        Kit.AnimateIn(window);
 
+        (_body, _footer) = (body, footer);
+        _claim = _second?.Routes.OpenOverlay(SecondScreenOwner.Bytes);
+        TouchMode.Changed += Restyle;
+        if (ByTouch) Restyle();
         RefreshChrome();
         _router?.Push(this);
     }
 
+    private int Across => ByTouch ? TouchColumns : Columns;
     private int PageSize => Math.Max(1, _rows) * Columns;
     private int PageCount => Math.Max(1, (_bytes.Length + PageSize - 1) / PageSize);
     private byte ByteAt(int offset) => _edits.TryGetValue(offset, out var staged) ? staged : _bytes[offset];
 
-    // ── Layout ──────────────────────────────────────────────────────────────
-
-    /// <summary>Grid metrics derived from the canvas size; shared by paint and touch so
-    /// taps always land where the bytes were drawn, whatever the device screen.</summary>
-    private readonly record struct Layout(float GlyphW, float RowH, float Top, float GutterX, float HexX, float AsciiX, int Rows, int Digits)
-    {
-        public float ByteX(int column) => HexX + column * GlyphW * 3;
-        public float CharX(int column) => AsciiX + column * GlyphW;
-        public float RowY(int row) => Top + row * RowH + RowH / 2;
-
-        public int HitTest(SKPoint point, int pageBase)
-        {
-            var row = (int)((point.Y - Top) / RowH);
-            if (row < 0 || row >= Rows) return -1;
-            if (point.X < HexX) return -1;
-            var column = (int)((point.X - HexX) / (GlyphW * 3));
-            return column >= 0 && column < Columns ? pageBase + row * Columns + column : -1;
-        }
-    }
-
-    private Layout LayoutFor(int width, int height)
-    {
-        var digits = Math.Max(4, ((uint)(_bytes.Length - 1)).ToString("X").Length);
-        // gutter + gap + 16 hex cells (2 chars + space each) + gap + ASCII column.
-        var units = digits + 2 + Columns * 3 + 1 + Columns;
-        var glyph = Math.Max(4f, (width - 20f) / units);
-        var rowH = glyph * 2.6f;
-        return new Layout(
-            GlyphW: glyph, RowH: rowH, Top: 8f,
-            GutterX: 10f,
-            HexX: 10f + (digits + 2) * glyph,
-            AsciiX: 10f + (digits + 2 + Columns * 3 + 1) * glyph,
-            Rows: Math.Clamp((int)((height - 16f) / rowH), 4, 32),
-            Digits: digits);
-    }
+    private HexScene Scene => new(_bytes, _edits, _offset, _offset / PageSize * PageSize);
 
     private void Paint(object? sender, SKPaintSurfaceEventArgs args)
     {
-        var canvas = args.Surface.Canvas;
-        canvas.Clear(ColorTheme.Current.Light ? ColorTheme.Current.Well : Pksm.LogoVoid); // under the theme's ink
-        var layout = LayoutFor(args.Info.Width, args.Info.Height);
-        _rows = layout.Rows;
-
-        var page = _offset / PageSize;
-        var pageBase = page * PageSize;
-        _hexTypeface ??= SKTypeface.FromFamilyName("monospace");
-        using var font = new SKFont { Size = layout.GlyphW * 1.55f, Edging = SKFontEdging.Antialias, Typeface = _hexTypeface };
-        using var ink = new SKPaint { Color = Pksm.Ink, IsAntialias = true };
-        using var inkSoft = new SKPaint { Color = Pksm.InkSoft, IsAntialias = true };
-        using var edited = new SKPaint { Color = Pksm.Legal, IsAntialias = true };
-        using var cursorInk = new SKPaint { Color = Pksm.OnDark(Pksm.LogoVoid), IsAntialias = true }; // on the gold focus
-        using var focus = new SKPaint { Color = Pksm.ShinyGold, IsAntialias = true };
-        using var band = new SKPaint { Color = Pksm.PaperShade.WithAlpha(0x30), IsAntialias = true };
-
-        for (var row = 0; row < layout.Rows; row++)
-        {
-            var rowOffset = pageBase + row * Columns;
-            if (rowOffset >= _bytes.Length) break;
-            if (row % 2 == 1)
-                canvas.DrawRect(0, layout.Top + row * layout.RowH, args.Info.Width, layout.RowH, band);
-
-            var baseline = layout.RowY(row) + font.Size * 0.35f;
-            canvas.DrawText(rowOffset.ToString($"X{layout.Digits}"), layout.GutterX, baseline, SKTextAlign.Left, font, inkSoft);
-
-            for (var column = 0; column < Columns; column++)
-            {
-                var offset = rowOffset + column;
-                if (offset >= _bytes.Length) break;
-                var value = ByteAt(offset);
-                var isEdited = _edits.ContainsKey(offset);
-                var cellX = layout.ByteX(column);
-                var charX = layout.CharX(column);
-
-                if (offset == _offset)
-                {
-                    // PKSM's yellow focus: filled byte cell + ringed ASCII twin.
-                    var cell = new SKRect(cellX - layout.GlyphW * 0.25f, layout.RowY(row) - font.Size * 0.85f,
-                        cellX + layout.GlyphW * 1.75f, layout.RowY(row) + font.Size * 0.85f);
-                    canvas.DrawRoundRect(cell, 3, 3, focus);
-                    using var ring = new SKPaint { Color = Pksm.ShinyGold, Style = SKPaintStyle.Stroke, StrokeWidth = 1.5f, IsAntialias = true };
-                    canvas.DrawRoundRect(new SKRect(charX - layout.GlyphW * 0.25f, cell.Top, charX + layout.GlyphW * 1.1f, cell.Bottom), 3, 3, ring);
-                    canvas.DrawText(value.ToString("X2"), cellX, baseline, SKTextAlign.Left, font, cursorInk);
-                }
-                else
-                {
-                    canvas.DrawText(value.ToString("X2"), cellX, baseline, SKTextAlign.Left, font, isEdited ? edited : ink);
-                }
-
-                var c = value is >= 0x20 and < 0x7F ? (char)value : '·';
-                canvas.DrawText(c.ToString(), charX, baseline, SKTextAlign.Left, font,
-                    offset == _offset ? cursorInk : isEdited ? edited : inkSoft);
-            }
-        }
+        if (ByTouch) { Board.Paint(args.Surface.Canvas, args.Info, PaintTouch); return; }
+        args.Surface.Canvas.Clear(SKColors.Transparent);
+        // Rows are known only once painted: a page change re-bases on them.
+        var hits = HexPaint.Paint(args.Surface.Canvas, args.Info, Scene);
+        var resized = hits.Rows != _rows;
+        _hits = hits;
+        _rows = hits.Rows;
+        if (resized) { RefreshChrome(); return; }
     }
-
-    // ── Input ───────────────────────────────────────────────────────────────
 
     private void Touch(object? sender, SKTouchEventArgs args)
     {
-        if (args.ActionType == SKTouchAction.Pressed) { args.Handled = true; return; }
-        if (args.ActionType != SKTouchAction.Released) return;
-        args.Handled = true;
-        var size = _canvas.CanvasSize;
-        var offset = LayoutFor((int)size.Width, (int)size.Height)
-            .HitTest(args.Location, _offset / PageSize * PageSize);
-        if (offset < 0 || offset >= _bytes.Length) return;
-        _offset = offset;
-        RefreshChrome();
-        _ = EditByteAsync();
+        if (ByTouch) { Board.Touch(args); return; }
+        switch (_finger.Handle(_canvas, args))
+        {
+            case FingerResult.SwipeLeft or FingerResult.SwipeUp: PageMove(1); return;
+            case FingerResult.SwipeRight or FingerResult.SwipeDown: PageMove(-1); return;
+            case FingerResult.Tap: break;
+            default: return;
+        }
+        if (_hits is not { } hits) return;
+        var at = _finger.Start;
+        if (hits.Jump.Contains(at)) { _ = JumpAsync(); return; }
+        foreach (var (offset, cell) in hits.Cells)
+        {
+            if (!cell.Contains(at)) continue;
+            _offset = offset;
+            RefreshChrome();
+            _ = EditByteAsync();
+            return;
+        }
     }
 
     public bool OnPadButton(PadButton button)
     {
+        if (ByTouch)
+        {
+            if (_asking || _committing) return true;
+            Board.Drop();
+            _half = -1;
+        }
         switch (button)
         {
-            case PadButton.Up: Move(-Columns); return true;
-            case PadButton.Down: Move(Columns); return true;
+            case PadButton.Up: Move(-Across); return true;
+            case PadButton.Down: Move(Across); return true;
             case PadButton.Left: Move(-1); return true;
             case PadButton.Right: Move(1); return true;
             case PadButton.L: PageMove(-1); return true;
             case PadButton.R: PageMove(1); return true;
-            case PadButton.A: _ = EditByteAsync(); return true;
-            case PadButton.B: _ = CloseAsync(); return true;
+            case PadButton.A: Begin(EditByteAsync); return true;
+            case PadButton.B: Begin(CloseAsync); return true;
             case PadButton.X:
-            case PadButton.Start: _ = ShowActionsAsync(); return true;
-            case PadButton.Y: _ = JumpAsync(); return true;
+            case PadButton.Start: Begin(ShowActionsAsync); return true;
+            case PadButton.Select: Begin(JumpAsync); return true;
             default: return true;
         }
     }
 
     private void Move(int delta)
     {
-        _offset = Math.Clamp(_offset + delta, 0, _bytes.Length - 1);
+        var to = Math.Clamp(_offset + delta, 0, _bytes.Length - 1);
+        if (to == _offset) _router?.Still();
+        _offset = to;
+        See();
         RefreshChrome();
     }
 
     private void PageMove(int delta)
     {
+        if (ByTouch) { TurnPage(delta); return; }
         var page = _offset / PageSize;
         var target = Math.Clamp(page + delta, 0, PageCount - 1);
         _offset = Math.Min(target * PageSize + _offset % PageSize, _bytes.Length - 1);
@@ -278,10 +196,11 @@ public sealed class HexEditorPage : IPadHandler
     {
         var value = ByteAt(_offset);
         var context = $"Current {value:X2} · u8 {value} · s8 {(sbyte)value}";
-        var high = await PadMenu.ShowAsync(_host, $"EDIT BYTE 0x{_offset:X}", $"{context} — high nibble", Keypad());
+        var high = await PadMenu.ShowAsync(_host, $"Edit byte 0x{_offset:X}: first digit", context, Keypad());
         if (high is null) return;
-        var low = await PadMenu.ShowAsync(_host, $"EDIT BYTE 0x{_offset:X}", $"{high}_ — low nibble", Keypad());
+        var low = await PadMenu.ShowAsync(_host, $"Edit byte 0x{_offset:X}: second digit", $"{high}_", Keypad());
         if (low is null) return;
+        _past.Push((_offset, _edits.TryGetValue(_offset, out var staged) ? staged : null));
         Stage(_offset, (byte)((HexValue(high[0]) << 4) | HexValue(low[0])));
     }
 
@@ -296,6 +215,7 @@ public sealed class HexEditorPage : IPadHandler
         // real differences and "No changes." stays honest.
         if (value == _bytes[offset]) _edits.Remove(offset);
         else _edits[offset] = value;
+        _stamp++;
         RefreshChrome();
     }
 
@@ -304,75 +224,34 @@ public sealed class HexEditorPage : IPadHandler
         var undoLabel = $"Undo all changes ({_edits.Count})";
         var options = new List<PadOption> { new("Jump to offset", IconPath: "search", Detail: "Hex (0x) or decimal.") };
         if (_edits.Count > 0)
-            options.Add(new PadOption(undoLabel, IconPath: "restore"));
+            options.Add(new PadOption(undoLabel, IconPath: "undo"));
         options.Add(new PadOption("Close", IconPath: "close"));
 
-        var choice = await PadMenu.ShowAsync(_host, "Byte editor", $"{_edits.Count} byte(s) changed.", options.ToArray());
+        var choice = await PadMenu.ShowAsync(_host, "Byte editor", $"{Words.Count(_edits.Count, "byte")} changed.", options.ToArray());
         if (choice == "Jump to offset")
         {
             await JumpAsync();
             return;
         }
         if (choice == undoLabel)
+        {
             _edits.Clear();
+            _past.Clear();
+            _stamp++;
+        }
         RefreshChrome();
     }
 
-    /// <summary>Jump-to-offset popup: StatsPopup's shape with a hex-aware parser
-    /// (0x prefix or bare hex letters → hex, otherwise decimal).</summary>
+    /// <summary>Jump to an offset, typed in hex (0x…, or with hex letters) or decimal.</summary>
     private async Task JumpAsync()
     {
-        var completion = new TaskCompletionSource<int?>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var entry = new Entry
+        var text = await TextPopup.ShowLineAsync(_host, "Jump to offset", $"0 to 0x{_bytes.Length - 1:X}, in hex (0x…) or decimal",
+            $"0x{_offset:X}", "Jump", maxLength: 12);
+        if (TryParseOffset(text, _bytes.Length, out var target))
         {
-            Text = $"0x{_offset:X}",
-            FontSize = 16,
-            FontFamily = DsChrome.PixelFont,
-            TextColor = UiTokens.Ink0,
-            BackgroundColor = UiTokens.ShellPress,
-            HorizontalTextAlignment = TextAlignment.Center,
-            IsSpellCheckEnabled = false,
-            IsTextPredictionEnabled = false,
-        };
-
-        Grid overlay = null!;
-        PadOverlay pad = null!;
-        void Close(int? value)
-        {
-            _host.Remove(overlay);
-            pad?.Dispose();
-            completion.TrySetResult(value);
-        }
-        void Apply()
-        {
-            if (TryParseOffset(entry.Text, _bytes.Length, out var target))
-                Close(target);
-        }
-
-        var jump = Kit.Capsule("Jump", UiTokens.Green);
-        jump.Clicked += (_, _) => Apply();
-        var cancel = Kit.Capsule("Cancel", UiTokens.Ink1);
-        cancel.Clicked += (_, _) => Close(null);
-
-        var content = new VerticalStackLayout
-        {
-            Spacing = 10,
-            Children =
-            {
-                Kit.HeaderBar("Jump to offset"),
-                new Label { Text = $"0 to 0x{_bytes.Length - 1:X} · hex (0x…) or decimal", TextColor = UiTokens.Ink1, FontFamily = DsChrome.PixelFont, FontSize = UiTokens.TextSmall },
-                entry,
-                new HorizontalStackLayout { Spacing = 8, HorizontalOptions = LayoutOptions.End, Children = { cancel, jump } },
-            },
-        };
-
-        var window = Kit.OverlayWindow(_host, content, preferredMaxWidth: 360);
-        overlay = Kit.AttachOverlay(_host, window, () => Close(null));
-        pad = new PadOverlay(() => Close(null), Apply);
-
-        if (await completion.Task is { } offset)
-        {
-            _offset = offset;
+            _offset = target;
+            _half = -1;
+            See();
             RefreshChrome();
         }
     }
@@ -403,7 +282,7 @@ public sealed class HexEditorPage : IPadHandler
         if (_edits.Count > 0)
         {
             var choice = await PadMenu.ShowAsync(_host, "Save byte changes?",
-                $"{_edits.Count} byte(s) changed. The format is not checked. Restore points can undo it.",
+                $"{Words.Count(_edits.Count, "byte")} changed. The format is not checked. Restore points can undo it.",
                 "Save changes", "Discard changes", "Keep editing");
             if (choice == "Save changes") { await CommitAsync(); return; }
             if (choice == "Keep editing" || choice is null) return;
@@ -416,6 +295,16 @@ public sealed class HexEditorPage : IPadHandler
     /// write), then MarkWritten + reopen so every surface re-parses the patched bytes.</summary>
     private async Task CommitAsync()
     {
+        if (_committing) return;
+        _committing = true;
+        try { await WriteBytesAsync(); }
+        finally { _committing = false; }
+    }
+
+    private bool _committing;
+
+    private async Task WriteBytesAsync()
+    {
         // This commit bypasses RunMutationAsync (the diff goes straight to the writer),
         // so it carries the Hardcore guard itself; the menu entry is hidden as well.
         if (HardcoreMode.Blocks(SaveAction.WriteRawBytes, out var hardcoreStatus))
@@ -426,21 +315,28 @@ public sealed class HexEditorPage : IPadHandler
         var services = IPlatformApplication.Current?.Services;
         var sessions = services?.GetService<ISaveSessionService>();
         var writer = services?.GetService<ISafeSaveWriter>();
+        // The writer compares with the bytes last written: a write still on its way would be undone.
+        await _viewModel.SettledAsync();
         var current = sessions?.Current;
         if (sessions is null || writer is null || current is null)
         {
-            _viewModel.Status = "No open save - byte changes kept.";
+            _viewModel.Status = "No save is open. Your changes are still here.";
             return;
         }
 
         var baseline = _session.Serialize();
+        if (!ReferenceEquals(sessions.CurrentSession, _session) || !baseline.Span.SequenceEqual(_bytes))
+        {
+            _viewModel.Status = "Not written: the save changed since these bytes were read. Close and open them again.";
+            return;
+        }
         var candidate = _bytes.ToArray();
         foreach (var (offset, value) in _edits)
             candidate[offset] = value;
 
         if (candidate.Length != baseline.Length)
         {
-            _viewModel.Status = "Save length changed - write refused.";
+            _viewModel.Status = "Not written: the save's size changed.";
             return;
         }
         if (candidate.AsSpan().SequenceEqual(baseline.Span))
@@ -453,27 +349,38 @@ public sealed class HexEditorPage : IPadHandler
         }
 
         var confirmed = await PadMenu.ConfirmAsync(_host, "Write byte changes?",
-            $"{_edits.Count} byte(s). Restore points can undo it.",
+            $"{Words.Count(_edits.Count, "byte")}. Restore points can undo it.",
             "Write");
         if (!confirmed) return;
 
-        var loader = LoadingOverlay.Show(_host, "Writing bytes…", "Validating, backing up, writing.");
+        var loader = LoadingOverlay.Show(_host, "Writing bytes…");
         try
         {
-            var receipt = await writer.WriteAsync(current.Document.DocumentId, current.Snapshot, candidate,
-                $"Byte manipulation: {_edits.Count} bytes");
-            if (receipt.Changed)
+            var described = $"Byte manipulation: {_edits.Count} bytes";
+            var receipt = await Task.Run(async () =>
             {
+                var written = await writer.WriteAsync(current.Document.DocumentId, current.Snapshot, candidate, described);
+                if (!written.Changed) return written;
                 sessions.MarkWritten(current.Document.DocumentId, candidate);
                 await sessions.OpenAsync(current.Document);
-                _viewModel.RefreshFromCurrentSession();
-            }
+                return written;
+            });
+            if (receipt.Changed) _viewModel.RefreshFromCurrentSession();
             _viewModel.Status = receipt.Changed
                 ? "Saved."
                 : "No changes.";
             _edits.Clear();
             TearDown();
             _result.TrySetResult(true);
+        }
+        catch (SaveChangedOutsideException)
+        {
+            // These bytes are those of a file that is no more: changed here, they would undo what was played.
+            AppLog.Warn("bytes", "Not written: the file changed since it was opened");
+            await _viewModel.LoadChangedAsync(_session);
+            _edits.Clear();
+            TearDown();
+            _result.TrySetResult(false);
         }
         catch (Exception error)
         {
@@ -489,17 +396,19 @@ public sealed class HexEditorPage : IPadHandler
 
     private void TearDown()
     {
+        TouchMode.Changed -= Restyle;
+        _board?.Free();
         _router?.Remove(this);
         _host.Remove(_overlay);
+        _claim?.Release();
+        if (_second is not null) _second.BytesLower = null;
     }
 
     private void RefreshChrome()
     {
-        var page = _offset / PageSize;
-        _progress.Text = $"{_bytes.Length:N0} bytes · {_edits.Count} changed · page {page + 1}/{PageCount}";
-        var value = ByteAt(_offset);
-        _cursorInfo.Text = $"SELECTED BYTE 0x{_offset:X} = 0x{value:X2} ({value}/{(sbyte)value})"
-            + (_edits.ContainsKey(_offset) ? " · EDITED" : "");
         _canvas.InvalidateSurface();
+        if (_second is null) return;
+        var scene = Scene;
+        _second.BytesLower = (c, r) => HexPaint.PaintLower(c, r, scene);
     }
 }

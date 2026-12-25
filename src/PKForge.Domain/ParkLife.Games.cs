@@ -34,8 +34,10 @@ public sealed class ParkGame
     public bool Striking { get; internal set; }
     internal long WindupAt { get; set; }
     internal long StrikeAt { get; set; }
-    internal bool Winding { get; set; }
-    internal bool Answered { get; set; }
+    /// <summary>Sparring: it gathers itself; the strike comes, there is no telling when.</summary>
+    public bool Winding { get; internal set; }
+    /// <summary>Sparring: this round's block was already tried.</summary>
+    public bool Answered { get; internal set; }
 
     /// <summary>The line to show once it is over.</summary>
     public string? Result { get; internal set; }
@@ -52,8 +54,8 @@ public sealed partial class ParkLife
 {
     public const int SeekMilliseconds = 90_000, BrushMilliseconds = 60_000, RaceMilliseconds = 60_000, SparRounds = 8;
     // The race runs along the home park's path, from its west end to the flag.
-    private ParkPoint RaceStart => _map.AtHome(24, 100);
-    private ParkPoint RaceFinish => _map.AtHome(296, 128);
+    public ParkPoint RaceStart => _map.AtHome(24, 100);
+    public ParkPoint RaceFinish => _map.AtHome(296, 128);
 
     internal sealed record Hide : Step;
     internal sealed record WaitForGo : Step;

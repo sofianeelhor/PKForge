@@ -81,12 +81,12 @@ public static class EReaderService
         byte[] block;
         if (file.Length == target.Length) block = file.ToArray();
         else if (FromSave(file, target.Length, out var fromSave, out var why)) block = fromSave;
-        else return new GenerationOutcome(false, why ?? $"This is not an e-Reader berry for {GameName(save)}: one is {target.Length} bytes, this file is {file.Length}.");
+        else return new GenerationOutcome(false, why ?? $"This file isn't an e-Reader berry for {GameName(save)}.");
 
         if (IsEmpty(block))
             return new GenerationOutcome(false, "That file holds no e-Reader berry.");
         if (!IsBerryValid(block))
-            return new GenerationOutcome(false, "The game would ignore that berry: its checksum, growth time or yield is wrong.");
+            return new GenerationOutcome(false, "This berry is damaged, so the game would ignore it.");
         block.CopyTo(target);
         return new GenerationOutcome(true, $"e-Reader berry {BerryName(save, block)} stored. Enigma Berries in this save are now {BerryName(save, block)}.");
     }
@@ -206,9 +206,9 @@ public static class EReaderService
         if (Save(session) is not { } save)
             return new GenerationOutcome(false, "e-Reader trainers belong to Ruby, Sapphire, Emerald, FireRed and LeafGreen.");
         if (file.Length != TrainerSize)
-            return new GenerationOutcome(false, $"This is not an e-Reader trainer: one is {TrainerSize} bytes, this file is {file.Length}.");
+            return new GenerationOutcome(false, "This file isn't an e-Reader trainer.");
         if (IsEmpty(file) || !IsTrainerValid(file))
-            return new GenerationOutcome(false, "The game would erase that trainer: its checksum is wrong.");
+            return new GenerationOutcome(false, "This trainer is damaged, so the game would erase it.");
         file.CopyTo(save.SmallBlock.EReaderTrainer);
         return new GenerationOutcome(true, $"e-Reader trainer {TrainerName(save, file)} stored.");
     }

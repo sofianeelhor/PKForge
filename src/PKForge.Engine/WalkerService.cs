@@ -141,7 +141,7 @@ public static class WalkerService
     /// <summary>The homecoming on a save slot (box -1 is the party), surgically.</summary>
     public static WalkerGrowth? ComeHomeSlot(ISaveEngineSession session, int box, int slot, WalkerHomecoming home, out string why)
     {
-        if (session is not SaveEngineSession engine) throw new NotSupportedException("The Pokéwalker can only write to PKHeX-backed saves.");
+        if (session is not SaveEngineSession engine) throw new NotSupportedException("The Pokéwalker can't write to this ROM hack.");
         var pk = engine.GetEntity(box, slot);
         if (pk.Species == 0) { why = "That slot is empty now."; return null; }
         if (ComeHome(pk, home, out why) is not { } done) return null;

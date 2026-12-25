@@ -71,14 +71,38 @@ public static class CryMenu
                     await DownloadAllAsync(host, cries, c.Contains("legacy", StringComparison.Ordinal), status);
                     break;
                 case var c when c.StartsWith("Delete downloaded cries", StringComparison.Ordinal):
-                    if (await PadMenu.ConfirmAsync(host, "Delete downloaded cries?", "They download again when you hear them.", "Delete"))
-                    {
-                        cries.ClearCache();
-                        status("Downloaded cries deleted.");
-                    }
+                    await DeleteAsync(host, cries, status);
                     break;
             }
         }
+    }
+
+    /// <summary>The cries kept on this device: whole sets to download, and the way to delete them.</summary>
+    internal static async Task DownloadsAsync(Grid host, CryService cries, Action<string> status)
+    {
+        while (true)
+        {
+            PadOption Whole(bool legacy)
+            {
+                var (here, all) = (CryService.CountCached(legacy), PokemonCries.All(legacy).Count());
+                return new($"Download all {(legacy ? "legacy" : "latest")} cries ({PokemonCries.SizeHint(legacy)})", IconPath: "download",
+                    Detail: here >= all ? "All on this device." : $"{here} of {all} on this device.");
+            }
+            var size = CryService.CacheSize();
+            List<PadOption> options = [Whole(false), Whole(true)];
+            if (size > 0) options.Add(new($"Delete downloaded cries ({Megabytes(size)})", IconPath: "delete"));
+            var choice = await PadMenu.ShowAsync(host, "Cry downloads", "Each cry downloads the first time you hear it.", [.. options]);
+            if (choice is null) return;
+            if (choice.StartsWith("Download all ", StringComparison.Ordinal)) await DownloadAllAsync(host, cries, choice.Contains("legacy", StringComparison.Ordinal), status);
+            else await DeleteAsync(host, cries, status);
+        }
+    }
+
+    private static async Task DeleteAsync(Grid host, CryService cries, Action<string> status)
+    {
+        if (!await PadMenu.ConfirmAsync(host, "Delete downloaded cries?", "They download again when you hear them.", "Delete")) return;
+        cries.ClearCache();
+        status("Downloaded cries deleted.");
     }
 
     private static string StyleName(CryStyle style) => style switch
@@ -98,7 +122,7 @@ public static class CryMenu
     private static async Task PickStyleAsync(Grid host, CryService cries)
     {
         CryStyle[] styles = [CryStyle.Auto, CryStyle.Latest, CryStyle.Legacy];
-        var options = styles.Select(s => new PadOption(StyleName(s), IconPath: s == cries.Style ? "check" : "generation", Detail: StyleDetail(s))).ToArray();
+        var options = styles.Select(s => new PadOption(StyleName(s), IconPath: s == cries.Style ? "legal" : "generation", Detail: StyleDetail(s))).ToArray();
         var choice = await PadMenu.ShowAtAsync(host, "Which cries", null, Array.IndexOf(styles, cries.Style), options);
         if (choice is null) return;
         cries.Style = styles.First(s => StyleName(s) == choice);
@@ -111,7 +135,7 @@ public static class CryMenu
         while (true)
         {
             var current = MusicPlaces.StepVolume(cries.Volume, 0);
-            var options = steps.Select(v => new PadOption($"{v}%", IconPath: v == current ? "check" : "music",
+            var options = steps.Select(v => new PadOption($"{v}%", IconPath: v == current ? "legal" : "music",
                 Detail: v == 0 ? "Silent." : null)).ToArray();
             var choice = await PadMenu.ShowAtAsync(host, "Cry volume", "", Array.IndexOf(steps, current), options);
             if (choice is null || !int.TryParse(choice.TrimEnd('%'), out var volume)) return;
@@ -126,7 +150,7 @@ public static class CryMenu
         try
         {
             var missing = await cries.DownloadAllAsync(legacy, new Progress<(int Done, int Total)>(p => overlay.Report(p.Done, p.Total)), overlay.Cancellation.Token);
-            status(missing == 0 ? $"Every {(legacy ? "legacy" : "latest")} cry is on this device." : $"{missing} cries could not be downloaded: try again later.");
+            status(missing == 0 ? $"Every {(legacy ? "legacy" : "latest")} cry is on this device." : $"{missing} cries couldn't be downloaded: try again later.");
         }
         catch (OperationCanceledException)
         {

@@ -13,92 +13,27 @@ namespace PKForge.App.Views;
 /// </summary>
 public static class MonFieldsEditor
 {
-    private static IGameDataService Data => IPlatformApplication.Current!.Services.GetRequiredService<IGameDataService>();
+    internal static string Hex(uint value) => value.ToString("X8");
 
-    private static string NameOf(IReadOnlyList<string> names, int id) =>
-        (uint)id < (uint)names.Count && names[id].Length > 0 ? names[id] : $"#{id}";
-
-    private static string Hex(uint value) => value.ToString("X8");
-
-    private static string Gender(int gender) => gender == 1 ? "Female" : "Male";
+    internal static string Gender(int gender) => gender == 1 ? "Female" : "Male";
 
     private static async Task<bool> UnsupportedAsync(Grid host, string title, ISaveEngineSession session)
     {
         if (MonFieldService.IsSupported(session)) return false;
-        await EditorMenu.ShowAsync(host, title, "These fields are only editable on official-format saves.", "OK");
+        await EditorMenu.ShowAsync(host, title, "This can't be edited in this ROM hack.", "OK");
         return true;
     }
 
     // ── Form & shiny ──
 
-    public static async Task<bool> FormAndShinyAsync(Grid host, ISaveEngineSession session, int box, int slot)
-    {
-        const string title = "Form & shiny";
-        if (await UnsupportedAsync(host, title, session)) return false;
-        var data = Data;
-        var dirty = false;
-        while (true)
-        {
-            var form = MonFieldService.GetForm(session, box, slot);
-            var argument = MonFieldService.GetFormArgument(session, box, slot);
-            var mint = MonFieldService.GetStatNature(session, box, slot);
-            var shiny = session.Generation >= 3 ? MonFieldService.GetShiny(session, box, slot) : null;
-
-            var options = new List<PadOption>();
-            var keys = new Dictionary<string, string>();
-            void Add(string key, PadOption option) { options.Add(option); keys[option.Label] = key; }
-            if (form is not null)
-                Add("form", new PadOption($"Form · {form.Choices[Math.Min(form.Form, form.Choices.Count - 1)].Name}", IconPath: "evolve"));
-            if (argument is not null)
-                Add("arg", new PadOption($"{argument.Label} · {ArgumentValue(argument)}", IconPath: "evolve"));
-            if (mint is { } statNature)
-                Add("mint", new PadOption($"Stat nature (mint) · {NameOf(data.NatureNames, statNature)}", IconPath: "stats",
-                    Detail: "Its stats follow this nature."));
-            if (shiny is not null)
-            {
-                Add("shiny", new PadOption($"Shiny · {ShinyLabel(shiny)}", IconPath: "shiny"));
-                Add("pid", new PadOption($"PID · {Hex(shiny.Pid)}", IconPath: "hex",
-                    Detail: "Decides whether it is shiny."));
-                if (shiny.EncryptionConstant is { } ec)
-                    Add("ec", new PadOption($"Encryption constant · {Hex(ec)}", IconPath: "hex"));
-            }
-            if (options.Count == 0)
-            {
-                await EditorMenu.ShowAsync(host, title, "This Pokémon's format stores none of these fields.", "OK");
-                return dirty;
-            }
-
-            var choice = await EditorMenu.ShowAsync(host, title, null, options.ToArray());
-            if (choice is null || !keys.TryGetValue(choice, out var key)) return dirty;
-            dirty |= key switch
-            {
-                "form" => await PickFormAsync(host, session, box, slot, form!),
-                "arg" => await EditArgumentAsync(host, session, box, slot, argument!),
-                "mint" => await PickMintAsync(host, session, box, slot, data),
-                "shiny" => await PickShinyAsync(host, session, box, slot, shiny!),
-                "pid" => await EditPidAsync(host, session, box, slot, shiny!),
-                "ec" => await EditEcAsync(host, session, box, slot, shiny!),
-                _ => false,
-            };
-        }
-    }
-
-    private static string ArgumentValue(FormArgumentField a) => a.Kind switch
+    internal static string ArgumentValue(FormArgumentField a) => a.Kind switch
     {
         FormArgumentKind.Named => a.Value < a.Names.Count ? a.Names[(int)a.Value] : a.Value.ToString(),
         FormArgumentKind.Triple or FormArgumentKind.TripleParty => $"{a.Remain} of {a.Max}",
         _ => a.Value.ToString(),
     };
 
-    private static string ShinyLabel(ShinyField s) => s.Kind switch
-    {
-        ShinyKind.Square => "Square",
-        ShinyKind.Star when s.SupportsKind => "Star",
-        ShinyKind.Star => "Shiny",
-        _ => "Not shiny",
-    };
-
-    private static async Task<bool> PickFormAsync(Grid host, ISaveEngineSession session, int box, int slot, FormFieldInfo form)
+    internal static async Task<bool> PickFormAsync(Grid host, ISaveEngineSession session, int box, int slot, FormFieldInfo form)
     {
         var items = form.Choices.Select(c => new PickItem(c.Form, c.Name, null,
                 c.BattleOnly ? "Only exists during a battle" : !c.InGame ? "Not in this game" : null)
@@ -113,7 +48,7 @@ public static class MonFieldsEditor
         return result.Changed;
     }
 
-    private static async Task<bool> EditArgumentAsync(Grid host, ISaveEngineSession session, int box, int slot, FormArgumentField argument)
+    internal static async Task<bool> EditArgumentAsync(Grid host, ISaveEngineSession session, int box, int slot, FormArgumentField argument)
     {
         if (argument.Kind == FormArgumentKind.TripleParty && box != -1)
         {
@@ -139,7 +74,7 @@ public static class MonFieldsEditor
         return true;
     }
 
-    private static async Task<bool> PickMintAsync(Grid host, ISaveEngineSession session, int box, int slot, IGameDataService data)
+    internal static async Task<bool> PickMintAsync(Grid host, ISaveEngineSession session, int box, int slot, IGameDataService data)
     {
         var current = MonFieldService.GetStatNature(session, box, slot);
         var preview = MonFieldService.PreviewStatNature(session, box, slot);
@@ -149,7 +84,7 @@ public static class MonFieldsEditor
         return true;
     }
 
-    private static async Task<bool> PickShinyAsync(Grid host, ISaveEngineSession session, int box, int slot, ShinyField shiny)
+    internal static async Task<bool> PickShinyAsync(Grid host, ISaveEngineSession session, int box, int slot, ShinyField shiny)
     {
         PadOption[] options = shiny.SupportsKind
             ? [new("Star", IconPath: "shiny"), new("Square", IconPath: "shiny"), new("Not shiny", IconPath: "clear")]
@@ -166,7 +101,7 @@ public static class MonFieldsEditor
         return kind is { } k && MonFieldService.SetShinyKind(session, box, slot, k);
     }
 
-    private static async Task<bool> EditPidAsync(Grid host, ISaveEngineSession session, int box, int slot, ShinyField shiny)
+    internal static async Task<bool> EditPidAsync(Grid host, ISaveEngineSession session, int box, int slot, ShinyField shiny)
     {
         if (shiny.PidLinked && !await EditorMenu.ConfirmAsync(host, "PID",
                 "In Gen 3 to 5, its shininess, nature, gender or ability can change too.",
@@ -179,7 +114,7 @@ public static class MonFieldsEditor
         return result.Changed;
     }
 
-    private static async Task<bool> EditEcAsync(Grid host, ISaveEngineSession session, int box, int slot, ShinyField shiny)
+    internal static async Task<bool> EditEcAsync(Grid host, ISaveEngineSession session, int box, int slot, ShinyField shiny)
     {
         var value = await AskHexAsync(host, "Encryption constant", shiny.EncryptionConstant ?? 0);
         if (value is null) return false;
@@ -201,80 +136,7 @@ public static class MonFieldsEditor
 
     // ── Trainers & memories ──
 
-    public static async Task<bool> TrainersAsync(Grid host, ISaveEngineSession session, int box, int slot)
-    {
-        const string title = "Trainers";
-        if (await UnsupportedAsync(host, title, session)) return false;
-        var dirty = false;
-        while (true)
-        {
-            var t = MonFieldService.GetTrainers(session, box, slot);
-            var otMemory = MonFieldService.GetMemory(session, box, slot, handler: false);
-            var htMemory = MonFieldService.GetMemory(session, box, slot, handler: true);
-            var named = t.HandlerName.Length > 0;
-            var languages = t.HandlerLanguage is null ? [] : MonFieldService.GetHandlerLanguageChoices(session, box, slot);
-
-            var options = new List<PadOption>();
-            var keys = new Dictionary<string, string>();
-            void Add(string key, PadOption option) { options.Add(option); keys[option.Label] = key; }
-            if (t.OtGender is { } otGender) Add("otg", new PadOption($"OT gender · {Gender(otGender)}", IconPath: "profile"));
-            if (t.HasHandler)
-            {
-                Add("otf", new PadOption($"OT friendship · {t.OtFriendship}", IconPath: "heart"));
-                Add("htn", new PadOption($"Handler · {(named ? t.HandlerName : "none")}", IconPath: "profile",
-                    Detail: "The last trainer it was traded to."));
-                if (named)
-                {
-                    Add("htg", new PadOption($"Handler gender · {Gender(t.HandlerGender)}", IconPath: "gender"));
-                    if (t.HandlerLanguage is { } language)
-                        Add("htl", new PadOption($"Handler language · {languages.FirstOrDefault(l => l.Id == language)?.Name ?? "None"}", IconPath: "rename"));
-                    Add("htf", new PadOption($"Handler friendship · {t.HandlerFriendship}", IconPath: "heart"));
-                    Add("cur", new PadOption($"Now with · {(t.CurrentHandler == 1 ? t.HandlerName : "its OT")}", IconPath: "link",
-                        Detail: "Friendship follows this trainer."));
-                }
-            }
-            if (otMemory is not null) Add("otm", new PadOption("OT memory", IconPath: "info", Detail: otMemory.Editable ? otMemory.Text : otMemory.Reason));
-            if (htMemory is not null) Add("htm", new PadOption("Handler memory", IconPath: "info", Detail: htMemory.Editable ? htMemory.Text : htMemory.Reason));
-            if (options.Count == 0)
-            {
-                await EditorMenu.ShowAsync(host, title, "This Pokémon's format stores no trainer details beyond the OT.", "OK");
-                return dirty;
-            }
-
-            var choice = await EditorMenu.ShowAsync(host, title, null, options.ToArray());
-            if (choice is null || !keys.TryGetValue(choice, out var key)) return dirty;
-            TrainerFieldsEdit? edit = null;
-            switch (key)
-            {
-                case "otg": edit = await AskGenderAsync(host, "OT gender") is { } g1 ? new TrainerFieldsEdit(OtGender: g1) : null; break;
-                case "htg": edit = await AskGenderAsync(host, "Handler gender") is { } g2 ? new TrainerFieldsEdit(HandlerGender: g2) : null; break;
-                case "otf": edit = await StatsPopup.ShowSingleAsync(host, "OT friendship", t.OtFriendship, 255, "0 - 255") is { } f1 ? new TrainerFieldsEdit(OtFriendship: f1) : null; break;
-                case "htf": edit = await StatsPopup.ShowSingleAsync(host, "Handler friendship", t.HandlerFriendship, 255, "0 - 255") is { } f2 ? new TrainerFieldsEdit(HandlerFriendship: f2) : null; break;
-                case "htn":
-                    var name = await TextPopup.ShowLineAsync(host, "Handling trainer", $"Up to {t.MaxNameLength} characters · empty = never traded", t.HandlerName);
-                    if (name is not null && name.Length > t.MaxNameLength)
-                        await EditorMenu.ShowAsync(host, "Handling trainer", $"Names are at most {t.MaxNameLength} characters in this format.", "OK");
-                    else if (name is not null && name != t.HandlerName) edit = new TrainerFieldsEdit(HandlerName: name);
-                    break;
-                case "htl":
-                    var lang = await PickerMenu.ShowAsync(host, "Handler language", languages.Select(l => new PickItem(l.Id, l.Name)).ToList(), t.HandlerLanguage);
-                    edit = lang is null ? null : new TrainerFieldsEdit(HandlerLanguage: lang.Id);
-                    break;
-                case "cur":
-                    var holder = await EditorMenu.ShowAsync(host, "Now with", "Friendship and memories follow this trainer.",
-                        new PadOption("Its original trainer", IconPath: "trainer"), new PadOption(t.HandlerName, IconPath: "link"));
-                    edit = holder is null ? null : new TrainerFieldsEdit(CurrentHandler: holder == t.HandlerName ? 1 : 0);
-                    break;
-                case "otm": dirty |= await EditMemoryAsync(host, session, box, slot, otMemory!); break;
-                case "htm": dirty |= await EditMemoryAsync(host, session, box, slot, htMemory!); break;
-            }
-            if (edit is null) continue;
-            MonFieldService.ApplyTrainerEdit(session, box, slot, edit);
-            dirty = true;
-        }
-    }
-
-    private static async Task<int?> AskGenderAsync(Grid host, string title)
+    internal static async Task<int?> AskGenderAsync(Grid host, string title)
     {
         var choice = await EditorMenu.ShowAsync(host, title, null,
             new PadOption("Male", IconPath: "male"), new PadOption("Female", IconPath: "female"));
@@ -282,7 +144,7 @@ public static class MonFieldsEditor
     }
 
     /// <summary>Memory → its argument (when it takes one) → intensity → feeling, like PKHeX's memory editor.</summary>
-    private static async Task<bool> EditMemoryAsync(Grid host, ISaveEngineSession session, int box, int slot, MemoryField field)
+    internal static async Task<bool> EditMemoryAsync(Grid host, ISaveEngineSession session, int box, int slot, MemoryField field)
     {
         var who = field.Handler ? "Handler memory" : "OT memory";
         if (!field.Editable)

@@ -10,8 +10,6 @@ obj/
 
 # Local tooling / SDKs (not part of the repo)
 .dotnet-home/
-.agents/
-.omp/
 .local-testdata/
 .local-notes/
 

@@ -123,5 +123,4 @@ TM101-TM219 at 682-800, so every item after the TMs takes a different id from th
 ## Source
 
 These tables are names and numbers extracted from the hack's public source so PKForge
-can read its saves. The pin above reproduces the pack exactly. Credit goes to the upstream authors
-of the upstream project.
+can read its saves. Credit goes to rh-hideout and the pokeemerald-expansion contributors.

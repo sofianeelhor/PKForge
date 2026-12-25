@@ -10,17 +10,23 @@ public sealed class App : Application
         Suspended?.Invoke();
         Music?.PauseForBackground();
         Services.GameSound.PauseForBackground();
+        Services.MenuSounds.PauseForBackground();
         base.OnSleep();
     }
 
     private static Platforms.Android.MusicPlayer? Music =>
         IPlatformApplication.Current?.Services.GetService<Domain.IMusicPlayer>() as Platforms.Android.MusicPlayer;
 
-    /// <summary>The user's optional default background music starts with the app, once.</summary>
+    /// <summary>The music starts with the app, once.</summary>
     protected override void OnStart()
     {
         base.OnStart();
         Music?.MaybeAutostart();
+        // A window made anew while the app lived on starts here, without a resume.
+        Music?.ResumeFromBackground();
+        Services.GameSound.ResumeFromBackground();
+        Services.MenuSounds.ResumeFromBackground();
+        Services.MenuSounds.Load();
     }
 
     protected override void OnResume()
@@ -28,6 +34,7 @@ public sealed class App : Application
         base.OnResume();
         Music?.ResumeFromBackground();
         Services.GameSound.ResumeFromBackground();
+        Services.MenuSounds.ResumeFromBackground();
         Resumed?.Invoke();
     }
 
@@ -46,8 +53,11 @@ public sealed class App : Application
 
         // Warm both Skia faces off the ctor: the party view paints before the first
         // save opens, and its cached nickname font must never pin the placeholder.
+        PKForge.Chrome.PadMenuPaint.KeyArt = static (canvas, key, at) => Views.Kit.PaintKey(canvas, key, at);
         _ = Views.PixelFont.WarmAsync();
         _ = Views.PixelFont.WarmFallbackAsync();
+        ViewModels.SavePickerViewModel.ReadLastShelf();
+        AndroidEmulatorScanner.WarmCache();
 
         // The DS system font (NDS12/"PixelUI") is the app's voice everywhere. Symbol glyphs
         // that NDS12 lacks (Ⓐ, ♂, ▼, ◓ ...) are pinned to "Rounded" at their few call sites.
@@ -116,6 +126,8 @@ public sealed class App : Application
         {
             var services = IPlatformApplication.Current?.Services
                 ?? throw new InvalidOperationException("MAUI services are unavailable.");
+            // The look the painters and borders draw in, settled before the first view exists.
+            Services.PixelLookSetting.Apply();
             var window = new Window(CreateRoot(services));
             // The painted screens size themselves to the window: a 20:9 phone, a foldable
             // opened or closed, a split screen. The Thor at Auto keeps exactly 1.
@@ -133,7 +145,7 @@ public sealed class App : Application
                 {
                     Content = new Label
                     {
-                        Text = $"PKForge failed to start:\n\n{error}",
+                        Text = $"PKForge couldn't start. Restart it. If this keeps happening, send us a picture of this screen.\n\n{error}",
                         TextColor = Colors.White,
                         Margin = new Thickness(20),
                     },

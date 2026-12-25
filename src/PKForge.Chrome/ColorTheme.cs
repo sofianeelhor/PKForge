@@ -42,7 +42,7 @@ public sealed partial record ColorTheme
 
     /// <summary>
     /// The achievement reward that unlocks this theme (<c>PKForge.Domain.Achievements.AchievementRewards</c>),
-    /// or null for a theme every player has. Only new themes are gated: the ones PKForge already had stay free.
+    /// or null for a theme every player has. A theme players already have is never gated.
     /// </summary>
     public string? RewardKey { get; init; }
 

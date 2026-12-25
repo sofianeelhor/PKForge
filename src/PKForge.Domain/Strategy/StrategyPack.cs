@@ -172,11 +172,6 @@ public sealed class StrategyPack
         return slash < 0 ? new SetMove(Int(token)) : new SetMove(Int(token[..slash]), Int(token[(slash + 1)..]));
     }
 
-    /// <summary>The pack's token for a move (the generator writes it).</summary>
-    public static string Token(SetMove move) => move.Type is { } type
-        ? string.Create(CultureInfo.InvariantCulture, $"{move.Move}/{type}")
-        : move.Move.ToString(CultureInfo.InvariantCulture);
-
     /// <summary>"3/252.0.4.0.0.252" is Jolly with 252 HP, 4 Def, 252 Spe.</summary>
     public static Spread SpreadOf(string token)
     {

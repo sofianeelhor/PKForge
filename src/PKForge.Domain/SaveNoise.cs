@@ -3,7 +3,7 @@ namespace PKForge.Domain;
 /// <summary>
 /// Tells the copies other tools keep beside the real saves from the saves themselves.
 /// Syncthing versions files in a hidden <c>.stversions</c> folder, emulators and front ends
-/// keep "backup" folders and files, and each used to stand on the shelf as one more save of
+/// keep "backup" folders and files, and each would stand on the shelf as one more save of
 /// the same game. A copy is still found and never dropped: it starts in Hidden saves, where
 /// the player can put it back on the shelf like any save they hid themselves.
 /// </summary>

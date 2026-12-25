@@ -10,59 +10,7 @@ namespace PKForge.App.Views;
 /// </summary>
 public static class AwardsEditor
 {
-    public static async Task<bool> ShowAsync(Grid host, ISaveEngineSession session, int box, int slot)
-    {
-        var dirty = false;
-        while (true)
-        {
-            var pokerus = session.GetPokerus(box, slot);
-            var ribbons = session.GetRibbons(box, slot);
-            var affixed = session.GetAffixedRibbon(box, slot);
-            var training = SuperTrainingService.GetMedals(session, box, slot);
-            // Gen 3's memory totals are counted from the contest and battle ribbons, not on their own.
-            var editable = ribbons.Where(r => !r.IsReadOnly).ToList();
-            var selected = editable.Count(r => r.Value != 0);
-            var options = new List<PadOption>();
-            if (pokerus.Supported || pokerus.Status != PokerusStatus.Susceptible)
-                options.Add(new PadOption($"Pokérus · {PokerusLabel(pokerus)}", IconPath: PokerusIcon(pokerus.Status),
-                    Detail: "Doubles the EVs it earns in battle."));
-            if (ribbons.Count != 0)
-                options.Add(new PadOption($"Ribbons · {selected}/{editable.Count}", IconPath: "ribbons"));
-            if (affixed.Supported)
-                options.Add(new PadOption($"Title · {affixed.SelectedName}", IconPath: "ribbons", Detail: "Shown after its name in battle."));
-
-            if (training is not null)
-                options.Add(new PadOption($"Super Training · {training.Medals}/{MonSuperTraining.RegularCount + MonSuperTraining.SecretCount}",
-                    IconPath: "ribbons"));
-
-            if (options.Count == 0)
-            {
-                await EditorMenu.ShowAsync(host, "Awards", "This Pokémon format has no Pokérus or ribbon data.", "OK");
-                return dirty;
-            }
-
-            var choice = await EditorMenu.ShowAsync(host, "Awards", null, options.ToArray());
-            if (choice is null) return dirty;
-            if (choice.StartsWith("Pokérus", StringComparison.Ordinal))
-            {
-                if (await EditPokerusAsync(host, session, box, slot)) dirty = true;
-            }
-            else if (choice.StartsWith("Ribbons", StringComparison.Ordinal))
-            {
-                if (await EditRibbonsAsync(host, session, box, slot)) dirty = true;
-            }
-            else if (choice.StartsWith("Title", StringComparison.Ordinal))
-            {
-                if (await EditAffixedRibbonAsync(host, session, box, slot)) dirty = true;
-            }
-            else if (choice.StartsWith("Super Training", StringComparison.Ordinal))
-            {
-                if (await EditSuperTrainingAsync(host, session, box, slot)) dirty = true;
-            }
-        }
-    }
-
-    private static async Task<bool> EditPokerusAsync(Grid host, ISaveEngineSession session, int box, int slot)
+    internal static async Task<bool> EditPokerusAsync(Grid host, ISaveEngineSession session, int box, int slot)
     {
         var current = session.GetPokerus(box, slot);
         var choice = await EditorMenu.ShowAsync(host, "POKéRUS",
@@ -83,81 +31,6 @@ public static class AwardsEditor
         return true;
     }
 
-    private const int RemoveAllId = -1;
-
-    private static async Task<bool> EditRibbonsAsync(Grid host, ISaveEngineSession session, int box, int slot)
-    {
-        var dirty = false;
-        while (true)
-        {
-            var ribbons = session.GetRibbons(box, slot);
-            var items = new List<PickItem>();
-            if (ribbons.Any(r => !r.IsReadOnly && r.Value != 0))
-                items.Add(new PickItem(RemoveAllId, "Remove all ribbons", null,
-                    session.SupportsLegalityAnalysis ? "An event Pokémon keeps its own ribbon." : null));
-            // A read-only entry is a total the game works out from other ribbons (Gen 3's
-            // memory counts): shown for information, never offered as editable.
-            items.AddRange(ribbons.Select((r, i) => new PickItem(i,
-                r.IsReadOnly
-                    ? $"{r.Name} · {r.Value}/{r.MaxValue}"
-                    : r.MaxValue == 1
-                        ? $"{(r.Value != 0 ? "✓" : "□")} {r.Name}{(r.IsMark ? " · mark" : "")}"
-                        : $"{r.Name} · {r.Value}/{r.MaxValue}",
-                RibbonIconPath(r.Id, r.MaxValue, r.Value),
-                r.IsReadOnly ? "Total of other ribbons, for information." : null)
-            {
-                Tag = r.IsReadOnly ? "INFO" : null,
-                Muted = r.IsReadOnly,
-            }));
-            var picked = await PickerMenu.ShowAsync(host, "Ribbons & marks", items);
-            if (picked is null) return dirty;
-
-            if (picked.Id == RemoveAllId)
-            {
-                if (!await PadMenu.ConfirmAsync(host, "Remove all ribbons?",
-                        session.SupportsLegalityAnalysis ? "An event Pokémon keeps its own ribbon." : null, "Remove all"))
-                    continue;
-                if (TryEdit(() => session.RemoveAllRibbons(box, slot), out var removed, out var refusal))
-                {
-                    if (removed > 0) dirty = true;
-                    var kept = session.GetRibbons(box, slot).Count(r => !r.IsReadOnly && r.Value != 0);
-                    await EditorMenu.ShowAsync(host, "Ribbons",
-                        (removed == 0 ? "Nothing could be removed." : $"{removed} ribbon{(removed == 1 ? "" : "s")} removed.")
-                        + (kept > 0 ? $" {kept} stay{(kept == 1 ? "s" : "")}: its legality needs {(kept == 1 ? "it" : "them")}." : ""), "OK");
-                }
-                else
-                {
-                    await EditorMenu.ShowAsync(host, "Ribbons", refusal, "OK");
-                }
-                continue;
-            }
-
-            var ribbon = ribbons[picked.Id];
-            if (ribbon.IsReadOnly)
-            {
-                await EditorMenu.ShowAsync(host, ribbon.Name,
-                    "The game counts this from the other ribbons. Change those instead.", "OK");
-                continue;
-            }
-
-            int value;
-            if (ribbon.MaxValue == 1)
-            {
-                value = ribbon.Value == 0 ? 1 : 0;
-            }
-            else
-            {
-                var count = await StatsPopup.ShowSingleAsync(host, ribbon.Name, ribbon.Value, ribbon.MaxValue);
-                if (count is not { } chosen || chosen == ribbon.Value) continue;
-                value = chosen;
-            }
-            if (TryEdit(() => { session.SetRibbon(box, slot, ribbon.Id, value); return 1; }, out _, out var error))
-                dirty = true;
-            else
-                await EditorMenu.ShowAsync(host, ribbon.Name, error, "OK");
-        }
-    }
-
     /// <summary>A ribbon edit the engine may refuse: the refusal becomes a message, never a crash.</summary>
     internal static bool TryEdit(Func<int> edit, out int result, out string refusal)
     {
@@ -175,7 +48,7 @@ public static class AwardsEditor
         }
     }
 
-    private static async Task<bool> EditAffixedRibbonAsync(Grid host, ISaveEngineSession session, int box, int slot)
+    internal static async Task<bool> EditAffixedRibbonAsync(Grid host, ISaveEngineSession session, int box, int slot)
     {
         var info = session.GetAffixedRibbon(box, slot);
         var items = new List<PickItem> { new(-1, "□ No title") };
@@ -190,17 +63,12 @@ public static class AwardsEditor
 
     /// <summary>
     /// A ribbon's bundled art as a file path, the form the pickers and Image load (a package
-    /// asset path is not a file on Android). Named as PKHeX names its sprites: Gen 3's contest
-    /// counts by rank (G3Cool, G3CoolSuper…), a full memory count by its "2" art. Copied to
+    /// asset path is not a file on Android), under <see cref="RibbonEntry.ArtName"/>. Copied to
     /// the cache once per sprite; null when the bundle has no art for it.
     /// </summary>
     internal static string? RibbonIconPath(string id, int maxValue = 1, int value = 0)
     {
-        var name = id.Replace("CountG3", "G3", StringComparison.Ordinal).ToLowerInvariant();
-        if (maxValue == 4)
-            name += value switch { 2 => "super", 3 => "hyper", 4 => "master", _ => "" };
-        else if (maxValue > 1 && value >= maxValue)
-            name += "2";
+        var name = RibbonEntry.ArtName(id, maxValue, value);
         var cache = System.IO.Path.Combine(FileSystem.CacheDirectory, $"ribbon-{name}.png");
         if (File.Exists(cache)) return cache;
         try
@@ -218,7 +86,7 @@ public static class AwardsEditor
 
     /// <summary>Medals after PKHeX's SuperTrainingEditor, kept legal: none on an egg or a Pokémon
     /// that never visited a Gen 6 game, never the distribution ones.</summary>
-    private static async Task<bool> EditSuperTrainingAsync(Grid host, ISaveEngineSession session, int box, int slot)
+    internal static async Task<bool> EditSuperTrainingAsync(Grid host, ISaveEngineSession session, int box, int slot)
     {
         if (SuperTrainingService.GetMedals(session, box, slot) is not { } medals) return false;
         var detail = $"Regular {medals.Regular}/{MonSuperTraining.RegularCount} · secret {medals.Secret}/{MonSuperTraining.SecretCount}" +
@@ -247,14 +115,4 @@ public static class AwardsEditor
             default: return false;
         }
     }
-
-    private static string PokerusLabel(PokerusInfo info) => info.Status switch
-    {
-        PokerusStatus.Infectious => $"infectious · {info.Days} day{(info.Days == 1 ? "" : "s")}",
-        PokerusStatus.Cured => "cured",
-        _ => "susceptible",
-    };
-
-    private static string PokerusIcon(PokerusStatus status) =>
-        status == PokerusStatus.Cured ? "pokerus-cured" : "pokerus-infected";
 }

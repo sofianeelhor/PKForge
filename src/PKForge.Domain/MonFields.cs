@@ -10,6 +10,15 @@ namespace PKForge.Domain;
 /// <param name="BattleOnly">Megas, Primals and other forms that cannot exist outside a battle.</param>
 public sealed record FormChoice(int Form, string Name, bool InGame, bool BattleOnly);
 
+/// <summary>
+/// A form a new Pokémon can be asked in. Most are kept as they are; one only seen in battle (a Mega, a Primal,
+/// Zen Mode) is made in the form it is stored in, with what makes it change: its stone, its ability, its move.
+/// </summary>
+/// <param name="Form">The form to show.</param>
+/// <param name="Stored">The form it is made in: another one for a battle look.</param>
+/// <param name="Note">What it comes with and when it changes, or "" for a form it always has.</param>
+public sealed record CreatableForm(int Form, string Name, int Stored, int Item = 0, int Ability = 0, int Move = 0, bool Gigantamax = false, string Note = "");
+
 /// <summary>The form list for a species with more than one form.</summary>
 public sealed record FormFieldInfo(int Species, int Form, IReadOnlyList<FormChoice> Choices);
 

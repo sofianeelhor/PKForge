@@ -31,7 +31,7 @@ public sealed class ParkMeetingTests
     public void A_shiny_and_a_plain_one_of_the_same_kind_are_puzzled_by_each_other()
     {
         var journal = Journal([Mon("Sparky", 25, [ParkType.Electric], shiny: true), Mon("Pika", 25, [ParkType.Electric])]);
-        Assert.Contains(journal, line => line.Contains("colours"));
+        Assert.Contains(journal, line => line.Contains("colors"));
     }
 
     [Fact]

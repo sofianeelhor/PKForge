@@ -6,8 +6,9 @@ namespace PKForge.Infrastructure;
 /// <summary>
 /// Pokémon History on disk: one small JSON per Pokémon (<c>&lt;id&gt;.json</c>, the copies' bytes
 /// inline as base64) under app data's <c>pokemon-history/</c>. Writes go through a temporary file,
-/// so a record is either the old one or the new one. Records are read when asked for (the folder
-/// mirror and data imports change files underneath), so nothing here goes stale.
+/// so a record is either the old one or the new one. The files are looked at each time records are
+/// asked for (the folder mirror and data imports change them underneath) and only those whose size
+/// or date changed are read again, so nothing here goes stale.
 /// </summary>
 public sealed class FilePokemonHistoryStore(string directory) : IPokemonHistoryStore
 {
@@ -15,6 +16,8 @@ public sealed class FilePokemonHistoryStore(string directory) : IPokemonHistoryS
 
     private static readonly JsonSerializerOptions Json = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
     private readonly Lock _gate = new();
+    // By file name, a file that is no record included (null), so it is not parsed again either.
+    private readonly Dictionary<string, (long Length, DateTime Written, PokemonHistoryRecord? Record)> _read = new(StringComparer.Ordinal);
 
     public string Directory => directory;
 
@@ -47,16 +50,49 @@ public sealed class FilePokemonHistoryStore(string directory) : IPokemonHistoryS
             if (Path.GetDirectoryName(path) != root.TrimEnd(Path.DirectorySeparatorChar))
                 throw new ArgumentException("A Pokémon History record must stay in its folder.", nameof(record));
             AtomicFile.WriteText(path, JsonSerializer.Serialize(record, Json));
+            // Read again next time: a write of the same size in the same instant has the same stamp.
+            _read.Remove(record.Id + ".json");
         }
     }
 
     public IReadOnlyList<PokemonHistoryRecord> All() => [.. Files().Select(file => file.Record)];
 
-    private IEnumerable<(string Name, PokemonHistoryRecord Record)> Files()
+    private List<(string Name, PokemonHistoryRecord Record)> Files()
     {
-        if (!System.IO.Directory.Exists(directory)) yield break;
-        foreach (var path in System.IO.Directory.EnumerateFiles(directory, "*.json").Order(StringComparer.Ordinal))
-            if (Read(path) is { } record) yield return (Path.GetFileNameWithoutExtension(path), record);
+        lock (_gate)
+        {
+            var folder = new DirectoryInfo(directory);
+            if (!folder.Exists)
+            {
+                _read.Clear();
+                return [];
+            }
+            var found = new List<(string, PokemonHistoryRecord)>();
+            var present = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var file in folder.EnumerateFiles("*.json").OrderBy(file => file.Name, StringComparer.Ordinal))
+            {
+                present.Add(file.Name);
+                PokemonHistoryRecord? record;
+                try
+                {
+                    var (length, written) = (file.Length, file.LastWriteTimeUtc);
+                    if (_read.TryGetValue(file.Name, out var known) && known.Length == length && known.Written == written) record = known.Record;
+                    else
+                    {
+                        record = Parse(File.ReadAllText(file.FullName));
+                        _read[file.Name] = (length, written, record);
+                    }
+                }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+                {
+                    _read.Remove(file.Name); // it may well be readable the next time
+                    continue;
+                }
+                if (record is not null) found.Add((Path.GetFileNameWithoutExtension(file.Name), record));
+            }
+            foreach (var gone in _read.Keys.Where(name => !present.Contains(name)).ToList()) _read.Remove(gone);
+            return found;
+        }
     }
 
     public PokemonHistoryRecord Update(IEnumerable<string> souls, Func<PokemonHistoryRecord?, PokemonHistoryRecord> change)

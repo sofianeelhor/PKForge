@@ -26,7 +26,6 @@ public sealed record ZygardeCellSummary(int Collected, int Total, IReadOnlyList<
 /// </summary>
 public static class ZygardeCellService
 {
-    public const int StateNone = 0;
     public const int StateAvailable = 1;
     public const int StateReceived = 2;
     public const int MaxCounter = ushort.MaxValue;

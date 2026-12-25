@@ -78,7 +78,6 @@ internal static class SoulGoldFormat
     public const int TrainerIdOffset = 0x0A;
     public const int PlayTimeHoursOffset = 0x0E;
     public const int PlayTimeMinutesOffset = 0x10;
-    public const int PlayTimeSecondsOffset = 0x11;
     public const int EncryptionKeyOffset = 0xB4;
 
     // Record sizes per storage generation.

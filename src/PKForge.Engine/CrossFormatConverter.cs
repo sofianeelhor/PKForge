@@ -28,8 +28,6 @@ public static class CrossFormatConverter
 
     private static readonly Lazy<GameStrings> Strings = new(() => GameInfo.GetStrings("en"));
 
-    private static readonly Lock HandlerStamp = new();
-
     /// <summary>
     /// Converts <paramref name="source"/> into <paramref name="target"/>'s entity format.
     /// Returns null, with a plain-language <paramref name="refusal"/>, only when the Pokémon
@@ -74,14 +72,14 @@ public static class CrossFormatConverter
 
         // An official route wins whenever one exists; PKHeX already sanitizes those. Its
         // converters name the Pokémon's new handler after the trainer PKHeX loaded last, a
-        // global that nothing here ever set: arrivals came out handled by "PKHeX". The save
-        // taking the Pokémon is that trainer, for the length of the conversion.
+        // global ("PKHeX" when nothing set it). The save taking the Pokémon is that trainer,
+        // for the length of the conversion; a creation reads the same global, so they take turns.
         PKM? forward;
         EntityConverterResult result;
-        lock (HandlerStamp)
+        lock (EncounterSearch.Gate)
         {
             RecentTrainerCache.SetRecentTrainer(target);
-            forward = EntityConverter.ConvertToType(routed, routeType, out result);
+            forward = BattleRevolutionTrainers.Convert(routed, routeType, out result);
         }
         if (forward is not null && result is EntityConverterResult.Success or EntityConverterResult.None)
         {
@@ -90,10 +88,25 @@ public static class CrossFormatConverter
             // Shield). The game has no model for it: the camp and every battle freeze on it.
             if (!target.Personal.IsPresentInGame(forward.Species, forward.Form))
                 return Downgrade(source, target, out refusal, opening: $"No official route takes it into {VersionLabel(target.Version)}, ");
-            return new TransferConversion(ReceivedBy(AtLevelOf(source, forward), target), false, []);
+            return new TransferConversion(ReceivedBy(AtLevelOf(source, WithMovesThere(forward, target)), target), false, LeftBehind(source, forward, target));
         }
 
         return Downgrade(source, target, out refusal);
+    }
+
+    /// <summary>What Battle Revolution doesn't know of the later DS games, which PKHeX's route into it
+    /// drops without a word: Platinum's forms, and HeartGold and SoulSilver's items and balls.</summary>
+    private static IReadOnlyList<string> LeftBehind(PKM source, PKM arrived, SaveFile target)
+    {
+        if (target is not SAV4BR) return [];
+        var lost = new List<string>();
+        if (arrived.Form != source.Form)
+            lost.Add($"Form {source.Form} of {SpeciesLabel(source.Species)} does not exist in {VersionLabel(target.Version)}: stored as its base form.");
+        if (arrived.HeldItem != source.HeldItem && source.Format == 4)
+            lost.Add($"Held item {ItemLabel(source)} does not exist in {VersionLabel(target.Version)} and is removed.");
+        if (arrived.Ball != source.Ball)
+            lost.Add($"{BallLabel(source.Ball)} did not exist in {VersionLabel(target.Version)}: now a Poké Ball.");
+        return lost;
     }
 
     /// <summary>Luminescent Platinum gives some species another growth curve: the level is kept there, not
@@ -116,6 +129,21 @@ public static class CrossFormatConverter
         arrived.SetMoves(moves);
         (arrived.Move1_PPUps, arrived.Move2_PPUps, arrived.Move3_PPUps, arrived.Move4_PPUps) =
             (source.Move1_PPUps, source.Move2_PPUps, source.Move3_PPUps, source.Move4_PPUps);
+        arrived.HealPP();
+        arrived.RefreshChecksum();
+        return arrived;
+    }
+
+    /// <summary>HOME gives a Pokémon the last moves its species learns in the game it goes to. PKHeX's route
+    /// into Let's Go leaves that out: whoever takes it would arrive knowing no move at all. Returns
+    /// <paramref name="arrived"/>.</summary>
+    private static PKM WithMovesThere(PKM arrived, SaveFile target)
+    {
+        if (arrived.Move1 != 0) return arrived;
+        Span<ushort> moves = stackalloc ushort[4];
+        GameData.GetLearnSource(BattleRevolutionTrainers.TaughtBy(target)).GetLearnset(arrived.Species, arrived.Form).SetEncounterMoves(arrived.CurrentLevel, moves);
+        if (moves[0] == 0) moves[0] = (ushort)Move.Tackle;
+        arrived.SetMoves(moves);
         arrived.HealPP();
         arrived.RefreshChecksum();
         return arrived;
@@ -192,7 +220,7 @@ public static class CrossFormatConverter
         var pk = target.BlankPKM;
         subject.TransferPropertiesWithReflection(pk);
         // PKHeX copies nothing, and says nothing, for a format its property table does not list: an
-        // empty record took the Pokémon's place in Luminescent Platinum.
+        // empty record would take the Pokémon's place in Luminescent Platinum.
         if (pk.Species != source.Species || !EntityConverter.IsCompatibleWithModifications(pk))
         {
             refusal = $"PKForge can't convert {SpeciesLabel(source.Species)} for this game.";
@@ -232,7 +260,7 @@ public static class CrossFormatConverter
 
         private void SanitizeForm()
         {
-            if (src.Form == 0 || target.Personal.IsPresentInGame(pk.Species, src.Form))
+            if (src.Form == 0 || target.Personal.IsPresentInGame(pk.Species, src.Form) && !BattleRevolutionTrainers.LacksForm(target, pk.Species, src.Form))
             {
                 if (pk.Form != src.Form && Generation >= 4)
                     pk.Form = src.Form;
@@ -569,6 +597,8 @@ public static class CrossFormatConverter
     /// the pair when the file does not say which (Diamond and Pearl, Ruby and Sapphire).</summary>
     internal static GameVersion OriginIn(SaveFile target)
     {
+        // No Pokémon comes from Battle Revolution itself.
+        if (target is SAV4BR) return GameVersion.Pt;
         if (target.Version.IsValidSavedVersion()) return target.Version;
         foreach (var game in GameUtil.GameVersions)
             if (target.Version.Contains(game) && game.IsValidSavedVersion()) return game;

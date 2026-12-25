@@ -6,14 +6,13 @@ namespace PKForge.App.Services;
 /// <summary>
 /// The user-facing side of <see cref="Domain.LayoutRiskKind.SuspectedHack"/>: a save that
 /// reads as a retail layout but carries species the retail game does not have. The warning
-/// is shown once per save; the save is remembered as flagged so its Home menu can offer
-/// (and revoke) "Edit at my own risk" without re-analysing the whole file.
+/// is shown once per save; what was answered can be changed on the game's card (Read only).
 /// </summary>
 public static class RomHackNotice
 {
     private const string FlaggedPrefix = "romhack_flagged_";
 
-    public const string Title = "UNSUPPORTED ROM HACK";
+    public const string Title = "Unsupported ROM hack";
 
     public const string Warning =
         "This looks like a ROM hack PKForge doesn't support. " +
@@ -29,7 +28,7 @@ public static class RomHackNotice
     public const string ReadOnlyStatus = Marker + " · READ-ONLY until you edit at your own risk";
 
     /// <summary>A corrupting layout is never editable; this explains why nothing is offered.</summary>
-    public const string CorruptingTitle = "SAVE IS READ-ONLY";
+    public const string CorruptingTitle = "This save is read-only";
 
     /// <summary>True once the warning has been shown for this save.</summary>
     public static bool IsFlagged(string documentId) => Preferences.Default.Get(Key(documentId), false);

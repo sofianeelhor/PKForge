@@ -1,5 +1,4 @@
 using Android.App;
-using Android.Appwidget;
 using Android.Content;
 using Android.OS;
 using SkiaSharp;

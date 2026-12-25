@@ -3,127 +3,87 @@ using PKForge.Engine;
 
 namespace PKForge.App.Services;
 
-/// <summary>Outcome of a bank-to-game or game-to-game transfer.</summary>
-public sealed record TransferOutcome(bool Success, string Message, int Box = -1, int Slot = -1, string? BackupId = null);
-
 /// <summary>
-/// Pre-flight answer for a transfer: what the conversion will change and a legality
-/// verdict for the converted entity. <see cref="Preview"/> is null when the transfer
-/// cannot happen at all. Nothing was written anywhere when this returns.
+/// What a game would do with a group of Pokémon. Nothing was written anywhere when this returns.
 /// </summary>
-public sealed record TransferPreviewOutcome(
-    bool Success, string Message, int Box = -1, int Slot = -1, TransferPreview? Preview = null);
+/// <param name="ReadOnly">Why PKForge doesn't write to that save at all.</param>
+/// <param name="Unreadable">Why the save could not even be opened.</param>
+public sealed record TransferCheck(string? ReadOnly, string? Unreadable, TransferRehearsal? Rehearsal);
 
 /// <summary>
-/// Moves one Pokémon into a game save without touching the currently connected session.
+/// Moves Pokémon into a game save without touching the currently connected session.
 /// The target save is opened as a throwaway engine session, the entity is converted to
 /// its format by the engine (Gen 1 to Gen 9 either way, downgrades included with
 /// warnings), and the write goes through the
 /// same validate, backup, atomic-write pipeline as every other mutation.
 /// </summary>
 public sealed class TransferService(
-    ISaveEngine engine, ISafeSaveWriter writer, ISaveFileAccess access, ISaveSessionService sessions,
-    ILegalityService? legality = null)
+    ISaveEngine engine, ISafeSaveWriter writer, SaveCopier copier, ISaveSessionService sessions, IMonSummaryService summaries)
 {
+    // One save opened at a time: each is several megabytes, and a dozen of them can wait their turn.
+    private readonly SemaphoreSlim _reading = new(1);
+
+    public DateTimeOffset? WrittenAt(string documentId) => copier.WrittenAt(documentId);
+
     /// <summary>
-    /// Dry-run of <see cref="SendToGameAsync"/>: converts the entity into the target
-    /// save's format inside a throwaway session and reports the conversion diff and a
-    /// legality verdict, without writing anything anywhere. Callers gate the real
-    /// transfer on the user confirming this preview.
+    /// Plays the transfer of <paramref name="group"/> in a throwaway copy of the save and says what it would do
+    /// to each of them: the same imports, into the same slots, as <see cref="SendManyToGameAsync"/>.
     /// </summary>
-    public async Task<TransferPreviewOutcome> PreviewAsync(
-        ReadOnlyMemory<byte> entityBytes, string nickname, DetectedSave target, CancellationToken cancellationToken = default,
-        string? format = null, SlotRef? startAt = null)
+    /// <param name="target">The save, null for the open one (its live session, edits included, is what counts then).</param>
+    /// <param name="judge">Checks what arrives for legality too.</param>
+    public async Task<TransferCheck> CheckAsync(IReadOnlyList<Traveller> group, DetectedSave? target, string game, SlotRef? startAt, bool judge,
+        CancellationToken cancellationToken)
     {
-        ArgumentNullException.ThrowIfNull(target);
-
-        using var session = await OpenTargetAsync(target, cancellationToken).ConfigureAwait(false);
-        var snapshot = session.Snapshot;
-
-        if (Landing(snapshot, startAt) is not { } landing)
-            return new TransferPreviewOutcome(false, NoRoom(target, startAt));
-
-        var preview = new TransferPreviewService(legality).Preview(session, landing.Box, landing.Slot, entityBytes.ToArray(), format);
-        if (preview is null)
-            return new TransferPreviewOutcome(false, Refusal(entityBytes, nickname, snapshot, target.GameLabel, format));
-        return new TransferPreviewOutcome(true, $"{nickname} → {target.GameLabel} (box {landing.Box + 1}).",
-            landing.Box, landing.Slot, preview);
+        ArgumentNullException.ThrowIfNull(group);
+        await _reading.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var live = target is null ? sessions.CurrentSession?.Serialize().ToArray() ?? throw new InvalidOperationException("No save is open.") : null;
+            return await Task.Run(async () =>
+            {
+                using var scratch = target is null
+                    ? engine.OpenSession(live!, sessions.Current?.Document.DisplayName)
+                    : await copier.OpenAsync(target, cancellationToken).ConfigureAwait(false);
+                // A suspected hack that is open asks its own question at the write.
+                var refused = target is null ? null : writer.WhyWritesAreRefused(target.DocumentId, scratch.Snapshot);
+                return new TransferCheck(refused, null, TransferRehearsal.Run(scratch, game, group, startAt, summaries, judge, cancellationToken));
+            }, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception error) when (error is not OperationCanceledException)
+        {
+            AppLog.Error("transfer", $"{game} could not be read", error);
+            return new TransferCheck(null, ErrorText.Plain(error), null);
+        }
+        finally { _reading.Release(); }
     }
 
     /// <summary>
-    /// Places the entity into the first empty box slot of the target save, across every box,
-    /// or the first one at or after <paramref name="startAt"/> when the player chose where.
-    /// </summary>
-    public async Task<TransferOutcome> SendToGameAsync(
-        ReadOnlyMemory<byte> entityBytes, string nickname, DetectedSave target, CancellationToken cancellationToken = default,
-        string? format = null, SlotRef? startAt = null)
-    {
-        ArgumentNullException.ThrowIfNull(target);
-
-        using var session = await OpenTargetAsync(target, cancellationToken).ConfigureAwait(false);
-        var snapshot = session.Snapshot;
-
-        if (Landing(snapshot, startAt) is not { } landing)
-            return new TransferOutcome(false, NoRoom(target, startAt));
-
-        if (!TryImport(session, landing.Box, landing.Slot, entityBytes.ToArray(), out var refusal, format))
-            return new TransferOutcome(false, refusal is null
-                ? Refusal(entityBytes, nickname, snapshot, target.GameLabel, format)
-                : $"{nickname} cannot go to {target.GameLabel}. {refusal}");
-
-        var receipt = await WriteTargetAsync(target, snapshot, session, $"{nickname} arrived from a transfer", cancellationToken).ConfigureAwait(false);
-        return new TransferOutcome(true, $"{nickname} joined {target.GameLabel} (box {landing.Box + 1}).", landing.Box, landing.Slot, receipt.BackupId);
-    }
-
-    /// <summary>
-    /// Dry-run of an import into the connected game (the live session is never touched: a
-    /// throwaway copy of its current bytes takes the import). Same diff, warnings and
-    /// verdict as <see cref="PreviewAsync"/>, for the bank's and boxes' "send to this game" paths.
-    /// </summary>
-    public TransferPreviewOutcome PreviewIntoConnected(ReadOnlyMemory<byte> entityBytes, string nickname, int box, int slot, string? format = null)
-    {
-        var live = sessions.CurrentSession;
-        if (live is null)
-            return new TransferPreviewOutcome(false, "No game is connected.");
-        const string label = "the connected game";
-        using var scratch = engine.OpenSession(live.Serialize().ToArray(), sessions.Current?.Document.DisplayName);
-        var preview = new TransferPreviewService(legality).Preview(scratch, box, slot, entityBytes.ToArray(), format);
-        if (preview is null)
-            return new TransferPreviewOutcome(false, Refusal(entityBytes, nickname, scratch.Snapshot, label, format));
-        return new TransferPreviewOutcome(true, $"{nickname} → {label} (box {box + 1}).", box, slot, preview);
-    }
-
-    /// <summary>
-    /// Imports through the engine's reporting path when available, so a refusal says why.
-    /// Downgrades are allowed: only call this after the user confirmed the transfer preview.
-    /// </summary>
-    public static bool TryImport(ISaveEngineSession session, int box, int slot, byte[] bytes, out string? refusal, string? format = null) =>
-        BankTransfers.TryImport(session, box, slot, bytes, out refusal, format);
-
-    /// <summary>
-    /// Places a whole batch in the target save's free slots (from <paramref name="startAt"/>) in
+    /// Places a whole batch in the target save's <paramref name="rooms"/>, one each, in
     /// one write, or writes nothing and says which Pokémon could not enter and why. Returns the
     /// slots the batch took, for <see cref="ReleaseFromGameAsync"/> to undo it.
     /// </summary>
+    /// <param name="rooms">The very slots to take, as they were shown; a slot filled since is refused.</param>
+    /// <param name="cancellationToken">Stops it as long as nothing is written.</param>
     public async Task<(string? Refusal, IReadOnlyList<SlotRef> Landed)> SendManyToGameAsync(
         IReadOnlyList<TransferItem> items, DetectedSave target, string changeDescription,
-        CancellationToken cancellationToken = default, SlotRef? startAt = null)
+        IReadOnlyList<SlotRef> rooms, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(target);
-        using var session = await OpenTargetAsync(target, cancellationToken).ConfigureAwait(false);
+        using var session = await copier.OpenAsync(target, cancellationToken).ConfigureAwait(false);
         var snapshot = session.Snapshot;
-        var rooms = SlotPlanning.FreeSlotsFrom(snapshot.Slots, startAt).Take(items.Count).ToList();
+        if (rooms.Count < items.Count) return ($"{target.GameLabel} has room for {rooms.Count} of {items.Count} Pokémon.", []);
         var failed = BankTransfers.ImportAll(session, items, rooms, out var refusal);
         if (failed >= 0)
         {
-            if (failed >= items.Count) return ($"{target.GameLabel} has room for {rooms.Count} of {items.Count} Pokémon.", []);
             var item = items[failed];
             return (refusal is null
                 ? Refusal(item.Data, item.Nickname, snapshot, target.GameLabel, item.Format)
-                : $"{item.Nickname} cannot go to {target.GameLabel}. {refusal}", []);
+                : $"{item.Nickname} can't go to {target.GameLabel}. {refusal}", []);
         }
-        await WriteTargetAsync(target, snapshot, session, changeDescription, cancellationToken).ConfigureAwait(false);
-        return (null, rooms);
+        var packing = session.PackListBoxes();
+        cancellationToken.ThrowIfCancellationRequested();
+        await copier.WriteAsync(target, snapshot, session, changeDescription, CancellationToken.None).ConfigureAwait(false);
+        return (null, [.. rooms.Select(packing.Of)]);
     }
 
     /// <summary>Empties <paramref name="slots"/> of the target save in one write: the undo of
@@ -132,10 +92,10 @@ public sealed class TransferService(
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(target);
-        using var session = await OpenTargetAsync(target, cancellationToken).ConfigureAwait(false);
+        using var session = await copier.OpenAsync(target, cancellationToken).ConfigureAwait(false);
         var snapshot = session.Snapshot;
         SlotReleases.ReleaseAll(session, [.. slots.Select(slot => (slot.Box, slot.Slot))]);
-        await WriteTargetAsync(target, snapshot, session, changeDescription, cancellationToken).ConfigureAwait(false);
+        await copier.WriteAsync(target, snapshot, session, changeDescription, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>Opens any detected game as a throwaway session (read fresh from its file), for an
@@ -143,7 +103,7 @@ public sealed class TransferService(
     public Task<ISaveEngineSession> OpenGameAsync(DetectedSave target, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(target);
-        return OpenTargetAsync(target, cancellationToken);
+        return copier.OpenAsync(target, cancellationToken);
     }
 
     /// <summary>
@@ -157,29 +117,7 @@ public sealed class TransferService(
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(target);
-        var receipt = await WriteTargetAsync(target, snapshot, session, changeDescription, cancellationToken).ConfigureAwait(false);
-        try
-        {
-            if (receipt.Changed && sessions.Current?.Document.DocumentId == target.DocumentId) sessions.RevertToBaseline();
-        }
-        catch (Exception error)
-        {
-            throw new SaveAlreadyWrittenException($"The open game could not be reloaded from the file ({error.Message}): reopen it before editing.", error);
-        }
-    }
-
-    /// <summary>Writes a throwaway target session back through the safe path (validate, backup, atomic write).</summary>
-    private async Task<SaveWriteReceipt> WriteTargetAsync(DetectedSave target, SaveSnapshot snapshot, ISaveEngineSession session,
-        string changeDescription, CancellationToken cancellationToken)
-    {
-        var candidate = session.Serialize();
-        var receipt = await writer.WriteAsync(target.DocumentId, snapshot, candidate, changeDescription, cancellationToken).ConfigureAwait(false);
-        if (receipt.Changed)
-        {
-            sessions.MarkWritten(target.DocumentId, candidate);
-            session.CommitHistory(); // only now that the save holding the trips is written
-        }
-        return receipt;
+        await copier.WriteAsync(target, snapshot, session, changeDescription, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>Why the entity cannot enter the target (the species or file names itself), else the generic refusal.</summary>
@@ -187,26 +125,4 @@ public sealed class TransferService(
         TransferCompatibility.ExplainRefusal(entityBytes.ToArray(), nickname, snapshot.Format, snapshot.Generation, targetLabel, format)
             ?? $"{nickname} can't go to {targetLabel}: PKForge can't convert it for that game.";
 
-    /// <summary>The target save's slots, read fresh, so the player can choose where a batch starts.</summary>
-    public async Task<IReadOnlyList<SlotSummary>> ReadSlotsAsync(DetectedSave target, CancellationToken cancellationToken = default)
-    {
-        using var session = await OpenTargetAsync(target, cancellationToken).ConfigureAwait(false);
-        return session.Snapshot.Slots;
-    }
-
-    private static SlotRef? Landing(SaveSnapshot snapshot, SlotRef? startAt) =>
-        SlotPlanning.FreeSlotsFrom(snapshot.Slots, startAt).Select(s => (SlotRef?)s).FirstOrDefault();
-
-    private static string NoRoom(DetectedSave target, SlotRef? startAt) => startAt is { } from
-        ? $"{target.GameLabel} has no empty slot from box {from.Box + 1} slot {from.Slot + 1} onward."
-        : $"{target.GameLabel} has no empty slot in any box.";
-
-    /// <summary>Re-reads the target save and opens it as a throwaway session; the caller disposes it.</summary>
-    private async Task<ISaveEngineSession> OpenTargetAsync(DetectedSave target, CancellationToken cancellationToken)
-    {
-        var bytes = await access.ReadAsync(target.DocumentId, cancellationToken).ConfigureAwait(false);
-        cancellationToken.ThrowIfCancellationRequested();
-        // The engine sees the chosen game and route, never the custom display name.
-        return engine.OpenSession(bytes.ToArray(), target.EngineHint, target.Format);
-    }
 }

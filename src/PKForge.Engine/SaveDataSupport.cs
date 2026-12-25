@@ -1,4 +1,5 @@
 using PKForge.Domain;
+using PKHeX.Core;
 
 namespace PKForge.Engine;
 
@@ -10,20 +11,21 @@ public sealed record SaveDataCoreSupport(bool TrainerCard, bool Pokedex, bool Tr
 
 /// <summary>
 /// The core Save data entries (card, Pokédex, records, bag, stored gifts) for any session.
-/// A retail save keeps all of them, as before. A ROM hack session is not PKHeX-backed: it
-/// reports what its own engine reads, and an entry it has nothing for is left out instead
-/// of opening onto an empty or refusing screen.
+/// A ROM hack session is not PKHeX-backed: it reports what its own engine reads, and an
+/// entry it has nothing for is left out instead of opening onto an empty or refusing screen.
 /// </summary>
 public static class SaveDataSupport
 {
     public static SaveDataCoreSupport Of(ISaveEngineSession session)
     {
         ArgumentNullException.ThrowIfNull(session);
-        // A retail save keeps card, Pokédex and bag. Records and stored gifts are hidden where
-        // the game has none (Emerald offered both and each only said "not supported").
-        if (session is SaveEngineSession)
+        // A retail save keeps card, Pokédex and bag; Battle Revolution has only the card.
+        // Records and stored gifts are hidden where the game has none (Emerald, for one).
+        if (session is SaveEngineSession stock)
             return SaveDataCoreSupport.All with
             {
+                Pokedex = stock.SaveFile is not SAV4BR,
+                Bag = stock.SaveFile is not SAV4BR,
                 TrainerRecords = Probe(() => session.GetTrainerRecords().Supported),
                 GiftInbox = Probe(() => MysteryGiftSlotService.IsSupported(session) || session.GetMysteryGiftInbox().Supported),
             };
@@ -36,6 +38,15 @@ public static class SaveDataSupport
             TrainerRecords: Probe(() => session.GetTrainerRecords().Supported),
             Bag: Probe(() => session.GetBag().Count > 0),
             GiftInbox: Probe(() => MysteryGiftSlotService.IsSupported(session)));
+    }
+
+    /// <summary>Whether the open game has this species, one that keeps no Pokédex included.</summary>
+    public static bool Holds(ISaveEngineSession session, int species)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        return session is SaveEngineSession { SaveFile: SAV4BR save }
+            ? species >= 1 && species <= save.MaxSpeciesID && save.Personal.IsSpeciesInGame((ushort)species)
+            : session.IsDexSpecies(species);
     }
 
     // A probe that throws means "not offered": the hub must still open.

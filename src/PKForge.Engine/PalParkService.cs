@@ -81,7 +81,6 @@ public static class PalParkService
     public const int SlotCount = 6;
     public const int SlotSize = 0xEC; // PK4 party size
     public const int TrainerIdsOffset = 0x588;
-    public const int TimeStampsOffset = 0x5D8;
     public const int RtcOffsetOffset = 0x678;
     public const int MacOffset = 0x680;
     public const int HistoryCount = 20;
@@ -118,6 +117,13 @@ public static class PalParkService
         var data = Block(save).Slice(index * SlotSize, SlotSize).ToArray();
         PokeCrypto.Decrypt45(data);
         return new PK4(data);
+    }
+
+    /// <summary>Whether it could go in at all, told without converting or judging it.</summary>
+    public static bool MayGoIn(ISaveEngineSession session, PalParkSource source, bool allowNonGba)
+    {
+        var pk = source.Data is { } data ? EntityBytes.Parse(data, source.Format) : (session as SaveEngineSession)?.GetEntity(source.Box, source.Slot);
+        return pk is { IsEgg: false, Species: > 0 and <= MaxSpecies } && (allowNonGba || pk.Format == 3 || (pk is PK4 && pk.Generation == 3));
     }
 
     /// <summary>What putting <paramref name="source"/> in would make of it, without writing.</summary>

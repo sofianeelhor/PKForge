@@ -8,19 +8,7 @@ public sealed class PreferencesWatchedRootStore : IWatchedRootStore
 {
     private const string Key = "watched_emulator_roots";
 
-    public IReadOnlyList<WatchedRoot> GetRoots()
-    {
-        var raw = Preferences.Default.Get(Key, string.Empty);
-        if (string.IsNullOrWhiteSpace(raw)) return [];
-        try
-        {
-            return JsonSerializer.Deserialize<List<WatchedRoot>>(raw) ?? [];
-        }
-        catch (JsonException)
-        {
-            return [];
-        }
-    }
+    public IReadOnlyList<WatchedRoot> GetRoots() => DataTransfer.ReadRoots(Preferences.Default.Get(Key, string.Empty));
 
     public void AddRoot(WatchedRoot root)
     {

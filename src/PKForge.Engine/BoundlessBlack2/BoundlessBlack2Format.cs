@@ -145,7 +145,7 @@ internal static class BoundlessBlack2Format
             return null;
 
         string? readOnly = null;
-        if (!a || !b || !image[..CopyEnd].SequenceEqual(image.Slice(MirrorOffset, CopyEnd)))
+        if (!a || !b || !SameData(image))
             readOnly = "its two copies of the save differ, as when a save in the game was cut off. Save once in the game, then open it again";
         else if (live.Count != 1)
             readOnly = "no hack data matches its last save, so PKForge cannot seal a change the way the game expects";
@@ -154,6 +154,17 @@ internal static class BoundlessBlack2Format
                  || !image.Slice(Payload(live[0]) + ExtDexCopy, Blocks[DexBlock].Length).SequenceEqual(image.Slice(copy + Blocks[DexBlock].Offset, Blocks[DexBlock].Length)))
             readOnly = "its seal is not the one this version of the hack writes (a newer version, or a save another tool changed). The game would erase a save PKForge resealed";
         return new Layout(copy, live.Count == 1 ? live[0] : -1, readOnly);
+    }
+
+    /// <summary>Whether the two copies hold the same save: every block with its
+    /// footer, and the table. The bytes between the blocks don't count: the game never writes them, so they
+    /// stay as the emulator made the file, which can be 0xFF in one copy and 0 in the other.</summary>
+    private static bool SameData(ReadOnlySpan<byte> image)
+    {
+        foreach (var (offset, length) in Blocks)
+            if (!image.Slice(offset, length + 4).SequenceEqual(image.Slice(MirrorOffset + offset, length + 4)))
+                return false;
+        return image[TableOffset..CopyEnd].SequenceEqual(image[(MirrorOffset + TableOffset)..(MirrorOffset + CopyEnd)]);
     }
 
     public static bool LooksLike(ReadOnlySpan<byte> decoded) => Read(Image(decoded)) is not null;

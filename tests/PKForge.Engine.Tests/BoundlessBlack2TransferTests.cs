@@ -70,7 +70,7 @@ public sealed class BoundlessBlack2TransferTests(ITestOutputHelper output)
         var pk = new PK9
         {
             Species = Sylveon, TID16 = 1000, SID16 = 2000, EncryptionConstant = 0xCAFE_F00D, Nature = Nature.Modest, StatAlignment = Nature.Timid,
-            Ability = (int)Ability.Pixilate, AbilityNumber = 4, HeldItem = 234, Language = (int)LanguageID.French, OriginalTrainerName = "Sofiane",
+            Ability = (int)Ability.Pixilate, AbilityNumber = 4, HeldItem = 234, Language = (int)LanguageID.French, OriginalTrainerName = "Forgers",
             Version = GameVersion.SL, MetLocation = 6, MetLevel = 20, MetDate = new DateOnly(2026, 11, 1), Ball = (int)Ball.Beast,
             EXP = Experience.GetEXP(60, PersonalTable.SV[Sylveon].EXPGrowth), OriginalTrainerFriendship = 160, TeraTypeOriginal = MoveType.Fairy,
             IV_HP = 31, IV_ATK = 0, IV_DEF = 31, IV_SPA = 31, IV_SPD = 31, IV_SPE = 31, EV_SPA = 252, EV_SPE = 252, EV_HP = 4,
@@ -218,7 +218,7 @@ public sealed class BoundlessBlack2TransferTests(ITestOutputHelper output)
         Assert.Equal((int)Ball.Poke, mon.Ball);
         Assert.Equal("Ruban", mon.Nickname);
         Assert.True(mon.IsNicknamed);
-        Assert.Equal("Sofiane", mon.OriginalTrainerName);
+        Assert.Equal("Forgers", mon.OriginalTrainerName);
         Assert.Equal((int)LanguageID.French, mon.Language);
         Assert.Equal((1000, 2000), (mon.TrainerId, mon.SecretId));
         Assert.Equal([31, 0, 31, 31, 31, 31], mon.Ivs);
@@ -351,7 +351,7 @@ public sealed class BoundlessBlack2TransferTests(ITestOutputHelper output)
             var refusal = TransferCompatibility.ExplainRefusal(export.Data, "It", hack.Snapshot.Format, 5, "Boundless Black 2", export.Format);
             output.WriteLine(refusal);
             Assert.Contains(why, refusal);
-            Assert.StartsWith("It cannot go to Boundless Black 2. ", refusal);
+            Assert.StartsWith("It can't go to Boundless Black 2. ", refusal);
             Assert.Null(new TransferPreviewService().Preview(Hack(), 0, 0, export.Data, export.Format));
         }
         Assert.Equal(before, hack.Serialize().ToArray());
@@ -469,7 +469,7 @@ public sealed class BoundlessBlack2TransferTests(ITestOutputHelper output)
     [Theory]
     [InlineData("thor/nds/Pokemon - Version Noire (France) (NDSi Enhanced).sav")]
     [InlineData("thor/nds/Pokemon - Platinum Version (Europe).sav")]
-    [InlineData("thor/nds/Pokemon - HeartGold Version (axekin.com).sav")]
+    [InlineData("thor/nds/Pokemon - HeartGold Version (USA).sav")]
     [InlineData("thor/nds/Pokemon - Version Or HeartGold (France).sav")]
     [InlineData("thor/retroarch/mGBA/Pokemon Fire Red.sav")]
     [InlineData("thor/retroarch/mGBA/POKEMON_EMER_BPEJ_00_trimmed.sav")]

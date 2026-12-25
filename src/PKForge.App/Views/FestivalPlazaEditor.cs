@@ -19,7 +19,7 @@ public static class FestivalPlazaEditor
     private const string AllPhrases = "Unlock every phrase";
     private const string Facilities = "Facilities";
     private const string ChangeType = "Change facility…";
-    private const string ChangeColor = "Change colour…";
+    private const string ChangeColor = "Change color…";
     private const SaveAction Action = SaveAction.EditTrainer;
 
     public static async Task ShowAsync(Grid host, ISaveEngineSession session, BoxBrowserViewModel viewModel)
@@ -102,8 +102,8 @@ public static class FestivalPlazaEditor
                 continue;
             }
 
-            var choice = await EditorMenu.ShowAsync(host, facility.TypeLabel, $"Colour: {facility.ColorName}",
-                new PadOption(ChangeType, Detail: "Kind, flavour and level."),
+            var choice = await EditorMenu.ShowAsync(host, facility.TypeLabel, $"Color: {facility.ColorName}",
+                new PadOption(ChangeType, Detail: "Kind, flavor and level."),
                 new PadOption(ChangeColor));
             if (choice == ChangeType)
             {
@@ -117,7 +117,7 @@ public static class FestivalPlazaEditor
             else if (choice == ChangeColor)
             {
                 var colors = FestivalPlazaService.GetColorNames(session, facility.Type);
-                var color = await PickerMenu.ShowAsync(host, "Colour", [.. colors.Select((c, i) => new PickItem(i, c))], facility.Color);
+                var color = await PickerMenu.ShowAsync(host, "Color", [.. colors.Select((c, i) => new PickItem(i, c))], facility.Color);
                 if (color is null || color.Id == facility.Color) continue;
                 if (!await WriteAsync(viewModel, slot, s =>
                         $"Facility {facility.Index + 1}: {FestivalPlazaService.SetFacilityColor(s, facility.Index, color.Id).ColorName}."))

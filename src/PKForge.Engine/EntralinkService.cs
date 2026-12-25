@@ -43,9 +43,6 @@ public static class EntralinkService
     /// <summary>SAV_Misc5.Designer NUD_EntreeWhiteLV/NUD_EntreeBlackLV Maximum.</summary>
     public const int MaxLevel = 999;
 
-    /// <summary>Areas 1-2 plus <c>Unlock38Areas</c> (max 6): 8 regular areas (SAV_Misc5 NUD_Unlocked 2-8).</summary>
-    public const int MaxRegularAreas = 8;
-
     private static readonly (EntreeForestArea Flag, string Name)[] AreaNames =
     [
         (EntreeForestArea.Deepest, "Deepest area"), (EntreeForestArea.First, "Area 1"), (EntreeForestArea.Second, "Area 2"),

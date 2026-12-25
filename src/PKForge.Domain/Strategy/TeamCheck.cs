@@ -123,7 +123,7 @@ public static class TeamCheck
 
         foreach (var row in rows.Where(r => !r.IsHole && r.Weak >= 3 && r.Weak * 2 > team.Count).OrderByDescending(r => r.Weak))
             tips.Add(new TeamTip($"{row.Weak} of {team.Count} are weak to {TypeFacts.Name(row.Type)}.",
-                $"Only {row.Resist + row.Immune} member(s) take it well."));
+                (row.Resist + row.Immune) switch { 0 => "Nobody takes it well.", 1 => "Only 1 takes it well.", var well => $"Only {well} take it well." }));
 
         if (coverage.HasAttacks && coverage.Resisted.Count + coverage.Immune.Count > 0)
         {

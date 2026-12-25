@@ -100,6 +100,14 @@ public sealed class ParkViewport(int mapWidth, int mapHeight)
         _flight = (x, y);
     }
 
+    /// <summary>Glides to a point and to a whole scale together, and stays there.</summary>
+    public void Frame(float x, float y, int scale)
+    {
+        Hold();
+        _zoom = Math.Clamp(scale, MinScale, MaxScale); _focus = null;
+        FlyTo(x, y);
+    }
+
     /// <summary>A gamepad's sticks, held until the next call: x and y (-1 to 1, past the dead zone)
     /// move the camera across the map, faster the further the stick leans; zoom (-1 to 1, up is
     /// negative) zooms in or out smoothly, and the camera settles on a whole scale when let go.</summary>
@@ -205,15 +213,6 @@ public sealed class ParkViewport(int mapWidth, int mapHeight)
         _scale = scale;
         CenterX = x - focusX / scale + _width / (2f * scale);
         CenterY = y - focusY / scale + _height / (2f * scale);
-        Clamp();
-    }
-
-    /// <summary>As far out as the camera goes, centered on a point (for games played across a place).</summary>
-    public void ShowAll(float x, float y)
-    {
-        Hold();
-        _zoom = MinScale; Following = false; _velocityX = _velocityY = 0; _flight = null;
-        CenterX = x; CenterY = y;
         Clamp();
     }
 

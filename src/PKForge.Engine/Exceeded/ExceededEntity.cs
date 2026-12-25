@@ -50,7 +50,8 @@ internal sealed class ExceededEntity : IHackRecord
     {
         if (!SpeciesKnown(mon, pack)) return (0, 0, default);
         var (form, traits) = Data.FormOf(mon.Species);
-        return (Data.NationalIdOf(mon.Species), form, traits with { Female = GenderOf(mon, pack) == 1 });
+        var national = Data.NationalIdOf(mon.Species);
+        return (national, form, RomhackForms.Drawn(national, form, traits, Data.FormLabel(mon.Species)) with { Female = GenderOf(mon, pack) == 1 });
     }
 
     public static int GenderOf(ExceededMon mon, bool pack) =>

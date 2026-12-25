@@ -2,8 +2,8 @@ using Android.Provider;
 using PKForge.Domain;
 using PKForge.Infrastructure;
 using AndroidUri = Android.Net.Uri;
-using System.Runtime.CompilerServices;
-using System.Threading.Channels;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace PKForge.App;
 
@@ -11,7 +11,7 @@ namespace PKForge.App;
 /// Walks a granted SAF tree looking for parseable Pokémon saves. File-name filters are only a
 /// pre-filter; every candidate's bytes must pass engine validation before being reported.
 /// </summary>
-public sealed class AndroidEmulatorScanner(ISaveEngine engine) : IIncrementalEmulatorDetectionService
+public sealed class AndroidEmulatorScanner(ISaveEngine engine) : IEmulatorDetectionService
 {
     private const int EdenMaxDepth = 8;
 
@@ -24,6 +24,8 @@ public sealed class AndroidEmulatorScanner(ISaveEngine engine) : IIncrementalEmu
         public IReadOnlyList<string>? Siblings;
         /// <summary>The linked folder's document id: a save's path is judged from here down.</summary>
         public string RootDocId = "";
+        /// <summary>The saves read so far: a folder that fails half way keeps them.</summary>
+        public readonly List<DetectedSave> Found = [];
         public readonly List<string> Rejected = [];
         public readonly List<string> Diagnostics = [];
 
@@ -40,52 +42,22 @@ public sealed class AndroidEmulatorScanner(ISaveEngine engine) : IIncrementalEmu
     public ValueTask<EmulatorScanResult> ScanAsync(string treeId, EmulatorKind kind, CancellationToken cancellationToken = default)
     {
         return new ValueTask<EmulatorScanResult>(Task.Run(() =>
-            ScanCore(treeId, kind, cancellationToken, null), cancellationToken));
-    }
-
-    public async IAsyncEnumerable<EmulatorScanUpdate> ScanIncrementalAsync(
-        string treeId, EmulatorKind kind,
-        [EnumeratorCancellation] CancellationToken cancellationToken = default)
-    {
-        var channel = Channel.CreateUnbounded<EmulatorScanUpdate>(
-            new UnboundedChannelOptions { SingleWriter = true, SingleReader = true });
-        var producer = Task.Run(() =>
-        {
-            try
-            {
-                var result = ScanCore(treeId, kind, cancellationToken,
-                    save => channel.Writer.TryWrite(new EmulatorScanUpdate(save, false)));
-                channel.Writer.TryWrite(new EmulatorScanUpdate(
-                    null, true, result.FilesSeen, result.Saves.Count,
-                    result.RejectedCandidates, result.Diagnostics));
-                ScanCache.Flush();
-                channel.Writer.TryComplete();
-            }
-            catch (Exception error)
-            {
-                channel.Writer.TryComplete(error);
-            }
-        });
-
-        await foreach (var update in channel.Reader.ReadAllAsync(cancellationToken))
-            yield return update;
-        await producer;
+            ScanCore(treeId, kind, cancellationToken), cancellationToken));
     }
 
     private EmulatorScanResult ScanCore(
-        string treeId, EmulatorKind kind, CancellationToken cancellationToken,
-        Action<DetectedSave>? onSave)
+        string treeId, EmulatorKind kind, CancellationToken cancellationToken)
     {
         if (kind == EmulatorKind.LinkedFile)
-            return ScanLinkedFile(treeId, onSave);
+            return ScanLinkedFile(treeId);
         var treeUri = AndroidUri.Parse(treeId) ?? throw new ArgumentException("Invalid tree URI.", nameof(treeId));
         var rootDocId = DocumentsContract.GetTreeDocumentId(treeUri)
-            ?? throw new InvalidOperationException("The folder grant has no tree document id.");
+            ?? throw new InvalidOperationException("Android didn't give PKForge this folder. Choose it again.");
         var state = new ScanState { Kind = kind, RootDocId = rootDocId };
         state.Trace($"Scanner={nameof(AndroidEmulatorScanner)} kind={kind}");
         state.Trace($"TreeUri={treeUri}");
         state.Trace($"RootDocId={rootDocId}");
-        List<DetectedSave> found;
+        var found = state.Found;
         try
         {
             found = kind switch
@@ -93,9 +65,9 @@ public sealed class AndroidEmulatorScanner(ISaveEngine engine) : IIncrementalEmu
                 EmulatorKind.RetroArch or EmulatorKind.MelonDS or EmulatorKind.Linkboy or
                 EmulatorKind.DraStic or EmulatorKind.PizzaBoyGba or EmulatorKind.PizzaBoyGbc or EmulatorKind.Dolphin or
                 EmulatorKind.MyBoy or EmulatorKind.MyOldBoy or EmulatorKind.PokeDaisy =>
-                    ScanFlatFolder(treeUri, rootDocId, kind, cancellationToken, state, onSave),
-                EmulatorKind.Eden => ScanEden(treeUri, rootDocId, cancellationToken, state, onSave),
-                EmulatorKind.Azahar or EmulatorKind.CitraMmj => ScanThreeDs(treeUri, rootDocId, kind, cancellationToken, state, onSave),
+                    ScanFlatFolder(treeUri, rootDocId, kind, cancellationToken, state),
+                EmulatorKind.Eden => ScanEden(treeUri, rootDocId, cancellationToken, state),
+                EmulatorKind.Azahar or EmulatorKind.CitraMmj => ScanThreeDs(treeUri, rootDocId, kind, cancellationToken, state),
                 _ => [],
             };
         }
@@ -104,11 +76,10 @@ public sealed class AndroidEmulatorScanner(ISaveEngine engine) : IIncrementalEmu
             if (error is OperationCanceledException)
                 throw;
             state.Trace($"SCAN EXCEPTION {error}");
-            found = [];
         }
         state.Trace($"Scanner complete files={state.FilesSeen} saves={found.Count} rejected={state.Rejected.Count}");
         ScanCache.Flush();
-        return new EmulatorScanResult(EmulatorSaveHeuristics.Normalize(found), state.FilesSeen,
+        return new EmulatorScanResult(found, state.FilesSeen,
             [.. state.Rejected], [.. state.Diagnostics]);
     }
 
@@ -117,7 +88,7 @@ public sealed class AndroidEmulatorScanner(ISaveEngine engine) : IIncrementalEmu
     /// described like any scanned save. A file that is gone or no longer readable is
     /// reported as rejected and stays linked, so it comes back when it is readable again.
     /// </summary>
-    private EmulatorScanResult ScanLinkedFile(string documentId, Action<DetectedSave>? onSave)
+    private EmulatorScanResult ScanLinkedFile(string documentId)
     {
         var state = new ScanState { Kind = EmulatorKind.LinkedFile };
         state.Trace($"Scanner={nameof(AndroidEmulatorScanner)} kind={EmulatorKind.LinkedFile}");
@@ -137,8 +108,8 @@ public sealed class AndroidEmulatorScanner(ISaveEngine engine) : IIncrementalEmu
                     var nameIndex = cursor.GetColumnIndex(IOpenableColumns.DisplayName);
                     if (nameIndex >= 0 && cursor.GetString(nameIndex) is { Length: > 0 } shown) name = shown;
                     var modifiedIndex = cursor.GetColumnIndex(DocumentsContract.Document.ColumnLastModified);
-                    if (modifiedIndex >= 0 && !cursor.IsNull(modifiedIndex))
-                        modified = DateTimeOffset.FromUnixTimeMilliseconds(cursor.GetLong(modifiedIndex));
+                    if (modifiedIndex >= 0 && !cursor.IsNull(modifiedIndex) && cursor.GetLong(modifiedIndex) is > 0 and var modifiedMs)
+                        modified = DateTimeOffset.FromUnixTimeMilliseconds(modifiedMs);
                 }
             }
             finally
@@ -146,6 +117,15 @@ public sealed class AndroidEmulatorScanner(ISaveEngine engine) : IIncrementalEmu
                 ContentCursors.Release(cursor);
             }
             state.FilesSeen = 1;
+            // The name is part of the key: a file renamed in place takes its label from its new name.
+            var cacheKey = documentId + "#" + EmulatorKind.LinkedFile + "#" + name;
+            var modifiedTicks = modified?.UtcTicks ?? 0;
+            if (ScanCache.TryGet(cacheKey, modifiedTicks, out var cached) && cached is not null)
+            {
+                state.Trace($"CACHED {cached.GameLabel}");
+                found.Add(cached);
+                return new EmulatorScanResult(found, state.FilesSeen, [], [.. state.Diagnostics]);
+            }
             using var stream = resolver.OpenInputStream(uri) ?? throw new IOException("The document provider returned no stream.");
             const long maxSaveBytes = 32 * 1024 * 1024;
             using var buffer = new MemoryStream();
@@ -168,9 +148,11 @@ public sealed class AndroidEmulatorScanner(ISaveEngine engine) : IIncrementalEmu
                 state.Trace($"PARSER ACCEPTED game={description.GameName} generation={description.Generation} label={guess.Label}");
                 var save = new DetectedSave(documentId, name, guess.Label, EmulatorKind.LinkedFile,
                     RequiresExtraCare: false, modified, description.Generation, description.TrainerName,
-                    description.PlayTime, guess, Language: description.Language, TrainerId: description.TrainerId, Dex: description.Dex);
+                    description.PlayTime, guess, Language: description.Language, TrainerId: description.TrainerId, Dex: description.Dex, Lead: description.Lead);
+                // Only a save is remembered: a file caught in the middle of a write is read again.
+                ScanCache.Store(cacheKey, modifiedTicks, save);
+                ScanCache.Flush();
                 found.Add(save);
-                onSave?.Invoke(save);
             }
         }
         catch (Exception error) when (error is not OperationCanceledException)
@@ -191,21 +173,23 @@ public sealed class AndroidEmulatorScanner(ISaveEngine engine) : IIncrementalEmu
 
     // RetroArch keeps ROMs apart from its saves folder, so skipping "roms" keeps a whole-folder
     // grant fast. Standalone emulators (melonDS, DraStic, Pizza Boy...) save beside the ROM.
-    private static bool IsPruned(string folder, EmulatorKind kind) =>
-        PrunedDirectories.Contains(folder)
-        && (kind == EmulatorKind.RetroArch || !string.Equals(folder, "roms", StringComparison.OrdinalIgnoreCase));
+    private static bool IsPruned(string parentDocId, string folder, EmulatorKind kind) =>
+        (PrunedDirectories.Contains(folder)
+            && (kind == EmulatorKind.RetroArch || !string.Equals(folder, "roms", StringComparison.OrdinalIgnoreCase)))
+        || (kind == EmulatorKind.Dolphin && EmulatorSaveHeuristics.IsOtherWiiTitle(parentDocId, folder));
 
     /// <summary>
     /// Battery saves and GCI files can be nested: RetroArch uses per-core folders,
-    /// DraStic uses backup/, and Dolphin uses GC/&lt;region&gt;/Card A or Card B.
+    /// DraStic uses backup/, and Dolphin uses GC/&lt;region&gt;/Card A or Card B,
+    /// and Wii/title/00010000/&lt;game&gt;/data/GeniusPbr for Battle Revolution.
     /// Prefer the emulator's save subtrees when its whole data folder was granted.
     /// Direct save-folder grants and custom locations are also supported.
     /// </summary>
     private List<DetectedSave> ScanFlatFolder(AndroidUri treeUri, string rootDocId, EmulatorKind kind,
-        CancellationToken cancellationToken, ScanState state, Action<DetectedSave>? onSave)
+        CancellationToken cancellationToken, ScanState state)
     {
         const int maxDepth = 8;
-        var results = new List<DetectedSave>();
+        var results = state.Found;
         void OnFile(ChildDocument child)
         {
             state.FilesSeen++;
@@ -219,7 +203,6 @@ public sealed class AndroidEmulatorScanner(ISaveEngine engine) : IIncrementalEmu
             if (TryDetect(treeUri, child, kind, gameLabel: child.Name, state: state) is { } save)
             {
                 results.Add(save);
-                onSave?.Invoke(save);
             }
             else
                 state.Rejected.Add(child.Name);
@@ -228,7 +211,7 @@ public sealed class AndroidEmulatorScanner(ISaveEngine engine) : IIncrementalEmu
         var rootChildren = ListChildren(treeUri, rootDocId);
         string[] preferredFolders = kind switch
         {
-            EmulatorKind.Dolphin => ["GC"],
+            EmulatorKind.Dolphin => ["GC", "Wii"],
             EmulatorKind.DraStic => ["backup"],
             EmulatorKind.PizzaBoyGba or EmulatorKind.PizzaBoyGbc or EmulatorKind.MyBoy or EmulatorKind.MyOldBoy => ["save", "saves"],
             _ => ["saves"],
@@ -254,7 +237,7 @@ public sealed class AndroidEmulatorScanner(ISaveEngine engine) : IIncrementalEmu
     /// The user may have granted the files root, nand/, or user/ - try each prefix.
     /// </summary>
     private List<DetectedSave> ScanEden(AndroidUri treeUri, string rootDocId, CancellationToken cancellationToken,
-        ScanState state, Action<DetectedSave>? onSave)
+        ScanState state)
     {
         string[][] prefixes = [["nand", "user", "save"], ["user", "save"], ["save"]];
         string? saveDirDocId = null;
@@ -272,7 +255,7 @@ public sealed class AndroidEmulatorScanner(ISaveEngine engine) : IIncrementalEmu
             return [];
         }
 
-        var results = new List<DetectedSave>();
+        var results = state.Found;
         FindFilesRecursive(treeUri, saveDirDocId, EdenMaxDepth, cancellationToken, child =>
         {
             state.FilesSeen++;
@@ -286,7 +269,6 @@ public sealed class AndroidEmulatorScanner(ISaveEngine engine) : IIncrementalEmu
             if (TryDetect(treeUri, child, EmulatorKind.Eden, label, state) is { } save)
             {
                 results.Add(save);
-                onSave?.Invoke(save);
             }
             else
                 state.Rejected.Add(child.Name);
@@ -299,9 +281,9 @@ public sealed class AndroidEmulatorScanner(ISaveEngine engine) : IIncrementalEmu
     /// with the root resolved from whichever level the user granted (see <see cref="ThreeDsSaveLayout"/>).
     /// </summary>
     private List<DetectedSave> ScanThreeDs(AndroidUri treeUri, string rootDocId, EmulatorKind kind,
-        CancellationToken cancellationToken, ScanState state, Action<DetectedSave>? onSave)
+        CancellationToken cancellationToken, ScanState state)
     {
-        var results = new List<DetectedSave>();
+        var results = state.Found;
         IEnumerable<TreeEntry<ChildDocument>> List(ChildDocument doc) =>
             ListChildren(treeUri, doc.DocId).Select(x => new TreeEntry<ChildDocument>(x.Name, x.IsDirectory, x));
         var rootName = ThreeDsSaveLayout.LastSegment(rootDocId);
@@ -313,7 +295,6 @@ public sealed class AndroidEmulatorScanner(ISaveEngine engine) : IIncrementalEmu
             if (TryDetect(treeUri, main, kind, gameLabel: $"3DS save ({hit.TitleId})", state: state) is { } save)
             {
                 results.Add(save);
-                onSave?.Invoke(save);
             }
             else
                 state.Rejected.Add($"3DS save {hit.TitleId}");
@@ -417,7 +398,8 @@ public sealed class AndroidEmulatorScanner(ISaveEngine engine) : IIncrementalEmu
                 Language: description.Language,
                 IsCopy: isCopy,
                 TrainerId: description.TrainerId,
-                Dex: description.Dex);
+                Dex: description.Dex,
+                Lead: description.Lead);
             ScanCache.Store(cacheKey, modifiedTicks, detected);
             return detected;
         }
@@ -442,7 +424,7 @@ public sealed class AndroidEmulatorScanner(ISaveEngine engine) : IIncrementalEmu
     /// <summary>Android's last package update time: zero-once per install, stable after.</summary>
     private static long _installEpoch = -1;
 
-    private static long InstallEpoch
+    internal static long InstallEpoch
     {
         get
         {
@@ -460,17 +442,21 @@ public sealed class AndroidEmulatorScanner(ISaveEngine engine) : IIncrementalEmu
         }
     }
 
+    /// <summary>Reads the parse cache ahead, off the UI thread: the first folder scanned doesn't wait for it.</summary>
+    internal static void WarmCache() => _ = Task.Run(ScanCache.Warm);
+
     /// <summary>
     /// Persistent parse cache keyed by document URI and kind, valid while the file keeps its
     /// last-modified time. A null entry records "this file is not a save" so rescans skip
     /// reading it entirely. It has a file of its own and holds one install's entries only.
     /// </summary>
-    private static class ScanCache
+    internal static class ScanCache
     {
         // Detection support can expand between releases: a cache of another version or of
         // another install is dropped, so a newly supported save is always retried once.
         // 9: its own file (8 and before were in the preferences, keyed with the install).
-        private const int Version = 9;
+        // 10: each save keeps its party's lead, for the save choosers.
+        private const int Version = 10;
         private const int MaxEntries = 512;
         private static string FilePath => Path.Combine(FileSystem.AppDataDirectory, "scan-cache.json");
         private static Dictionary<string, CacheEntry>? _entries;
@@ -479,9 +465,14 @@ public sealed class AndroidEmulatorScanner(ISaveEngine engine) : IIncrementalEmu
         private static readonly Lock Gate = new();
         private static bool _dirty;
 
-        private sealed record CacheEntry(long ModifiedTicks, DetectedSave? Save);
+        internal sealed record CacheEntry(long ModifiedTicks, DetectedSave? Save);
 
-        private sealed record CacheFile(int Version, long Install, Dictionary<string, CacheEntry> Entries);
+        internal sealed record CacheFile(int Version, long Install, Dictionary<string, CacheEntry> Entries);
+
+        public static void Warm()
+        {
+            lock (Gate) Load();
+        }
 
         public static bool TryGet(string documentId, long modifiedTicks, out DetectedSave? save)
         {
@@ -507,8 +498,8 @@ public sealed class AndroidEmulatorScanner(ISaveEngine engine) : IIncrementalEmu
                 Load();
                 _entries![documentId] = new CacheEntry(modifiedTicks, save);
                 Used.Add(documentId);
-                // Files gone or renamed go first. Dropping the first key instead dropped the
-                // entry just stored, once the cache was full: those saves were read at every launch.
+                // Files gone or renamed go first: once the cache is full, the first key can be the
+                // entry just stored, whose save would then be read at every launch.
                 if (_entries.Count > MaxEntries)
                     foreach (var stale in _entries.Keys.Where(key => !Used.Contains(key)).Take(_entries.Count - MaxEntries).ToList())
                         _entries.Remove(stale);
@@ -524,7 +515,7 @@ public sealed class AndroidEmulatorScanner(ISaveEngine engine) : IIncrementalEmu
                 try
                 {
                     var temporary = FilePath + ".tmp";
-                    File.WriteAllText(temporary, System.Text.Json.JsonSerializer.Serialize(new CacheFile(Version, InstallEpoch, _entries)));
+                    File.WriteAllBytes(temporary, JsonSerializer.SerializeToUtf8Bytes(new CacheFile(Version, InstallEpoch, _entries), ScanCacheJsonContext.Default.CacheFile));
                     File.Move(temporary, FilePath, overwrite: true);
                     _dirty = false;
                 }
@@ -542,11 +533,11 @@ public sealed class AndroidEmulatorScanner(ISaveEngine engine) : IIncrementalEmu
             try
             {
                 if (File.Exists(FilePath)
-                    && System.Text.Json.JsonSerializer.Deserialize<CacheFile>(File.ReadAllText(FilePath)) is { } file
+                    && JsonSerializer.Deserialize(File.ReadAllBytes(FilePath), ScanCacheJsonContext.Default.CacheFile) is { } file
                     && file.Version == Version && file.Install == InstallEpoch)
                     _entries = file.Entries;
             }
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException)
             {
                 // Unreadable: every file is read again, and the next flush replaces it.
             }
@@ -581,7 +572,7 @@ public sealed class AndroidEmulatorScanner(ISaveEngine engine) : IIncrementalEmu
             if (child.IsDirectory)
             {
                 if (diagnostic) state.Trace($"DIR name={child.Name} docId={child.DocId}");
-                if (IsPruned(child.Name, state.Kind))
+                if (IsPruned(parentDocId, child.Name, state.Kind))
                 {
                     if (diagnostic) state.Trace($"PRUNED directory {child.Name}");
                     continue;
@@ -650,3 +641,6 @@ public sealed class AndroidEmulatorScanner(ISaveEngine engine) : IIncrementalEmu
         return results;
     }
 }
+
+[JsonSerializable(typeof(AndroidEmulatorScanner.ScanCache.CacheFile))]
+internal partial class ScanCacheJsonContext : JsonSerializerContext;

@@ -7,8 +7,8 @@ using Xunit.Abstractions;
 namespace PKForge.Engine.Tests;
 
 /// <summary>
-/// Sending a Pokémon to the Poképark from a ROM hack. The send asked its met data whether it was an
-/// Egg, which Radical Red, Unbound and six other engines refuse: nobody could leave those games.
+/// Sending a Pokémon to the Poképark from a ROM hack. Radical Red, Unbound and six other engines give
+/// no met data, so the send can't ask it whether the Pokémon is an Egg.
 /// </summary>
 public sealed class ParkSourceReaderTests(ITestOutputHelper output)
 {
@@ -44,7 +44,7 @@ public sealed class ParkSourceReaderTests(ITestOutputHelper output)
         if (!session.Snapshot.Format.Contains("Quetzal")) Assert.DoesNotContain("", souls);
     }
 
-    /// <summary>A resident kept before this has the identity its Generation 3 view gave it: it is still the same one.</summary>
+    /// <summary>A resident kept by an older version has the identity its Generation 3 view gave it: it is still the same one.</summary>
     [Theory]
     [InlineData("thor/retroarch/mGBA/Radical-red-champ.sav"), InlineData("thor/retroarch/mGBA/Pokémon Unbound (v2.1.1.1).srm")]
     public void ARomHackPokemonKeepsTheIdentityItHad(string file)

@@ -3,9 +3,7 @@ using SkiaSharp;
 namespace PKForge.Chrome;
 
 /// <summary>
-/// The PKForge design tokens: the PKSM language rebuilt inside the new logo's dark
-/// pixel-console world. Navy grid fields, layered cobalt panels, cyan focus light, the red
-/// triangle cursor. One system:
+/// The PKForge design tokens, after PKSM and the PKForge logo:
 /// - housing is the logo's dark grid field;
 /// - panels and cards are layered navy with cobalt edges;
 /// - the ONE accent family comes directly from the PKForge logo (navy, cobalt, cyan);
@@ -22,7 +20,6 @@ public static class Pksm
 
     // ---- Raw brand colors (the logo's opaque colors, in the current theme) ----
     public static SKColor LogoVoid => T.Void;
-    public static SKColor LogoDeep => T.Deep;
     public static SKColor LogoDeck => T.Deck;
     public static SKColor LogoGrid => T.Grid;
     public static SKColor LogoBlue => T.Blue;
@@ -46,41 +43,14 @@ public static class Pksm
     // ---- Selection ----
     public static SKColor SelectFill => T.Grid;
     public static SKColor SelectBorder => T.Cyan;
-    public static SKColor SelectInk => T.Ink;
 
     // ---- Ink ----
     public static SKColor Ink => T.Ink;
     public static SKColor InkSoft => T.InkSoft;
-
-    // ---- Icon set ----
-    public static SKColor IndigoLight => T.Blue;
-    public static SKColor Indigo => T.Cyan;
     public static SKColor IndigoInk => T.Ink;
-
-    // ---- Worlds (per-screen, from the games) ----
-    public static SKColor SummaryBg => T.Deep;
-    public static SKColor DexCyan => T.Blue;
-    public static SKColor StorageMenuBlue => T.Grid;
     public static SKColor StorageMenuBlueDeep => T.Void;
-
-    // ---- Bag (inventory navy) ----
-    public static SKColor BagNavy => T.Deck;
-    public static SKColor BagNavyDeep => T.Void;
-    public static SKColor BagCyan => T.Blue;
     public static SKColor BagCyanEdge => T.Cyan;
-
-    // ---- Summary page accents (XY/ORAS summary colours): each page's identity, fixed ----
-    public static readonly SKColor BandInfo = new(0xB0, 0x4E, 0x5C);      // Info rose
-    public static readonly SKColor BandStats = new(0x2E, 0x72, 0xC2);     // Stats blue
-    public static readonly SKColor BandMoves = new(0xB8, 0x74, 0x34);     // Moves amber
-    public static readonly SKColor BandOrigin = new(0x26, 0x86, 0x88);    // Origin teal
-    public static readonly SKColor BandLegal = new(0x38, 0x8A, 0x58);     // Legality green
     public static readonly SKColor RibbonGold = new(0xE2, 0xB6, 0x4A);
-
-    // ---- Events (mystery-gift pink): the gift world keeps its own colors in every theme, as a
-    // pale pink world on a light theme ----
-    public static SKColor GiftPink => T.Light ? new(0xF4, 0xE6, 0xEF) : new(0x45, 0x24, 0x46);
-    public static SKColor GiftPinkLight => T.Light ? new(0xE3, 0xBC, 0xD3) : new(0x8E, 0x45, 0x70);
     public static readonly SKColor GiftRed = new(0xE5, 0x68, 0x86);
 
     // ---- Reserved signals: the same hue in every theme, a deeper shade on a light theme's
@@ -104,7 +74,6 @@ public static class Pksm
     public static SKColor CursorGreen => Legal;                                  // multi-select pointer (the games' green hand)
     public static SKColor SignalBlue => T.SignalMale ?? (T.Light ? BlueOnLight : BlueOnDark);    // fixed blue: the male glyph, the blue marking, four IV stars
     public static SKColor Female => T.SignalFemale ?? (T.Light ? FemaleOnLight : FemaleOnDark);  // the female glyph
-    public static SKColor FocusBlue => T.Cyan;
 
     // ---- Light themes (ColorTheme.Light); in a dark theme each of these is the dark look ----
 
@@ -187,10 +156,10 @@ public static class Pksm
         return new SKColor((byte)r, (byte)g, (byte)b);
     }
 
-    /// <summary>Dark readable ink over a wallpaper (edge labels on colored worlds).</summary>
-    public static SKColor InkOver(SKColor wallpaper)
-    {
-        var lum = (0.299f * wallpaper.Red + 0.587f * wallpaper.Green + 0.114f * wallpaper.Blue) / 255f;
-        return lum >= 0.62f ? LogoVoid : Ink;
-    }
+    // The summary's five pages.
+    public static readonly SKColor BandInfo = new(0xB0, 0x4E, 0x5C);      // Info rose
+    public static readonly SKColor BandStats = new(0x2E, 0x72, 0xC2);     // Stats blue
+    public static readonly SKColor BandMoves = new(0xB8, 0x74, 0x34);     // Moves amber
+    public static readonly SKColor BandOrigin = new(0x26, 0x86, 0x88);    // Origin teal
+    public static readonly SKColor BandLegal = new(0x38, 0x8A, 0x58);     // Legality green
 }

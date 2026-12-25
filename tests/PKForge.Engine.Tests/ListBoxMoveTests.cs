@@ -5,11 +5,10 @@ using Xunit;
 namespace PKForge.Engine.Tests;
 
 /// <summary>
-/// "Moving Pokémon around in boxes for Gen 1 doesn't save." The Game Boy games store a box
-/// as a list with no gaps, so the written file closes any gap a move leaves and every
-/// Pokémon after it changes slot. The write guard saw untargeted slots change and refused,
-/// while the grid kept showing the move. The session now packs its boxes the way the file
-/// will, and the guard lets a targeted list box shift as long as it loses nothing.
+/// Moving Pokémon in the boxes of Gen 1. The Game Boy games store a box as a list with no gaps,
+/// so the written file closes any gap a move leaves and every Pokémon after it changes slot. The
+/// session packs its boxes the way the file will, and the write guard lets a targeted list box
+/// shift as long as it loses nothing.
 /// </summary>
 public sealed class ListBoxMoveTests
 {
@@ -60,7 +59,7 @@ public sealed class ListBoxMoveTests
         using var session = Engine.OpenSession(original);
 
         session.MoveSlot(0, 0, 0, 10);
-        Assert.True(session.PackListBoxes());
+        Assert.True(session.PackListBoxes().Moved);
         var written = session.Serialize();
 
         Assert.Equal([Charmander, Squirtle, Bulbasaur, 0], Box(session, 0, 4));
@@ -77,7 +76,7 @@ public sealed class ListBoxMoveTests
         using var session = Engine.OpenSession(original);
 
         session.MoveSlot(0, 0, 1, 5);
-        Assert.True(session.PackListBoxes());
+        Assert.True(session.PackListBoxes().Moved);
         var written = session.Serialize();
 
         Assert.Equal([Charmander, Squirtle, 0], Box(session, 0, 3));
@@ -98,7 +97,7 @@ public sealed class ListBoxMoveTests
 
         var refusal = Engine.CheckWriteSafety(original, session.Serialize(), WriteScope.Only(new SlotRef(0, 0)));
         Assert.NotNull(refusal);
-        Assert.Contains("would lose", refusal);
+        Assert.Contains("would have lost", refusal);
     }
 
     [Fact]
@@ -123,7 +122,7 @@ public sealed class ListBoxMoveTests
 
         session.MoveSlot(0, 0, 0, 10);
 
-        Assert.False(session.PackListBoxes());
+        Assert.False(session.PackListBoxes().Moved);
         Assert.Equal([0, Charmander, Squirtle], Box(session, 0, 3));
         Assert.Equal(Bulbasaur, session.ReadEntity(0, 10).Species);
     }

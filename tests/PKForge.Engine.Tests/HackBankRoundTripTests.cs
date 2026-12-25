@@ -11,10 +11,9 @@ using static PKForge.Engine.SoulGold.SoulGoldFormat;
 namespace PKForge.Engine.Tests;
 
 /// <summary>
-/// "A Pokémon could not be read into the Bank" (Soul Gold, 3.2.1): the export named no format, so
-/// nothing could read it again. Origin HeartGold's went in as plain PK4 and could never come back, and
-/// the other hacks' could not leave at all. Every Pokémon of the real saves (gitignored; skipped when
-/// absent) goes to the Bank, looks the same there, and comes home byte for byte.
+/// ROM hack Pokémon in the Bank. An export must name its own format, or nothing can read it again.
+/// Every Pokémon of the real saves (gitignored; skipped when absent) goes to the Bank, looks the
+/// same there, and comes home byte for byte.
 /// </summary>
 public sealed class HackBankRoundTripTests(ITestOutputHelper output) : IDisposable
 {
@@ -45,11 +44,12 @@ public sealed class HackBankRoundTripTests(ITestOutputHelper output) : IDisposab
         { Batch + "romhack/romhack saves/Pokemon - Black Pearl Emerald.sav", "PK3BP" },
         { Batch + "saves/saves/Pokemon - Fire Emerald.sav", "PK3FE" },
         { Batch + "loose/Pokemon Fire Red Extended 3.5.3.sav", "PK3FX" },
-        { Crystal, "PK3CA" },
+        { Crystal, "PK3CA" }, { "reports/crystal-advance-redux-late.sav", "PK3CA" },
         { Batch + "saves/saves/Pokemon - Emerald Exceeded.sav", "PK3XC" }, { Batch + "saves/saves/Pokemon - Exceeded.sav", "PK3XC" },
         { Batch + "saves/saves/Pokemon - Elite Redux.sav", "PK3ER" },
         { Quetzal9, "PK3QZ" }, { QuetzalArchive, "PK3QZ" }, { "issues/quetzal-pc/PokemonQuetzalEnglishAlpha9v1.srm", "PK3QZ" },
         { Batch + "loose/PokemonQuetzalEnglishAlpha9v0.sav", "PK3QZ" }, { Batch + "loose/PokemonQuetzalSpanishAlpha9v0.sav", "PK3QZ" },
+        { "reports/quetzal-9.1-permanent-megas.sav", "PK3QZ" },
     };
 
     private static byte[]? Sample(string file)
@@ -61,7 +61,8 @@ public sealed class HackBankRoundTripTests(ITestOutputHelper output) : IDisposab
         return path is not null && File.Exists(path) ? File.ReadAllBytes(path) : null;
     }
 
-    private static List<SlotSummary> Occupied(ISaveEngineSession session) => [.. session.Snapshot.Slots.Where(s => s.Species is not null)];
+    // A damaged record shows as "?" and never moves. Species 0 alone isn't one: Emerald Enhanced names some that PKForge can't number.
+    private static List<SlotSummary> Occupied(ISaveEngineSession session) => [.. session.Snapshot.Slots.Where(s => s is { Species: not null } and not { Species: 0, Nickname: "?" })];
 
     private static (int Box, int Slot) Empty(ISaveEngineSession session) =>
         session.Snapshot.Slots.Where(s => s is { Box: >= 0, Species: null }).Select(s => (s.Box, s.Slot)).First();
@@ -154,8 +155,8 @@ public sealed class HackBankRoundTripTests(ITestOutputHelper output) : IDisposab
             if (!Untold("tell its level")) Assert.Equal(detail.Level, pk.CurrentLevel);
             if (detail.OriginalTrainer.Length > 0) Assert.Equal(detail.OriginalTrainer, pk.OriginalTrainerName);
             Assert.NotEqual("", pk.OriginalTrainerName);
-            // Fire Red Extended's gender ratios are in its ROM: the official ones decide.
-            if (format != "PK3FX" || detail.Gender != 2) Assert.Equal(detail.Gender, pk.Gender);
+            // Gender ratios of Fire Red Extended, and of Crystal Advance's own species, are in the ROM: the official ones decide.
+            if (format is not ("PK3FX" or "PK3CA") || detail.Gender != 2) Assert.Equal(detail.Gender, pk.Gender);
             Assert.True(pk.ChecksumValid);
             if (Untold("read its IVs")) continue;
             Assert.Equal(detail.IVs, [pk.IV_HP, pk.IV_ATK, pk.IV_DEF, pk.IV_SPA, pk.IV_SPD, pk.IV_SPE]);
@@ -279,7 +280,7 @@ public sealed class HackBankRoundTripTests(ITestOutputHelper output) : IDisposab
         pikachu.RefreshChecksum();
         var data = Stored(pikachu);
         Assert.False(soulGold.ImportSlot(1, 0, data, "PK3"));
-        Assert.Equal("Pika cannot go to Soul Gold. PKForge can only bring Soul Gold's own Pokémon into that game.",
+        Assert.Equal("Pika can't go to Soul Gold. PKForge can only bring Soul Gold's own Pokémon into that game.",
             TransferCompatibility.ExplainRefusal(data, "Pika", soulGold.Snapshot.Format, 3, "Soul Gold", "PK3"));
         Assert.Equal("Pika is not a readable Pokémon file.",
             TransferCompatibility.ExplainRefusal(new byte[BoxMonSizeV19], "Pika", "Gen3", 3, "Emerald", "PK3SG"));

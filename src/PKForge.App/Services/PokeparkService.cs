@@ -43,18 +43,18 @@ public sealed class PokeparkService(IBankService bank, ISaveSessionService saves
         var session = saves.CurrentSession;
         var document = saves.Current?.Document;
         if (session is null || document is null) return result;
-        var documentId = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(document.DocumentId)))[..16];
+        var documentId = ParkIds.DocumentKey(document.DocumentId);
         var trainer = session.GetTrainer().Name;
         var gameName = $"Gen {session.Generation}";
         // Include the party as well as PC boxes. Party entries use Box == -1
         // and are valid save-backed Poképark candidates.
-        foreach (var slot in session.Snapshot.Slots.Where(s => s.Species is > 0 && !s.IsEgg))
+        foreach (var slot in session.Snapshot.Slots.Once().Where(s => s.Species is > 0 && !s.IsEgg))
         {
             var species = slot.Species!.Value;
             result.Add(new ParkPokemon($"save:{documentId}:{slot.Box}:{slot.Slot}",
                 species, slot.Form, slot.IsShiny,
                 string.IsNullOrWhiteSpace(slot.Nickname) ? SpeciesName(species) : slot.Nickname,
-                $"{document.DisplayName} · {(slot.Box < 0 ? "Party" : $"Box {slot.Box + 1}")} · Slot {slot.Slot + 1}",
+                $"{document.DisplayName} · {(slot.Box < 0 || slot.Also is not null ? "Party" : $"Box {slot.Box + 1}")} · Slot {(slot.Also?.Slot ?? slot.Slot) + 1}",
                 GameName: gameName, TrainerName: trainer, Origin: document.DisplayName,
                 Soul: SoulOf(() => PKForge.Engine.ParkSourceReader.Soul(session, slot.Box, slot.Slot))));
         }
@@ -121,12 +121,6 @@ public sealed class PokeparkService(IBankService bank, ISaveSessionService saves
         }
     }
 
-    public int AutoFillIfEmpty()
-    {
-        if (LoadRoster().Count > 0) return 0;
-        return FillAutomatically([]);
-    }
-
     public int RefreshAutoFill()
     {
         if (Read<bool>(AutoFillSuppressedKey)) return 0;
@@ -146,8 +140,7 @@ public sealed class PokeparkService(IBankService bank, ISaveSessionService saves
         var fresh = available.Where(p => !previous.Any(old => old.Identity == p.Identity)).ToArray();
         if (fresh.Length >= Math.Min(settings.Count, MaximumResidents))
             available = fresh;
-        // Automatic filling is independent from the old manual-selection
-        // list. In combined mode, guarantee representation from both Save and
+        // In combined mode, guarantee representation from both Save and
         // Bank whenever both are available and the requested count allows it.
         var roster = settings.Source == PokeparkSource.Both
             ? ParkSelection.SelectBalanced(available, p => p.Identity,
@@ -183,25 +176,21 @@ public sealed class PokeparkService(IBankService bank, ISaveSessionService saves
         if (LoadRoster().Count == 0) Write(InitializedKey, false);
     }
 
-    public IReadOnlyList<ParkPokemon> GetSelectableCandidates() => GetCandidates()
-        .Concat(LoadRoster()).DistinctBy(p => p.Id).ToArray();
-
     /// <summary>Persisted visual snapshots survive save switches and source deletion.</summary>
     public IReadOnlyList<ParkPokemon> LoadRoster()
     {
         var roster = Read<ParkPokemon[]>(RosterKey) ?? [];
         if (!Read<bool>(InitializedKey))
         {
-            // Upgrade existing explicitly selected visitors before the old random sample.
+            // A park saved by an older version: the visitors picked by hand come before a random sample.
             var settings = Settings;
             var selected = (Read<ParkPokemon[]>(ResidentsKey) ?? [])
                 .Where(p => settings.SelectedIds.Contains(p.Id)).ToArray();
             if (!settings.Random && selected.Length > 0) roster = selected;
         }
 
-        // Auto-fill used to name un-nicknamed residents "Pokémon #25". Heal persisted
-        // rosters to the species name so every surface (journal, park, speech bubbles)
-        // shows the real name without a re-invite.
+        // Rosters saved by older versions name some residents "Pokémon #25": they get the
+        // species' name.
         var healed = false;
         // Residents saved before identities were kept get theirs when their source can be read,
         // and a Pokémon that ended up in the park twice (once auto-filled, once invited) stays once.
@@ -219,13 +208,11 @@ public sealed class PokeparkService(IBankService bank, ISaveSessionService saves
         return unique;
     }
 
-    /// <summary>Matches exactly the old fallback pattern "Pokémon #N" (and its ASCII
+    /// <summary>Matches exactly the fallback name of older versions, "Pokémon #N" (and its ASCII
     /// spelling), never a real nickname the user could have typed.</summary>
     private static bool IsLegacyFallbackName(string name, int species) =>
         name.Equals($"Pokémon #{species}", StringComparison.OrdinalIgnoreCase) ||
         name.Equals($"Pokemon #{species}", StringComparison.OrdinalIgnoreCase);
-
-    public IReadOnlyList<ParkPokemon> GetLastRoster() => LoadRoster();
 
     /// <summary>What a send to the park did: who moved in, and the one sentence that says it.</summary>
     /// <param name="Arrival">Who moved in; null when nobody did.</param>
@@ -253,7 +240,7 @@ public sealed class PokeparkService(IBankService bank, ISaveSessionService saves
         var session = saves.CurrentSession;
         var document = saves.Current?.Document;
         if (session is null || document is null) return new([], null, "Open a save to send a Pokémon to the Poképark.");
-        var documentId = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(document.DocumentId)))[..16];
+        var documentId = ParkIds.DocumentKey(document.DocumentId);
         var trainer = session.GetTrainer().Name;
         var eggs = PKForge.Engine.ParkSourceReader.Eggs(session);
         return AddVisitors(slots, eggs.Contains, at =>
@@ -288,9 +275,10 @@ public sealed class PokeparkService(IBankService bank, ISaveSessionService saves
                 met = PKForge.Engine.EntityBytes.Parse(entry, bank.GetData(id))?.MetDate;
             else if (parts is ["save", var document, var boxText, var slotText, ..] && saves.CurrentSession is { } session &&
                      saves.Current?.Document is { } open &&
-                     Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(open.DocumentId)))[..16] == document &&
+                     ParkIds.DocumentKey(open.DocumentId) == document &&
                      int.TryParse(boxText, out var box) && int.TryParse(slotText, out var slot) &&
-                     session.GetMetInfo(box, slot) is { SupportsMetDate: true } info &&
+                     Standing(session, mon, box, slot) is { } at &&
+                     session.GetMetInfo(at.Box, at.Slot) is { SupportsMetDate: true } info &&
                      DateOnly.TryParse(info.MetDate, System.Globalization.CultureInfo.InvariantCulture, out var parsed))
                 met = parsed;
         }
@@ -318,9 +306,10 @@ public sealed class PokeparkService(IBankService bank, ISaveSessionService saves
                 nature = PKForge.Engine.EntityBytes.Parse(entry, bank.GetData(id)) is { } pk ? (int)pk.Nature : null;
             else if (parts is ["save", var document, var boxText, var slotText, ..] && saves.CurrentSession is { } session &&
                      saves.Current?.Document is { } open &&
-                     Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(open.DocumentId)))[..16] == document &&
+                     ParkIds.DocumentKey(open.DocumentId) == document &&
                      int.TryParse(boxText, out var box) && int.TryParse(slotText, out var slot) &&
-                     session.ReadEntity(box, slot) is { } detail && detail.Species == mon.Species)
+                     Standing(session, mon, box, slot) is { } at &&
+                     session.ReadEntity(at.Box, at.Slot) is { } detail && detail.Species == mon.Species)
                 nature = detail.Nature;
         }
         catch (Exception ex) when (Unreadable(ex))
@@ -344,12 +333,13 @@ public sealed class PokeparkService(IBankService bank, ISaveSessionService saves
                 return new(bank.GetData(id), entry.Info.Format, id, entry.Box, entry.Slot, entry.Info.SourceName);
             if (parts is ["save", var document, var boxText, var slotText, ..] && saves.CurrentSession is { } session &&
                 saves.Current?.Document is { } open &&
-                Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(open.DocumentId)))[..16] == document &&
+                ParkIds.DocumentKey(open.DocumentId) == document &&
                 int.TryParse(boxText, out var box) && int.TryParse(slotText, out var slot) &&
-                session.ReadEntity(box, slot) is { } detail && detail.Species == mon.Species)
+                Standing(session, mon, box, slot) is { } at &&
+                session.ReadEntity(at.Box, at.Slot) is { } detail && detail.Species == mon.Species)
             {
-                var export = session.ExportSlot(box, slot);
-                return new(export.Data, export.Format, null, box, slot, open.DisplayName);
+                var export = session.ExportSlot(at.Box, at.Slot);
+                return new(export.Data, export.Format, null, at.Box, at.Slot, open.DisplayName);
             }
         }
         catch (Exception ex) when (Unreadable(ex))
@@ -357,6 +347,40 @@ public sealed class PokeparkService(IBankService bank, ISaveSessionService saves
             // Unreadable: the park keeps it as it is.
         }
         return null;
+    }
+
+    /// <summary>
+    /// Where a resident stands in the open save: where it was sent from, or in Let's Go, whose boxes
+    /// close up behind everyone who leaves, wherever it is now. Null when it is not there any more.
+    /// </summary>
+    private static SlotRef? Standing(ISaveEngineSession session, ParkPokemon mon, int box, int slot)
+    {
+        if (session.Storage != StorageShape.OneList || mon.Soul.Length == 0) return new(box, slot);
+        bool Is(int box, int slot) => PKForge.Engine.ParkSourceReader.Soul(session, box, slot) == mon.Soul;
+        if (Is(box, slot)) return new(box, slot);
+        return session.Snapshot.Slots.Once().Where(s => s.Species == mon.Species).Select(s => new SlotRef(s.Box, s.Slot))
+            .Where(at => Is(at.Box, at.Slot)).Select(at => (SlotRef?)at).FirstOrDefault();
+    }
+
+    /// <summary>The Poképark resident that came from this slot of the open save, if it is still the same Pokémon.</summary>
+    public string? VisitorAt(int box, int slot)
+    {
+        if (saves.CurrentSession is not { } session || saves.Current?.Document is not { } open) return null;
+        var save = $"save:{ParkIds.DocumentKey(open.DocumentId)}:";
+        var place = $"{save}{box}:{slot}";
+        try
+        {
+            var detail = session.ReadEntity(box, slot);
+            if (detail.IsEmpty) return null;
+            var soul = session.Storage == StorageShape.OneList ? PKForge.Engine.ParkSourceReader.Soul(session, box, slot) : "";
+            return LoadRoster().FirstOrDefault(p => p.Species == detail.Species && (soul.Length > 0 && p.Soul.Length > 0
+                ? p.Soul == soul && p.Id.StartsWith(save, StringComparison.Ordinal)
+                : p.Id == place || p.Id.StartsWith(place + ":", StringComparison.Ordinal)))?.Id;
+        }
+        catch (Exception ex) when (Unreadable(ex))
+        {
+            return null;
+        }
     }
 
     public bool RemoveVisitor(string id)

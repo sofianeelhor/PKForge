@@ -36,7 +36,7 @@ public sealed class EntitySessionTests
         var engine = new SaveEngine();
 
         using var session = engine.OpenEntitySession(bytes, "test");
-        Assert.NotNull(session); // must not silently fail - this is the bank "Edit" bug
+        Assert.NotNull(session); // the Bank's Edit needs one
 
         var before = session!.ReadEntity(0, 0);
         Assert.False(before.IsEmpty);

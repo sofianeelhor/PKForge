@@ -1,7 +1,5 @@
 using PKForge.App.Services;
-using PKForge.App.Theme;
 using PKForge.Domain;
-using PKForge.Chrome;
 using SkiaSharp;
 using SkiaSharp.Views.Maui;
 using SkiaSharp.Views.Maui.Controls;
@@ -9,20 +7,15 @@ using SkiaSharp.Views.Maui.Controls;
 namespace PKForge.App.Views;
 
 /// <summary>
-/// Whole-bank search: one overlay above the vault. Free text (species name or nickname) plus
-/// the collector's filters - shiny, generation, source game, type, legendary/mythical, eggs,
-/// level range, gender, held item and default names - narrow every entry at once; twelve sort keys, each
-/// either way round, reorder it; START hands the results back as the bank's marks; the
-/// result grid reuses the box-slot renderer so a hit looks exactly like its slot does in the
-/// bank. The predicates and comparators are <see cref="BankFilter"/>/<see cref="BankSorting"/>,
-/// the same vault logic the organizer sorts with. A/tap jumps the bank view to the mon's box
-/// and slot.
+/// Whole-bank search, in the Bank's own page: the title is the search field, the box fills with
+/// what answers, a page of thirty at a time, and the boxes that hold some keep their colour. X
+/// opens the filters in the Pokémon's file; + hands the results back as the bank's marks; A goes
+/// to the Pokémon in its box. The predicates and comparators are
+/// <see cref="BankFilter"/>/<see cref="BankSorting"/>, the same vault logic the organizer sorts with.
 /// </summary>
-public sealed class BankSearchPage : IPadPagingHandler
+public sealed partial class BankSearchPage : IPadPagingHandler, IPadRightStickHandler
 {
-    private const int Columns = BoxGridRenderer.Columns;
-    private const int Rows = BoxGridRenderer.Rows;
-    private const int PageSize = Columns * Rows;
+    private const int Page = IBankService.SlotsPerBox, Columns = 6;
     private const int MaxLevel = 100;
 
     /// <summary>Display names indexed by canonical <see cref="ParkType"/> id (1-18), so the
@@ -45,28 +38,45 @@ public sealed class BankSearchPage : IPadPagingHandler
     private readonly List<BankEntry> _all;
     private readonly List<BankEntry> _view = [];
     private readonly SKCanvasView _canvas;
-    private readonly Entry _text;
-    private readonly Label _count;
-    private readonly Label _cursorInfo;
-    private readonly HorizontalStackLayout _chips;
-
+    private readonly FrameInvalidator _frame;
+    private readonly BankChip _chip;
+    private readonly int _home, _items;
+    private readonly Action<MonSummary?, BankEntry>? _below;
+    private readonly IDispatcherTimer? _motion;
+    private readonly FingerTracker _finger;
+    private readonly BoxSlider _slide;
+    // What this touch does: it caught a page still sliding, or it pulls one, along its foot or its side.
+    private bool _caught, _pulling;
+    private bool _cried;
+    private IReadOnlyList<ChipBox> _boxes = [];
+    private BankScene? _scene;
+    private ChipMenu? _menu;
+    private MonSummary? _summary;
+    private int _tab;
+    private Guid _cryFor;
+    private long _crySince;
+    private (Guid Id, float Width, (List<string> Lines, string Version) Lines)? _dex;
+    private readonly IBankService _bank;
+    private Guid? _summaryFor;
+    private CancellationTokenSource? _summaryCancel;
     private BankFilter _filter = BankFilter.None;
     private BankSortOrder _sort = BankSortOrder.DexNumber;
     private bool _reverse;
-    private int _page;
-    private int _cursor;
-
+    private int _index; // the cursor's result
     /// <param name="markAll">When given, START (and the MARK chip) hands every current result back
     /// to the bank as its organizer selection - "select all filtered".</param>
+    /// <param name="hall">Opens another of the Bank's halls (1 items, 2 living dex) once the search is closed.</param>
     public static Task ShowAsync(Grid host, IBankService bank, IGameDataService data, ISpriteService sprites,
-        Action<BankEntry> jump, Action<IReadOnlyList<BankEntry>>? markAll = null) =>
-        new BankSearchPage(host, bank, data, sprites, jump, markAll)._result.Task;
+        Action<BankEntry> jump, Action<IReadOnlyList<BankEntry>>? markAll = null, int home = 0, int items = 0, Action<MonSummary?, BankEntry>? below = null, Action<int>? hall = null) =>
+        new BankSearchPage(host, bank, data, sprites, jump, markAll, home, items, below) { _hall = hall }._result.Task;
 
     private BankSearchPage(Grid host, IBankService bank, IGameDataService data, ISpriteService sprites,
-        Action<BankEntry> jump, Action<IReadOnlyList<BankEntry>>? markAll)
+        Action<BankEntry> jump, Action<IReadOnlyList<BankEntry>>? markAll, int home, int items, Action<MonSummary?, BankEntry>? below)
     {
         _markAll = markAll;
+        (_home, _items, _below) = (home, items, below);
         _host = host;
+        _bank = bank;
         _data = data;
         _sprites = sprites;
         _facts = new BankFacts(bank, data);
@@ -74,99 +84,43 @@ public sealed class BankSearchPage : IPadPagingHandler
         _router = IPlatformApplication.Current?.Services.GetService<GamepadRouter>();
         _all = [.. bank.GetAll()]; // the vault is an in-memory index; the snapshot is the scan
 
-        var title = new Label { Text = "Bank search", TextColor = UiTokens.Ink0, FontFamily = DsChrome.PixelFont, FontSize = 15 };
-        _count = new Label
-        {
-            TextColor = UiTokens.Ink1,
-            FontFamily = DsChrome.PixelFont,
-            FontSize = UiTokens.TextBody,
-            HorizontalTextAlignment = TextAlignment.End,
-            HorizontalOptions = LayoutOptions.End,
-        };
-        _cursorInfo = new Label { TextColor = UiTokens.Ink1, FontFamily = DsChrome.PixelFont, FontSize = UiTokens.TextBody };
-
-        _text = new Entry
-        {
-            Placeholder = "Name or nickname…",
-            PlaceholderColor = UiTokens.Ink1,
-            TextColor = UiTokens.Ink0,
-            BackgroundColor = UiTokens.ShellPress,
-            FontFamily = DsChrome.PixelFont,
-            FontSize = UiTokens.TextBody,
-            HeightRequest = 36,
-            // Names are proper nouns: no red squiggles, no autocorrect.
-            IsSpellCheckEnabled = false,
-            IsTextPredictionEnabled = false,
-            ClearButtonVisibility = ClearButtonVisibility.WhileEditing,
-        };
-        _text.TextChanged += (_, args) =>
-        {
-            SetFilter(_filter with { Query = args.NewTextValue ?? "" });
-        };
-
-        _chips = new HorizontalStackLayout { Spacing = 5 };
-
-        _canvas = new SKCanvasView { EnableTouchEvents = true, VerticalOptions = LayoutOptions.Fill };
+        _canvas = new SKCanvasView { EnableTouchEvents = true };
+        _frame = new FrameInvalidator(_canvas);
+        _chip = new BankChip(sprites, _frame.Request) { Pressed = PressedNow };
+        _finger = new FingerTracker(_canvas.InvalidateSurface);
+        _slide = new BoxSlider(_canvas.InvalidateSurface);
         _canvas.PaintSurface += PaintGuard.Wrap("BankSearchPage.Paint", Paint);
-        _canvas.Touch += Touch;
-
-        View hints = Kit.WindowHints(
-            ("A", "Jump", () => OnPadButton(PadButton.A)),
-            ("B", "Done", () => Close()),
-            ("LR", "Page", () => OnPadButton(PadButton.R)),
-            ("X", "Filter", () => _ = ShowFilterMenuAsync()),
-            ("Y", "Shiny", ToggleShinyOnly),
-            ("+", "Mark all", MarkAllResults));
-
-        var content = new Grid
-        {
-            RowSpacing = 6,
-            // title+count / search field / filter chips / GRID (the only elastic row) / cursor line / hints.
-            RowDefinitions =
-            [
-                new(GridLength.Auto), new(GridLength.Auto), new(GridLength.Auto),
-                new(GridLength.Star), new(GridLength.Auto), new(GridLength.Auto),
-            ],
-            Children =
-            {
-                new Grid
-                {
-                    ColumnDefinitions = [new(GridLength.Star), new(GridLength.Star)],
-                    Children = { title, _count },
-                },
-                _text,
-                _chips,
-                _canvas,
-                _cursorInfo,
-                hints,
-            },
-        };
-        Grid.SetRow(_text, 1);
-        Grid.SetRow(_chips, 2);
-        Grid.SetRow(_canvas, 3);
-        Grid.SetRow(_cursorInfo, 4);
-        Grid.SetRow(hints, 5);
-
-        var window = Kit.DevicePanel(content, padding: 10);
-        window.Margin = new Thickness(24, 12);
-        var scrim = new BoxView { Color = UiTokens.Scrim };
-        var scrimTap = new TapGestureRecognizer();
-        scrimTap.Tapped += (_, _) => Close();
-        scrim.GestureRecognizers.Add(scrimTap);
-        _overlay = new Grid { Children = { scrim, window } };
+        _canvas.Touch += TouchGuard.Wrap("BankSearchPage.Touch", Touch);
+        _overlay = new Grid { Children = { _canvas } };
         _host.Add(_overlay);
         Grid.SetRowSpan(_overlay, Math.Max(1, _host.RowDefinitions.Count));
         Grid.SetColumnSpan(_overlay, Math.Max(1, _host.ColumnDefinitions.Count));
-        Kit.AnimateIn(window);
+        StatusToast.RaiseIn(_host);
 
+        TouchMode.Changed += OnStyleChanged;
         RefreshView();
         _router?.Push(this);
+        if (Application.Current?.Dispatcher is { } dispatcher)
+        {
+            _motion = dispatcher.CreateTimer();
+            _motion.Interval = TimeSpan.FromMilliseconds(110);
+            _motion.Tick += (_, _) =>
+            {
+                // Under a menu or a window nothing here moves: its own lists get the time.
+                if (_router?.IsTop(this) == false) return;
+                var crying = Cry() is not null;
+                if (!crying && _motion.Interval.TotalMilliseconds < 110) _motion.Interval = TimeSpan.FromMilliseconds(110);
+                if (!crying && !MotionSetting.Decorative) _motion.Stop();
+                if (crying || _cried || Breathes || !MotionSetting.Decorative) _canvas.InvalidateSurface();
+                _cried = crying;
+            };
+            if (MotionSetting.Decorative) _motion.Start();
+        }
     }
 
     // ── Filtering and sorting ──────────────────────────────────────────────────
 
     private int Count => _view.Count;
-    private int PageCount => Math.Max(1, (Count + PageSize - 1) / PageSize);
     private BankEntry EntryAt(int absolute) => _view[absolute];
 
     private string SpeciesName(int species) => _facts.SpeciesName(species);
@@ -180,8 +134,7 @@ public sealed class BankSearchPage : IPadPagingHandler
     private void SetFilter(BankFilter filter)
     {
         _filter = filter;
-        _page = 0;
-        _cursor = 0;
+        _index = 0;
         RefreshView();
     }
 
@@ -192,37 +145,16 @@ public sealed class BankSearchPage : IPadPagingHandler
     {
         _view.Clear();
         _view.AddRange(BankSorting.Order(_all.Where(e => _filter.Matches(e, _facts)), _sort, _facts, _reverse));
-        _page = Math.Clamp(_page, 0, PageCount - 1);
-        _cursor = Math.Clamp(_cursor, 0, Math.Max(0, Count - 1));
-        RefreshChrome();
-        RefreshCursorInfo();
-        WarmVisible();
-        _canvas.InvalidateSurface();
-    }
-
-    private void RefreshChrome()
-    {
-        _count.Text = $"{Count} of {_all.Count}";
-        _chips.Children.Clear();
-        AddChip("Shiny", active: _filter.ShinyOnly, ToggleShinyOnly);
-        AddChip($"Filters · {_filter.ActiveCount}", active: _filter.ActiveCount > 0, () => _ = ShowFilterMenuAsync());
-        AddChip($"Gen: {(_filter.Generation is { } gen ? Roman(gen) : "All")}", active: _filter.Generation is not null,
-            () => _ = PickGenerationAsync());
-        AddChip($"Source: {_filter.SourceName ?? "All"}", active: _filter.SourceName is not null, () => _ = PickSourceAsync());
-        AddChip($"Item: {HeldItemLabel()}", active: _filter.HoldsItemOnly || _filter.HeldItemId is not null,
-            () => _ = PickHeldItemAsync());
-        AddChip($"Sort: {SortLabel(_sort)}{(_reverse ? " ↓" : "")}", active: IsSorted, () => _ = ShowSortMenuAsync());
-        if (_markAll is not null && Count > 0)
-            AddChip($"Mark {Count}", active: false, MarkAllResults);
-        if (_filter.IsActive || IsSorted)
-            AddChip("Reset", active: true, ResetFilters);
+        _index = Math.Clamp(_index, 0, Math.Max(0, Count - 1));
+        StandStill();
+        RequestSummary();
+        Repaint();
     }
 
     private bool IsSorted => _sort != BankSortOrder.DexNumber || _reverse;
 
     private void ResetFilters()
     {
-        _text.Text = "";
         _sort = BankSortOrder.DexNumber;
         _reverse = false;
         SetFilter(BankFilter.None);
@@ -230,111 +162,83 @@ public sealed class BankSearchPage : IPadPagingHandler
 
     private void ToggleShinyOnly()
     {
-        var shiny = !_filter.ShinyOnly;
-        _filter = _filter with { ShinyOnly = shiny };
-        _text.Text = _text.Text; // keep the field's text; only the filter changed
-        _page = 0;
-        _cursor = 0;
-        RefreshView();
-    }
-
-    /// <summary>A filter toggle: the tab look - active filters cobalt with the pale rim.</summary>
-    private void AddChip(string label, bool active, Action onTap)
-    {
-        // A segment in the menu-button language: active = cobalt with the pale rim.
-        var chip = Kit.Tab(label, active);
-        chip.Padding = new Thickness(10, 3);
-        var tap = new TapGestureRecognizer();
-        tap.Tapped += (_, _) => onTap();
-        chip.GestureRecognizers.Add(tap);
-        _chips.Children.Add(chip);
+        SetFilter(_filter with { ShinyOnly = !_filter.ShinyOnly });
     }
 
     // ── The collector's filters ────────────────────────────────────────────────
 
     /// <summary>
-    /// X: one menu over every collector filter, each line showing its current setting. Picking
-    /// one sets it and re-opens the menu (the chip-flow pattern), so a whole search is built
-    /// without leaving the pad.
+    /// X: every filter at once in the Pokémon's file, each with its setting. A changes one and the
+    /// box fills again behind it; B goes back to the results.
     /// </summary>
     private async Task ShowFilterMenuAsync()
     {
+        var (column, row) = (0, 0);
+        MenuSounds.Play(MenuSound.Open);
         while (true)
         {
-            var choice = await PadMenu.ShowAsync(_host, $"Bank filters · {Count} match",
-                null,
-                new PadOption($"Shiny only: {OnOff(_filter.ShinyOnly)}", IconPath: "shiny"),
-                new PadOption($"Generation: {(_filter.Generation is { } gen ? Roman(gen) : "All")}", IconPath: "generation",
-                    Detail: "Of its data, not where it was caught."),
-                new PadOption($"Source game: {_filter.SourceName ?? "ALL"}", IconPath: "game"),
-                new PadOption($"Type: {(_filter.TypeId is { } type ? TypeNames[type] : "All")}", IconPath: "type"),
-                new PadOption($"Rarity: {_filter.Rarity switch
-                {
-                    BankRarity.Legendary => "Legendary",
-                    BankRarity.Mythical => "Mythical",
-                    BankRarity.LegendaryOrMythical => "Legendary or mythical",
-                    _ => "ALL",
-                }}", IconPath: "rarity"),
-                new PadOption($"Eggs: {OnOff(_filter.EggOnly)}", IconPath: "egg"),
-                new PadOption($"Gender: {GenderName(_filter.Gender)}", IconPath: "gender"),
-                new PadOption($"Held item: {HeldItemLabel()}", IconPath: "item"),
-                new PadOption($"Default names only: {OnOff(_filter.DefaultNamedOnly)}", IconPath: "rename",
-                    Detail: "Hides nicknamed Pokémon."),
-                new PadOption($"Lowest level: {_filter.LevelMin?.ToString() ?? "ANY"}", IconPath: "level"),
-                new PadOption($"Highest level: {_filter.LevelMax?.ToString() ?? "ANY"}", IconPath: "level"),
-                new PadOption("Reset all filters", IconPath: "restore"),
-                new PadOption("Done", IconPath: "confirm"));
-
-            switch (choice)
-            {
-                case null or "Done":
-                    RefreshView();
-                    return;
-                case "Reset all filters":
-                    _text.Text = "";
-                    _filter = BankFilter.None;
-                    break;
-                case var _ when choice.StartsWith("Shiny only:", StringComparison.Ordinal):
-                    _filter = _filter with { ShinyOnly = !_filter.ShinyOnly };
-                    break;
-                case var _ when choice.StartsWith("Eggs:", StringComparison.Ordinal):
-                    _filter = _filter with { EggOnly = !_filter.EggOnly };
-                    break;
-                case var _ when choice.StartsWith("Default names only:", StringComparison.Ordinal):
-                    _filter = _filter with { DefaultNamedOnly = !_filter.DefaultNamedOnly };
-                    break;
-                case var _ when choice.StartsWith("Generation:", StringComparison.Ordinal):
-                    if (!await PickGenerationAsync()) continue;
-                    break;
-                case var _ when choice.StartsWith("Source game:", StringComparison.Ordinal):
-                    if (!await PickSourceAsync()) continue;
-                    break;
-                case var _ when choice.StartsWith("Type:", StringComparison.Ordinal):
-                    if (!await PickTypeAsync()) continue;
-                    break;
-                case var _ when choice.StartsWith("Held item:", StringComparison.Ordinal):
-                    if (!await PickHeldItemAsync(reopen: false)) continue;
-                    break;
-                case var _ when choice.StartsWith("Gender:", StringComparison.Ordinal):
-                    if (!await PickGenderAsync()) continue;
-                    break;
-                case var _ when choice.StartsWith("Rarity:", StringComparison.Ordinal):
-                    if (!await PickRarityAsync()) continue;
-                    break;
-                case var _ when choice.StartsWith("Lowest level:", StringComparison.Ordinal):
-                    if (!await PickLevelAsync(lowest: true)) continue;
-                    break;
-                case var _ when choice.StartsWith("Highest level:", StringComparison.Ordinal):
-                    if (!await PickLevelAsync(lowest: false)) continue;
-                    break;
-            }
-            _page = 0;
-            _cursor = 0;
+            static string Yes(bool value) => value ? "On" : "Off";
+            var menu = _menu = new ChipMenu(
+            [
+                new("", [new("name", "Name", _filter.Query.Length > 0 ? _filter.Query : "Any"), new("shiny", "Shiny", Yes(_filter.ShinyOnly)),
+                    new("gen", "Gen", _filter.Generation?.ToString() ?? "All", "Of its data, not where it was caught."), new("game", "Game", Short(_filter.SourceName) ?? "All", _filter.SourceName)]),
+                new("", [new("type", "Type", _filter.TypeId is { } type ? TypeNames[type] : "All"), new("rarity", "Rarity", _filter.Rarity switch
+                    {
+                        BankRarity.Legendary => "Legend", BankRarity.Mythical => "Myth", BankRarity.LegendaryOrMythical => "Both", _ => "All",
+                    }, "Legendary, mythical or both."),
+                    new("eggs", "Eggs", Yes(_filter.EggOnly)), new("gender", "Gender", _filter.Gender switch { 0 => "Male", 1 => "Female", 2 => "None", _ => "All" })]),
+                new("", [new("item", "Item", _filter.HoldsItemOnly && _filter.HeldItemId is null ? "Any" : HeldItemLabel()), new("named", "Unnamed", Yes(_filter.DefaultNamedOnly), "Hides nicknamed Pokémon."),
+                    new("from", "From Lv.", _filter.LevelMin?.ToString() ?? "1"), new("to", "To Lv.", _filter.LevelMax?.ToString() ?? "100")]),
+                new("", [new("sort", "Sort", SortLabel(_sort), _reverse ? "Reversed." : null), new("reset", "Reset all")]),
+            ], column, row) { RowHeight = 28, Verbs = item => item.Id == "reset" ? "Reset" : "Change" };
+            Repaint();
+            var choice = await menu.Chosen;
+            (column, row) = (menu.Column, menu.Row);
+            if (choice is null) break;
+            if (!await ChangeAsync(choice.Id)) continue;
+            _index = 0;
             RefreshView();
         }
+        _menu = null;
+        MenuSounds.Closed(this);
+        Repaint();
     }
 
-    private static string OnOff(bool value) => value ? "ON" : "OFF";
+    /// <summary>Changes one of the filters; false when it stays as it was.</summary>
+    private async Task<bool> ChangeAsync(string id)
+    {
+        var changed = true;
+        switch (id)
+        {
+            case "name": changed = await AskNameAsync(); break;
+            case "shiny": _filter = _filter with { ShinyOnly = !_filter.ShinyOnly }; break;
+            case "eggs": _filter = _filter with { EggOnly = !_filter.EggOnly }; break;
+            case "named": _filter = _filter with { DefaultNamedOnly = !_filter.DefaultNamedOnly }; break;
+            case "gen": changed = await PickGenerationAsync(); break;
+            case "game": changed = await PickSourceAsync(); break;
+            case "type": changed = await PickTypeAsync(); break;
+            case "rarity": changed = await PickRarityAsync(); break;
+            case "gender": changed = await PickGenderAsync(); break;
+            case "item": changed = await PickHeldItemAsync(); break;
+            case "from": changed = await PickLevelAsync(lowest: true); break;
+            case "to": changed = await PickLevelAsync(lowest: false); break;
+            case "sort": changed = await PickOrderAsync(); break;
+            case "reset": ResetFilters(); break;
+        }
+        return changed;
+    }
+
+    /// <summary>A game's name without "Pokémon", which every one starts with.</summary>
+    private static string? Short(string? game) => game?.Replace("Pokémon ", "", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>What the title's field holds: a species or a nickname, or part of one.</summary>
+    private async Task<bool> AskNameAsync()
+    {
+        var name = await TextPopup.ShowLineAsync(_host, "Search the Bank", "A species or a nickname.", _filter.Query, confirm: "Search");
+        if (name is null) return false;
+        _filter = _filter with { Query = name.Trim() };
+        return true;
+    }
 
     /// <summary>Returns false when the picker was dismissed (leave the filter alone).</summary>
     private async Task<bool> PickGenerationAsync()
@@ -415,7 +319,7 @@ public sealed class BankSearchPage : IPadPagingHandler
     /// listing only items some banked Pokémon actually holds, with how many hold it - so the
     /// lost Exp. Share is one pick away. Reads old entries' bytes once (then backfills them).
     /// </summary>
-    private async Task<bool> PickHeldItemAsync(bool reopen = true)
+    private async Task<bool> PickHeldItemAsync()
     {
         var tally = HeldItemSearch.Tally(_all.Select(_facts.HeldItem));
         var holders = tally.Sum(t => t.Count);
@@ -440,22 +344,8 @@ public sealed class BankSearchPage : IPadPagingHandler
             -1 => _filter with { HoldsItemOnly = true, HeldItemId = null },
             _ => _filter with { HoldsItemOnly = true, HeldItemId = pick.Id },
         };
-        if (reopen)
-        {
-            _page = 0;
-            _cursor = 0;
-            RefreshView();
-        }
         return true;
     }
-
-    private static string GenderName(int? gender) => gender switch
-    {
-        0 => "MALE",
-        1 => "Female",
-        2 => "Genderless",
-        _ => "ANY",
-    };
 
     private async Task<bool> PickGenderAsync()
     {
@@ -482,14 +372,12 @@ public sealed class BankSearchPage : IPadPagingHandler
         return true;
     }
 
-    private async Task ShowSortMenuAsync()
+    private async Task<bool> PickOrderAsync()
     {
         var picked = await PickSortAsync(_host, "Sort the results", null);
-        if (picked is null) return;
+        if (picked is null) return false;
         (_sort, _reverse, _) = picked.Value;
-        _page = 0;
-        _cursor = 0;
-        RefreshView();
+        return true;
     }
 
     /// <summary>The vault's sort keys, in the order the pickers offer them, each with the words
@@ -543,109 +431,195 @@ public sealed class BankSearchPage : IPadPagingHandler
         BankSortOrder.Rarity => "Rarity",
         BankSortOrder.Gender => "Gender",
         BankSortOrder.Ball => "Ball",
-        _ => "Dex #",
+        _ => "No.",
     };
 
-    // ── The result grid: the bank's own slot language ─────────────────────────
+    // ── The page ─────────────────────────────────────────────────────────────
 
-    private void RefreshCursorInfo()
+    private BankEntry? Current => Count == 0 ? null : EntryAt(Math.Min(Count - 1, _index));
+
+    /// <summary>
+    /// Decodes the cursor's Pokémon for the summary (debounced, latest wins), like the Bank's
+    /// inspector: first without its legality, then with its verdict.
+    /// </summary>
+    private void RequestSummary()
     {
-        if (Count == 0)
+        var entry = Current;
+        if (entry?.Id == _summaryFor && entry is not null) return;
+        _summaryCancel?.Cancel();
+        _summaryFor = entry?.Id;
+        _summary = null;
+        Repaint();
+        if (entry is null) return;
+        var services = IPlatformApplication.Current?.Services;
+        if (services?.GetService<ISaveEngine>() is not { } engine || services.GetService<IMonSummaryService>() is not { } summaries) return;
+        var cancel = _summaryCancel = new CancellationTokenSource();
+        void Show(MonSummary? summary) => MainThread.BeginInvokeOnMainThread(() =>
         {
-            _cursorInfo.Text = _all.Count == 0 ? "THE BANK IS EMPTY" : "NO POKéMON MATCH";
-            return;
-        }
-        var entry = EntryAt(_page * PageSize + _cursor);
-        var name = SpeciesName(entry.Info.Species);
-        var nickname = string.Equals(entry.Info.Nickname, name, StringComparison.OrdinalIgnoreCase)
-            ? ""
-            : $" “{entry.Info.Nickname}”";
-        _cursorInfo.Text =
-            $"#{entry.Info.Species:000} {name}{nickname} · Box {entry.Box + 1:00} slot {entry.Slot + 1:00} · Gen {entry.Info.Generation} · {entry.Info.SourceName}"
-            + (_facts.HeldItem(entry) is not 0 and var item ? $" · holds {HeldItemSearch.NameOf(_data.ItemNames, item)}" : "");
+            if (cancel.IsCancellationRequested || _summaryFor != entry.Id) return;
+            _summary = summary;
+            _below?.Invoke(summary, entry);
+            Repaint();
+        });
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(40, cancel.Token);
+                var quick = await SummaryLoaders.FromBank(_bank, engine, summaries, entry, analyzeLegality: false);
+                if (cancel.IsCancellationRequested) return;
+                var settled = quick?.Legal is not null;
+                Show(quick);
+                if (quick is null || settled) return;
+                var full = await SummaryLoaders.FromBank(_bank, engine, summaries, entry, analyzeLegality: true);
+                if (cancel.IsCancellationRequested) return;
+                Show(full ?? quick);
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            catch (Exception)
+            {
+                // Unreadable entry: the card keeps the facts the index already has.
+            }
+        });
     }
 
-    /// <summary>Loads the whole visible page at once so cells fill in one pass.</summary>
-    private void WarmVisible()
+    private void Repaint()
     {
-        for (var index = 0; index < PageSize; index++)
-        {
-            var absolute = _page * PageSize + index;
-            if (absolute >= Count) break;
-            var entry = EntryAt(absolute);
-            _sprites.Warm(entry.Info.Look,
-                () => MainThread.BeginInvokeOnMainThread(_canvas.InvalidateSurface));
-        }
+        _scene = null;
+        _canvas.InvalidateSurface();
     }
+
+    /// <summary>Whether the cursor breathes: a finger needs no cursor.</summary>
+    private static bool Breathes => MotionSetting.Decorative && !TouchMode.On;
 
     private void Paint(object? sender, SKPaintSurfaceEventArgs args)
     {
-        var canvas = args.Surface.Canvas;
-        var wallpaper = BoxGridRenderer.WallpaperAt(3);
-        PksmPaint.Wallpaper(canvas, new SKRect(0, 0, args.Info.Width, args.Info.Height), wallpaper);
-        for (var index = 0; index < PageSize; index++)
-        {
-            var rect = BoxGridRenderer.SlotRect(args.Info, index);
-            var absolute = _page * PageSize + index;
-            var exists = absolute < Count;
-            PksmPaint.Slot(canvas, rect, wallpaper, empty: !exists);
-            if (!exists) continue;
-            var entry = EntryAt(absolute);
-
-            var bitmap = _sprites.GetSprite(entry.Info.Look);
-            if (bitmap is not null)
-            {
-                var inset = rect.Width * 0.03f;
-                var box = SKRect.Inflate(rect, -inset, -inset);
-                var scale = Math.Min(box.Width / bitmap.Width, box.Height / bitmap.Height);
-                var w = bitmap.Width * scale;
-                var h = bitmap.Height * scale;
-                var dest = new SKRect(rect.MidX - w / 2, rect.MidY - h / 2, rect.MidX + w / 2, rect.MidY + h / 2);
-                var image = Services.SpriteImages.Of(bitmap);
-                canvas.DrawImage(image, dest, BoxGridRenderer.SpriteSampling);
-            }
-            else
-            {
-                _sprites.Warm(entry.Info.Look,
-                    () => MainThread.BeginInvokeOnMainThread(_canvas.InvalidateSurface));
-            }
-            if (entry.Info.Shiny)
-                BoxGridRenderer.DrawSparkle(canvas, rect.Right - rect.Width * 0.14f, rect.Top + rect.Height * 0.16f,
-                    Math.Min(rect.Width, rect.Height) * 0.09f, BoxGridRenderer.SparklePaint(wallpaper));
-            if (_facts.HeldItem(entry) != 0)
-                BoxGridRenderer.DrawHeldItemBadge(canvas, rect);
-            if (index == _cursor)
-                PksmPaint.Selection(canvas, rect);
-        }
+        if (TouchMode.On) PaintTouch(args.Surface.Canvas, args.Info);
+        else _chip.Paint(args.Surface.Canvas, args.Info, _scene ??= Scene(new ChipPage(args.Info)), Breathes ? (int)(Environment.TickCount64 / 110) : 0, Cry(), Slid());
     }
 
-    // ── Interaction ─────────────────────────────────────────────────────────────
+    private BankScene Scene(ChipPage page)
+    {
+        var first = _index / Page * Page;
+        var held = _view.GroupBy(e => e.Box).ToDictionary(g => g.Key, g => g.Count());
+        var filled = _all.GroupBy(e => e.Box).ToDictionary(g => g.Key, g => g.Count());
+        BankMonCard.Shown? shown = null;
+        var cry = false;
+        string? left = null;
+        if (Current is { } entry)
+        {
+            var width = BankChip.DexWidth(page);
+            if (_dex is not { } known || known.Id != entry.Id || known.Width != width)
+                _dex = (entry.Id, width, BankChip.DexLines(entry.Info.Species, Random.Shared.Next(1000), width));
+            var summary = _summaryFor == entry.Id ? _summary : null;
+            shown = new BankMonCard.Shown(entry, SpeciesName(entry.Info.Species), summary, _dex.Value.Lines, false);
+            cry = summary is not null && CryButton.Shows(entry.Info.Species, entry.Info.Form, entry.Info.Generation, entry.Info.Traits?.Gigantamax == true, summary.IsEgg);
+            left = $"In box {entry.Box + 1:00}, row {entry.Slot / Columns + 1}";
+        }
+        var pages = Pages;
+        // The same list while nothing changed: the page under it is kept as it was painted.
+        ChipBox[] boxes = [.. Enumerable.Range(0, _bank.BoxCount).Select(b => new ChipBox(filled.GetValueOrDefault(b), BankBoxArt.Tone(b), !held.ContainsKey(b)))];
+        if (!boxes.SequenceEqual(_boxes)) _boxes = boxes;
+        return new BankScene
+        {
+            Box = Math.Clamp(_home, 0, _bank.BoxCount - 1), Title = "", Under = "",
+            Boxes = _boxes, Slots = SlotsOf(first / Page), Cursor = _index - first, Marked = [], Hand = [], Landing = [], Lifted = [],
+            Total = _all.Count, Items = _items, Shown = shown, Empty = _all.Count == 0 ? "The Bank is empty." : "No Pokémon match.",
+            Tab = _tab, HasCry = cry, Menu = _menu, Query = new ChipQuery(_filter.Query.Length > 0 ? _filter.Query : "Search", Count),
+            Legs = _filter.ShinyOnly ? LegsAll : LegsShiny, Tool = _menu is not null ? 0 : _filter.ShinyOnly ? 2 : -1,
+            Keys = _menu is { } menu ? [("A", menu.Verb), ("B", "Results")]
+                : pages > 1 ? [("A", "To its box"), ("LR", "Page"), ("B", "Back")] : [("A", "To its box"), ("B", "Back")],
+            Left = pages > 1 ? $"{first / Page + 1} / {pages}   {left}" : left,
+        };
+    }
+
+    private static readonly ChipLeg[] LegsShiny = [new("key:-", "Filters"), new("key:Y", "Mark all"), new("key:X", "Shiny only")];
+    private static readonly ChipLeg[] LegsAll = [.. LegsShiny[..2], new("key:X", "All")];
+
+    private int Pages => (Count + Page - 1) / Page;
+
+    /// <summary>The results of a page, as a box's Pokémon.</summary>
+    private SlotSummary?[] SlotsOf(int page)
+    {
+        var slots = new SlotSummary?[Page];
+        for (var i = 0; i < Page && page * Page + i < Count; i++)
+        {
+            var e = EntryAt(page * Page + i);
+            slots[i] = new SlotSummary(e.Box, i, e.Info.Species, e.Info.Nickname, e.Info.Shiny, true, e.Info.Form, HeldItem: _facts.HeldItem(e), Traits: e.Info.Traits ?? default);
+        }
+        return slots;
+    }
+
+    // ── Interaction ───────────────────────────────────────────────────────────
 
     private void MoveCursor(int dx, int dy)
     {
         if (Count == 0) return;
-        var col = _cursor % Columns;
-        var row = _cursor / Columns;
-        col = Math.Clamp(col + dx, 0, Columns - 1);
-        row = Math.Clamp(row + dy, 0, Rows - 1);
-        _cursor = Math.Clamp(row * Columns + col, 0, Count - 1);
-        RefreshCursorInfo();
-        _canvas.InvalidateSurface();
+        StandStill();
+        var to = _index + dx + dy * Columns;
+        // Off a page's side is the next page's: a search is one long box.
+        if (dy != 0 && (to < 0 || to >= Count)) to = dy < 0 ? _index : Math.Min(Count - 1, _index / Columns == (Count - 1) / Columns ? _index : to);
+        _index = Math.Clamp(to, 0, Count - 1);
+        RequestSummary();
+        Repaint();
     }
 
-    private void Page(int delta)
+    private void TurnPage(int delta)
     {
-        if (PageCount <= 1) return;
-        _page = (_page + delta + PageCount) % PageCount;
-        _cursor = 0;
-        RefreshCursorInfo();
-        _canvas.InvalidateSurface();
+        if (Count == 0) return;
+        StandStill();
+        _index = Math.Clamp(_index + delta * Page, 0, Count - 1);
+        RequestSummary();
+        Repaint();
+    }
+
+    private readonly StickFlick _flick = new();
+
+    /// <summary>The right stick leafs through the file's tabs, as in the box.</summary>
+    public void OnRightStick(float x, float y)
+    {
+        var way = _flick.Read(x, y);
+        if (way != 0 && _menu is null) ShowTab(_tab + way);
+    }
+
+    /// <summary>The file's Info, Stats or Moves tab.</summary>
+    private void ShowTab(int tab)
+    {
+        _tab = (tab + BankMonCard.SpritesTab) % BankMonCard.SpritesTab;
+        Repaint();
+    }
+
+    private void PlayCry()
+    {
+        if (Current is not { } entry || _summary is not { } summary) return;
+        var info = entry.Info;
+        var gigantamax = info.Traits?.Gigantamax == true;
+        if (!CryButton.Shows(info.Species, info.Form, info.Generation, gigantamax, summary.IsEgg)) return;
+        _ = Go();
+        async Task Go()
+        {
+            if (!await CryButton.PlayAsync(info.Species, info.Form, info.Generation, gigantamax, summary.IsEgg, _ => { }) || Current?.Id != entry.Id) return;
+            (_cryFor, _crySince) = (entry.Id, Environment.TickCount64);
+            if (_motion is null || !MotionSetting.Any) return;
+            _motion.Stop();
+            _motion.Interval = TimeSpan.FromMilliseconds(1000 / Roar.PerSecond);
+            _motion.Start();
+        }
+    }
+
+    private float? Cry()
+    {
+        if (_cryFor == Guid.Empty || Current?.Id != _cryFor) return null;
+        var at = (Environment.TickCount64 - _crySince) / 1000f;
+        return at < Roar.Seconds ? at : null;
     }
 
     private void Jump()
     {
         if (Count == 0) return;
-        var entry = EntryAt(_page * PageSize + _cursor);
+        var entry = EntryAt(_index);
         Close();
         _jump(entry);
     }
@@ -661,40 +635,169 @@ public sealed class BankSearchPage : IPadPagingHandler
 
     private void Touch(object? sender, SKTouchEventArgs args)
     {
-        if (args.ActionType == SKTouchAction.Pressed) { args.Handled = true; return; }
-        if (args.ActionType != SKTouchAction.Released) return;
         args.Handled = true;
-        var slot = BoxGridRenderer.SlotFromTouch(_canvas.CanvasSize, args.Location);
-        if (slot < 0 || _page * PageSize + slot >= Count) return;
-        _cursor = slot;
-        RefreshCursorInfo();
-        _canvas.InvalidateSurface();
-        Jump(); // a tap on a hit IS the selection
+        if (TouchMode.On) { Board.Touch(args); return; }
+        // Something opened over the page while the finger was down: that touch is over.
+        if (_router?.IsTop(this) == false) { StandStill(); return; }
+        var result = _finger.Handle(_canvas, args);
+        if (args.ActionType == SKTouchAction.Pressed && args.Id == 0)
+        {
+            (_caught, _pulling) = (_slide.Easing && _chip.OnBox(args.Location), false);
+            if (_caught) _slide.Catch();
+            else if (_slide.Away) _slide.Rest();
+        }
+        switch (result)
+        {
+            case FingerResult.None: return;
+            case FingerResult.Drag:
+                if (_menu is not null || !_pulling && !_chip.OnBox(_finger.Start)) return;
+                // The pages follow the finger along the box's foot or up its side, whichever way it set off.
+                var upright = _pulling || _caught ? _slide.Upright : MathF.Abs(_finger.At.Y - _finger.Start.Y) > MathF.Abs(_finger.At.X - _finger.Start.X);
+                _pulling = true;
+                _slide.Follow(upright ? _finger.Delta.Y : _finger.Delta.X, upright, _chip.Span(upright), pull => HasPage(pull > 0 ? -1 : 1));
+                return;
+            case FingerResult.Tap when !_caught: TapAt(_finger.Start); break;
+            case FingerResult.SwipeLeft or FingerResult.SwipeRight or FingerResult.SwipeUp or FingerResult.SwipeDown when _menu is null:
+                var up = result is FingerResult.SwipeUp or FingerResult.SwipeDown;
+                var way = result is FingerResult.SwipeLeft or FingerResult.SwipeUp ? 1 : -1;
+                if (_chip.OnBox(_finger.Start))
+                {
+                    if ((!_pulling || up == _slide.Upright) && HasPage(way)) SlideTo(way, up);
+                }
+                else if (!up && _chip.OnFile(_finger.Start)) ShowTab(_tab + way);
+                break;
+        }
+        // Whatever was not turned goes back to its place.
+        if (!_slide.Easing) _slide.Settle();
+        (_caught, _pulling) = (false, false);
+    }
+
+    private bool HasPage(int way) => _index / Page + way >= 0 && _index / Page + way < Pages;
+
+    /// <summary>The next page takes this one's place, from where the finger left them.</summary>
+    private void SlideTo(int way, bool upright)
+    {
+        var by = _slide.By;
+        TurnPage(way);
+        _slide.Bring(by + way * _chip.Span(upright), upright);
+    }
+
+    /// <summary>The page goes back to its place at once, and the finger on it does nothing more.</summary>
+    private void StandStill()
+    {
+        _finger.Drop();
+        _slide.Rest();
+        (_caught, _pulling) = (false, false);
+    }
+
+    private ChipSlide? Slid()
+    {
+        if (!_slide.Away) return null;
+        var way = _slide.By > 0 ? -1 : 1;
+        var beside = new List<ChipBeside>(2);
+        for (var (seen, page) = (MathF.Abs(_slide.By), _index / Page + way); seen > 0 && page >= 0 && page < Pages; seen -= _chip.Span(_slide.Upright), page += way)
+            beside.Add(new ChipBeside(Math.Clamp(_home, 0, _bank.BoxCount - 1), SlotsOf(page), [], []));
+        return new ChipSlide(_slide.By, _slide.Upright, beside);
+    }
+
+    /// <summary>What the finger presses, when lifting there does something.</summary>
+    private SKPoint? PressedNow()
+    {
+        if (_finger.Pressed is not { } at || _caught) return null;
+        if (_chip.HitAt(at) is { } hit)
+            return hit.Kind == "menu" || hit.Kind.StartsWith("key:", StringComparison.Ordinal) || _menu is null && hit.Kind is "title" or "tab" or "tabs" or "cry" ? at : null;
+        return _menu is null && _chip.Page is { } page && page.SlotAt(page.ToArt(at)) is >= 0 and var slot && _index / Page * Page + slot < Count ? at : null;
+    }
+
+    /// <summary>A tap picks a Pokémon, and a tap on the picked one opens it in its box.</summary>
+    private void TapAt(SKPoint at)
+    {
+        if (_chip.HitAt(at) is { } hit)
+        {
+            if (hit.Kind == "menu" && _menu is { } menu)
+            {
+                menu.Point(hit.Index / 100, hit.Index % 100);
+                menu.Close(menu.Current);
+                return;
+            }
+            PadButton? button = hit.Kind switch
+            {
+                "key:A" => PadButton.A, "key:B" => PadButton.B, "key:X" => PadButton.X, "key:Y" => PadButton.Y,
+                "key:LR" when hit.Index < 0 => PadButton.L, "key:L" => PadButton.L, "key:R" or "key:LR" => PadButton.R, "key:+" => PadButton.Start, "key:-" or "key:−" => PadButton.Select, _ => null,
+            };
+            if (button is { } pressed) { OnPadButton(pressed); return; }
+            if (_menu is null)
+                switch (hit.Kind)
+                {
+                    case "title": _ = TypeAsync(); return;
+                    case "tab": ShowTab(hit.Index); return;
+                    case "tabs": ShowTab(_tab + 1); return;
+                    case "cry": PlayCry(); return;
+                }
+        }
+        if (_menu is { } open) { open.Close(); return; }
+        if (_chip.Page is not { } page || page.SlotAt(page.ToArt(at)) is not (>= 0 and var slot)) return;
+        var index = _index / Page * Page + slot;
+        if (index >= Count) return;
+        if (index == _index) { Jump(); return; }
+        _index = index;
+        RequestSummary();
+        Repaint();
+    }
+
+    private async Task TypeAsync()
+    {
+        if (!await AskNameAsync()) return;
+        _index = 0;
+        RefreshView();
     }
 
     public bool OnPadButton(PadButton button)
     {
+        if (TouchMode.On && PadOverTouch(button)) return true;
+        var before = (_index, _menu?.Column, _menu?.Row);
+        var taken = OnButton(button);
+        // Nothing moved: no tick.
+        if ((_index, _menu?.Column, _menu?.Row) == before) _router?.Still();
+        return taken;
+    }
+
+    private bool OnButton(PadButton button)
+    {
+        if (_menu is { } menu)
+        {
+            menu.OnPadButton(button);
+            Repaint();
+            return true;
+        }
         switch (button)
         {
             case PadButton.Left: MoveCursor(-1, 0); return true;
             case PadButton.Right: MoveCursor(1, 0); return true;
             case PadButton.Up: MoveCursor(0, -1); return true;
             case PadButton.Down: MoveCursor(0, 1); return true;
-            case PadButton.L: Page(-1); return true;
-            case PadButton.R: Page(1); return true;
+            case PadButton.L: TurnPage(-1); return true;
+            case PadButton.R: TurnPage(1); return true;
             case PadButton.A: Jump(); return true;
             case PadButton.B: Close(); return true;
-            case PadButton.X: _ = ShowFilterMenuAsync(); return true;
-            case PadButton.Y: ToggleShinyOnly(); return true;
-            case PadButton.Start: MarkAllResults(); return true;
+            case PadButton.Select: _ = ShowFilterMenuAsync(); return true;
+            case PadButton.Y: MarkAllResults(); return true;
+            case PadButton.X: ToggleShinyOnly(); return true;
+            case PadButton.R3: PlayCry(); return true;
             default: return true; // the search owns the pad while open
         }
     }
 
     private void Close()
     {
+        TouchMode.Changed -= OnStyleChanged;
+        _summaryCancel?.Cancel();
+        _motion?.Stop();
+        StandStill();
+        FreeTouch();
         if (_router is not null) _router.Remove(this);
         _host.Remove(_overlay);
+        _chip.Free();
         var facts = _facts;
         _ = Task.Run(facts.FlushHeldItemBackfill); // persist held items probed from old entries
         _result.TrySetResult(true);

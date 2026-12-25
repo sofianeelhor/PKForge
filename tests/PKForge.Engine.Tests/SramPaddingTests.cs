@@ -43,6 +43,33 @@ public sealed class SramPaddingTests
         Assert.Same(data, SramPadding.Trim(data));
     }
 
+    [Theory]
+    [InlineData(0x20000, 0)]
+    [InlineData(0x20000, 0x2000)]
+    [InlineData(0x20000, 16)]
+    [InlineData(0x20000, 0x3E0000)]
+    [InlineData(0x10000, 0x10000)]
+    [InlineData(0x8000, 0x4000)]
+    [InlineData(100, 7)]
+    public void TheBytesSeenWithoutTheirPadAreThoseTheCopyKeeps(int payloadSize, int padSize)
+    {
+        var data = Dump(payloadSize, padSize);
+
+        Assert.True(SramPadding.Trim((ReadOnlySpan<byte>)data).SequenceEqual(SramPadding.Trim(data)));
+    }
+
+    [Fact]
+    public void LookingForAHackCopiesNoLargeSave()
+    {
+        var data = Dump(4 * 1024 * 1024, 0);
+        SaveParser.HackRoute(data);
+
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        Assert.Null(SaveParser.HackRoute(data));
+
+        Assert.InRange(GC.GetAllocatedBytesForCurrentThread() - before, 0, data.Length / 4);
+    }
+
     [Fact]
     public void SmallerChipsTrimOnlyWhenTheSizeIsNotItselfAChip()
     {
@@ -187,8 +214,7 @@ public sealed class SramPaddingTests
         Assert.True(written.AsSpan(0x20000).SequenceEqual(file.AsSpan(0x20000)), "the RTC footer must survive an edit");
     }
 
-    /// <summary>Field report: an Unbound save exported by mGBA (RTC footer) was listed as
-    /// Unbound but refused to open ("These bytes are not a Pokémon Unbound save").</summary>
+    /// <summary>An Unbound save exported by mGBA (RTC footer) opens like any other.</summary>
     [Fact]
     public void UnboundSaveWithAnRtcFooterOpensAndRoundTrips()
     {

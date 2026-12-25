@@ -39,7 +39,7 @@ public static class WalkerClosedCounting
     /// <summary>
     /// Starts the step service when a walk should count with PKForge closed, stops it otherwise.
     /// Call it from the foreground (a tap, the app opening): Android lets a foreground service start
-    /// only from there. Never throws: a refused start leaves counting to the open app, as before.
+    /// only from there. Never throws: a refused start leaves counting to the open app.
     /// </summary>
     public static void Sync()
     {

@@ -29,7 +29,24 @@ public enum EmulatorKind
 }
 
 /// <summary>A persistable SAF folder grant, opaque to the domain layer.</summary>
-public sealed record PickedFolder(string TreeId, string DisplayName);
+public sealed record PickedFolder(string TreeId, string DisplayName)
+{
+    /// <summary>
+    /// A folder's name as the player knows it. Android names it by its storage ("primary:ROMs/nds",
+    /// "1A2B-3C4D:Saves"), and some providers by a number or a full path.
+    /// </summary>
+    public static string NameOf(string? documentId)
+    {
+        var id = documentId ?? "";
+        var cut = id.IndexOf(':');
+        var path = id[(cut + 1)..];
+        foreach (var start in (ReadOnlySpan<string>)["/storage/emulated/0/", "/storage/"])
+            if (path.StartsWith(start, StringComparison.Ordinal)) { path = path[start.Length..]; break; }
+        path = path.Trim('/');
+        if (path.Length == 0) return id is "home:" ? "Documents" : cut < 0 || id is "primary:" ? "Internal storage" : "SD card";
+        return cut > 0 && path.All(char.IsAsciiDigit) && id.StartsWith("ms", StringComparison.Ordinal) ? "Downloads" : path;
+    }
+}
 
 /// <summary>
 /// A save file discovered inside a granted emulator folder. <see cref="RequiresExtraCare"/>
@@ -52,7 +69,8 @@ public sealed record DetectedSave(
     string? Language = null,
     bool IsCopy = false,
     int? TrainerId = null,
-    SaveDexDigest? Dex = null)
+    SaveDexDigest? Dex = null,
+    SpriteLook? Lead = null)
 {
     // IsCopy: found in a backup or hidden folder, or named as a backup (see SaveNoise). It
     // starts in Hidden saves rather than on the shelf, until the player shows it.
@@ -60,17 +78,22 @@ public sealed record DetectedSave(
     /// <summary>
     /// The name handed to the engine: the chosen game's label, so the edition of a
     /// shared layout (FireRed vs LeafGreen, Ruby vs Sapphire) follows the user's choice
-    /// and never the file name or a custom display name.
+    /// and never the file name or a custom display name. A Battle Revolution file has several
+    /// trainers instead: the one the player chose.
     /// </summary>
-    public string EngineHint => Identity?.GameLabel ?? Guess?.Label ?? GameLabel;
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string EngineHint => Identity?.Trainer is { } trainer ? SaveIdentityRules.TrainerChoice(trainer).Label : Identity?.GameLabel ?? Guess?.Label ?? GameLabel;
 
     /// <summary>The engine route: the user's game choice, else what the bytes call for.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
     public SaveFormat Format => Identity?.Format ?? Guess?.Format ?? SaveFormat.Auto;
 
     /// <summary>Label used for box-art lookup (never a custom name).</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
     public string? ArtLabel => Identity is { } identity ? identity.ArtLabel : Guess is { } guess ? guess.ArtLabel : GameLabel;
 
     /// <summary>The player's own art key for this save (<see cref="CustomGameArt"/>), or null.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
     public string? CustomArtKey => Identity?.ArtKey;
 }
 
@@ -107,22 +130,6 @@ public interface IEmulatorDetectionService
 {
     ValueTask<EmulatorScanResult> ScanAsync(string treeId, EmulatorKind kind, CancellationToken cancellationToken = default);
 }
-
-/// <summary>Optional streaming scan contract for platforms that can publish saves as they are found.</summary>
-public interface IIncrementalEmulatorDetectionService : IEmulatorDetectionService
-{
-    IAsyncEnumerable<EmulatorScanUpdate> ScanIncrementalAsync(
-        string treeId, EmulatorKind kind, CancellationToken cancellationToken = default);
-}
-
-/// <summary>A save discovery or completion event emitted by an incremental scan.</summary>
-public sealed record EmulatorScanUpdate(
-    DetectedSave? Save,
-    bool IsComplete,
-    int FilesSeen = 0,
-    int SavesFound = 0,
-    IReadOnlyList<string>? RejectedCandidates = null,
-    IReadOnlyList<string>? Diagnostics = null);
 
 /// <summary>
 /// Scan outcome plus the evidence: how many files were walked, which looked like saves,

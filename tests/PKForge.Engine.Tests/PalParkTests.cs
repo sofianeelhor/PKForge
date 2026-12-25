@@ -35,8 +35,8 @@ public sealed class PalParkTests
     private static PK3 FireRedMon()
     {
         var fr = BlankSaveFile.Get(GameVersion.FR, "Sof", LanguageID.English);
-        var slot = EncounterMovesetGenerator.GenerateEncounters(new PK3 { Species = (ushort)Species.Pidgey, Language = 2 }, fr,
-                ReadOnlyMemory<ushort>.Empty, GameVersion.FR)
+        var slot = EncounterSearch.Find(new PK3 { Species = (ushort)Species.Pidgey, Language = 2 }, fr,
+                ReadOnlyMemory<ushort>.Empty, _ => true, int.MaxValue, GameVersion.FR)
             .OfType<EncounterSlot3>().First();
         var pk = (PK3)slot.ConvertToPKM(fr);
         Assert.True(new LegalityAnalysis(pk).Valid);

@@ -1,7 +1,6 @@
 using System.Buffers.Binary;
 using PKForge.Domain;
 using PKHeX.Core;
-using PKForge.Engine.RadicalRed;
 
 namespace PKForge.Engine.EliteRedux;
 
@@ -71,14 +70,13 @@ internal sealed class EliteReduxEngineSession : ISaveEngineSession
     /// <summary>Why this save opens read-only, or null when it is the pinned build.</summary>
     internal string? ReadOnlyReason => SaveVersion == EliteReduxFormat.PinnedVersion
         ? null
-        : $"this Elite Redux save was written by game version {SaveVersion}, and PKForge's Elite Redux tables and offsets are proven for version {EliteReduxFormat.PinnedVersion} only. It opens read-only.";
+        : "it's from a version of Elite Redux PKForge doesn't know yet.";
 
     public SaveSnapshot Snapshot => BuildSnapshot();
     public int Generation => 3;
     public IReadOnlyList<string> GameNames => [GameName];
     public int MaxSpeciesId => 1025;
     public int BoxCount => EliteReduxFormat.BoxCount;
-    public int BoxSlotCount => EliteReduxFormat.BoxSlots;
     public bool SupportsBoxTools => false;
     public bool SupportsLegalityAnalysis => false;
     /// <summary>Abilities are stored as a slot of the species, never as a free id.</summary>
@@ -186,7 +184,8 @@ internal sealed class EliteReduxEngineSession : ISaveEngineSession
             look.Traits,
             // The hack's own abilities and moves have no PKHeX id: shown by their Elite Redux name.
             AbilityName: UnmappedAbility(mon),
-            MoveNames: HackNames.UnmappedMoves(moves, _tables.MoveToNational, _tables.MoveName));
+            MoveNames: HackNames.UnmappedMoves(moves, _tables.MoveToNational, _tables.MoveName),
+            FormName: RadicalRed.RomhackForms.Word(look.National, look.Form, look.Traits, _tables.NameOf(mon.Species).Form));
     }
 
     private string? UnmappedAbility(EliteReduxMon mon)
@@ -289,7 +288,7 @@ internal sealed class EliteReduxEngineSession : ISaveEngineSession
 
         var item = edit.HeldItem is { } wantedItem && wantedItem != mon.HeldItem ? wantedItem : (int?)null;
         if (item is { } newItem && (newItem is < 0 or > 1023 || !_tables.IsKnownItem(newItem)))
-            throw new NotSupportedException($"Item {newItem} is not an Elite Redux item.");
+            throw HackRefusal.Because("This item isn't in this game.", $"Item {newItem} is not an Elite Redux item.");
 
         int?[] wantedMoves = [edit.Move1, edit.Move2, edit.Move3, edit.Move4];
         var moves = mon.Moves;
@@ -702,6 +701,14 @@ internal sealed class EliteReduxEngineSession : ISaveEngineSession
 
     public TrainingCaps GetTrainingCaps() => new(31, 255);
 
+    /// <summary>Every IV is 31 and only Speed can be lowered; a party record is changed only when its stored stats prove the formula.</summary>
+    public TuneLimits GetTuneLimits(int box, int slot) =>
+        (TuneLimits.For(Generation, GetTrainingCaps()) with { IvChoices = [[31], [31], [31], [31], [31], [0, 31]] })
+        .Locked(ReadOnlyReason is not null ? TuneLimits.NotHere : TryMon(box, slot) is { IsParty: true } mon && !StatsProven(mon) ? TuneLimits.OnlyInABox : null);
+
+    public BaseStats GetBaseStatsAt(int box, int slot) =>
+        TryMon(box, slot) is { IsEmpty: false } mon ? BaseStats.Of(_tables.BaseStats(mon.Species)) : BaseStats.None;
+
     // ── Bag: one ownership bit per item (item.c HasItem/SetItem); quantities do not exist ──
 
     private static readonly (string Pouch, string Pocket)[] Pouches =
@@ -827,7 +834,6 @@ internal sealed class EliteReduxEngineSession : ISaveEngineSession
     public bool IsDexSpecies(int species) => false;
     public DexProgress GetDexProgress() => new(0, 0, 0);
     public void SetDexEntry(int species, bool seen, bool caught) => throw NotYet("The Pokédex editor");
-    public void CompleteDex() => throw NotYet("The complete-dex action");
 
     public int SortBoxes(SortCriteria criteria, IReadOnlyList<int>? boxes = null, bool reverse = false) => throw NotYet("Box sorting");
     public int PlaceLivingDex(byte[] compressedBundle) => throw NotYet("The living dex");
@@ -851,8 +857,6 @@ internal sealed class EliteReduxEngineSession : ISaveEngineSession
     public void SetStylePoints(int value) { }
     public MysteryGiftInbox GetMysteryGiftInbox() => new(false, []);
     public TrainerRecordsInfo GetTrainerRecords() => new(false, []);
-    public bool SupportsRTCRepair => false;
-    public void RepairRTC() { }
 
     public MetInfo GetMetInfo(int box, int slot) => throw NotYet("Met/origin editing");
     public void ApplyMetEdit(int box, int slot, MetEdit edit) => throw NotYet("Met/origin editing");
@@ -871,10 +875,10 @@ internal sealed class EliteReduxEngineSession : ISaveEngineSession
     public PokerusInfo GetPokerus(int box, int slot) => new(false, PokerusStatus.Susceptible, 0, 0);
     public void SetPokerus(int box, int slot, PokerusStatus status) => throw NotYet("Pokérus (the game has none)");
     public IReadOnlyList<RibbonEntry> GetRibbons(int box, int slot) => [];
+    public bool KeepsRibbons => false;
     public void SetRibbon(int box, int slot, string id, int value) => throw NotYet("Ribbons (the game has none)");
     public AffixedRibbonInfo GetAffixedRibbon(int box, int slot) => new(false, -1, string.Empty, []);
     public void SetAffixedRibbon(int box, int slot, int ribbonIndex) => throw NotYet("Title ribbons");
-    public IReadOnlyDictionary<string, int> GetObtainableRibbonMaxima(int box, int slot) => new Dictionary<string, int>();
     public int AwardAllObtainableRibbons(int box, int slot) => 0;
 
     public bool SupportsCompassSettings => false;
@@ -887,5 +891,5 @@ internal sealed class EliteReduxEngineSession : ISaveEngineSession
 
     public void Dispose() => _disposed = true;
 
-    private static NotSupportedException NotYet(string what) => new($"{what} is not available for Elite Redux saves.");
+    private static NotSupportedException NotYet(string what) => HackRefusal.NotYet($"{what} is not available for Elite Redux saves.");
 }

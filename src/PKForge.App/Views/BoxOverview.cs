@@ -28,7 +28,6 @@ public abstract class BoxOverview : IPadPagingHandler
 
     private BankOverviewCard?[] _cards = [];
     private Carry _carry;
-    private bool _dragging;
 
     // The scroll, in design pixels. With full motion it eases to its target in a few frames
     // (no spring, no overshoot); otherwise it jumps there.
@@ -43,21 +42,26 @@ public abstract class BoxOverview : IPadPagingHandler
     private IReadOnlyList<(string Key, string Label, PadButton Button)> _prompts = [];
 
     // Touch: a long press lifts the card under the finger; dragging then moves the cursor.
-    private SKPoint? _pressAt;
-    private bool _scrolling;
-    private float _scrollStart;
+    private readonly FingerTracker _finger;
+    private readonly TouchScroller _scroller;
+    // The box in hand goes with the finger that lifted it, and has left its place.
+    private bool _carrying, _strayed;
     private int _followed = -1;
-    private IDispatcherTimer? _longPress;
 
-    protected BoxOverview(Grid host, ISpriteService sprites)
+    /// <param name="fullPage">The overview draws the whole screen, not a window over it.</param>
+    protected BoxOverview(Grid host, ISpriteService sprites, bool fullPage = false)
     {
         Host = host;
         Sprites = sprites;
         _router = IPlatformApplication.Current?.Services.GetService<GamepadRouter>();
         _canvas = new SKCanvasView { EnableTouchEvents = true };
         _canvas.PaintSurface += PaintGuard.Wrap("BoxOverview.Paint", Paint);
-        _canvas.Touch += Touch;
+        _canvas.Touch += TouchGuard.Wrap("BoxOverview.Touch", Touch);
         _frame = new FrameInvalidator(_canvas);
+        _finger = new FingerTracker(Repaint) { LongHold = Lift };
+        // The mark beside the boxes only shows where they are: it is too thin to grab.
+        _scroller = new TouchScroller(_canvas.Dispatcher, () => _scroll * Unit, ScrollTo, () => MostScroll * Unit, () => (_layout?.Viewport.Height ?? 1) * Unit,
+            () => new SKRect(float.MaxValue, 0, float.MaxValue, 1), FingerTracker.Slop(), grabWidth: 0, Scrolls);
         using (var padlock = SKBitmap.Decode(PksmIcons.GetPng("padlock", PksmIcons.White)))
             if (padlock is not null) _padlock = SKImage.FromBitmap(padlock);
 
@@ -67,7 +71,7 @@ public abstract class BoxOverview : IPadPagingHandler
             Padding = 0,
             StrokeThickness = 0,
             BackgroundColor = Colors.Transparent,
-            Margin = new Thickness(10, 8),
+            Margin = fullPage ? new Thickness(0) : new Thickness(10, 8),
         };
         // Tapping outside does what B does: cancel a carry, else close.
         _overlay = Kit.AttachOverlay(host, window, () =>
@@ -128,6 +132,28 @@ public abstract class BoxOverview : IPadPagingHandler
 
     protected virtual string EmptyNote => "";
 
+    /// <summary>Where every card stands, in the painter's own units.</summary>
+    protected virtual BankOverviewLayout LayoutOf(IReadOnlyList<BankOverviewRun> runs, SKSizeI size) => BankOverviewPaint.Layout(runs, size);
+
+    protected virtual float ScrollFor(BankOverviewLayout layout, int box, float scroll) => BankOverviewPaint.ScrollFor(layout, box, scroll);
+
+    /// <summary>One row of cards to the next, and how many cards a row holds.</summary>
+    protected virtual (float Pitch, int Columns) Rows => (BankOverviewPaint.RowPitch, BankOverviewPaint.Columns);
+
+    protected virtual BankOverviewHits PaintScene(SKCanvas canvas, SKImageInfo info, BankOverviewScene scene, BankOverviewLayout layout)
+    {
+        PksmPaint.LogoGrid(canvas, new SKRect(0, 0, info.Width, info.Height), 32 * info.Width / BankOverviewPaint.DesignWidth);
+        return BankOverviewPaint.Paint(canvas, info, scene, _face);
+    }
+
+    /// <summary>A button or a tap the overview's own parts take first.</summary>
+    protected virtual bool OwnButton(PadButton button) => false;
+
+    /// <summary>Where the pad is in the overview's own parts.</summary>
+    protected virtual int? OwnCursor => null;
+
+    protected virtual bool OwnTap(SKPoint at) => false;
+
     // ── Shared state ───────────────────────────────────────────────────────
 
     protected Grid Host { get; }
@@ -160,6 +186,7 @@ public abstract class BoxOverview : IPadPagingHandler
     /// <summary>The boxes changed: every card is built again.</summary>
     protected void ForgetCards()
     {
+        _scroller.Stop();
         _cards = new BankOverviewCard?[BoxCount];
         _layout = null;
         Cursor = Math.Clamp(Cursor, 0, Math.Max(0, BoxCount - 1));
@@ -183,16 +210,16 @@ public abstract class BoxOverview : IPadPagingHandler
     /// A Pokémon as the box grid shows it: the box icon (Showdown's sheet, 40×30), a shiny in
     /// its own colours at that icon's size, PKHeX's art for an egg or a look without an icon.
     /// </summary>
-    protected (SKImage? Icon, SKRect? Place) IconOf(SpriteLook look, bool egg, ref bool complete)
+    internal static (SKImage? Icon, SKRect? Place) IconOf(ISpriteService sprites, Action redraw, SpriteLook look, bool egg, ref bool complete)
     {
         if (!egg)
         {
-            if (!Sprites.TryGetShowdownIcon(look, Repaint, out var sheet, out var cell)) { complete = false; return default; }
+            if (!sprites.TryGetShowdownIcon(look, redraw, out var sheet, out var cell)) { complete = false; return default; }
             if (sheet is not null)
             {
                 if (look.Shiny)
                 {
-                    if (!Sprites.TryGetShinySprite(look, Repaint, out var shiny)) { complete = false; return default; }
+                    if (!sprites.TryGetShinySprite(look, redraw, out var shiny)) { complete = false; return default; }
                     if (shiny is not null)
                     {
                         var footprint = BoxGridRenderer.FootprintOf(sheet, cell);
@@ -206,9 +233,9 @@ public abstract class BoxOverview : IPadPagingHandler
                 return (CutIcon(sheet, cell), null);
             }
         }
-        if (Sprites.GetSprite(look) is { } sprite) return (SpriteImages.Of(sprite), null);
+        if (sprites.GetSprite(look) is { } sprite) return (SpriteImages.Of(sprite), null);
         complete = false;
-        Sprites.Warm(look, Repaint);
+        sprites.Warm(look, redraw);
         return default;
     }
 
@@ -230,7 +257,16 @@ public abstract class BoxOverview : IPadPagingHandler
 
     public bool OnPadButton(PadButton button)
     {
-        if (Busy) return true;
+        var before = (Cursor, OwnCursor);
+        var taken = OnButton(button);
+        // Nothing moved: no tick.
+        if ((Cursor, OwnCursor) == before) _router?.Still();
+        return taken;
+    }
+
+    private bool OnButton(PadButton button)
+    {
+        if (Busy || OwnButton(button)) return true;
         switch (button)
         {
             case PadButton.Left: Walk(-1); return true;
@@ -248,7 +284,6 @@ public abstract class BoxOverview : IPadPagingHandler
                 return true;
             case PadButton.Y:
                 if (Held is not null) SetDown();
-                else if (Shown().Contains(Cursor)) PickUp(Cursor);
                 return true;
             case PadButton.X:
                 if (Held is not null) ToggleCarryMode();
@@ -296,9 +331,9 @@ public abstract class BoxOverview : IPadPagingHandler
         if (runs.Count == 1)
         {
             var shown = runs[0].Boxes;
-            var rows = _layout is { } layout ? Math.Max(1, (int)(layout.Viewport.Height / BankOverviewPaint.RowPitch)) : 2;
+            var rows = _layout is { } layout ? Math.Max(1, (int)(layout.Viewport.Height / Rows.Pitch)) : 2;
             var at = Math.Max(0, shown.ToList().IndexOf(Cursor));
-            Cursor = shown[Math.Clamp(at + delta * BankOverviewPaint.Columns * rows, 0, shown.Count - 1)];
+            Cursor = shown[Math.Clamp(at + delta * Rows.Columns * rows, 0, shown.Count - 1)];
             Moved();
             return;
         }
@@ -310,13 +345,14 @@ public abstract class BoxOverview : IPadPagingHandler
 
     protected void Moved()
     {
+        _scroller.Stop();
         Status = "";
         Repaint();
     }
 
     protected void PickUp(int box)
     {
-        if (!CanPickUp()) { _dragging = false; Repaint(); return; }
+        if (!CanPickUp()) { Repaint(); return; }
         Held = box;
         _carry = Carry.Move;
         Repaint();
@@ -333,7 +369,7 @@ public abstract class BoxOverview : IPadPagingHandler
         if (Held is { } held) Cursor = held;
         Held = null;
         _carry = Carry.None;
-        _dragging = false;
+        _carrying = false;
         Repaint();
     }
 
@@ -344,14 +380,15 @@ public abstract class BoxOverview : IPadPagingHandler
         var swap = _carry == Carry.Swap;
         Held = null;
         _carry = Carry.None;
-        _dragging = false;
+        _carrying = false;
         if (held != target) Drop(held, target, swap);
         Repaint();
     }
 
     protected void Close(int? box)
     {
-        _longPress?.Stop();
+        _finger.Drop();
+        _scroller.Stop();
         _router?.Remove(this);
         Host.Remove(_overlay);
         _padlock?.Dispose();
@@ -363,82 +400,89 @@ public abstract class BoxOverview : IPadPagingHandler
     private int? BoxAt(SKPoint point) =>
         _hits is { } hits && hits.Viewport.Contains(point) ? hits.Cards.FirstOrDefault(c => c.Rect.Contains(point)) is { Rect.Width: > 0 } hit ? hit.Box : null : null;
 
+    /// <summary>Where a drag scrolls the boxes.</summary>
+    protected virtual bool Scrolls(SKPoint at) => true;
+
+    /// <summary>What the finger presses, while lifting there would be a tap.</summary>
+    protected SKPoint? Pressed => !Busy && _scroller.Pressed is not null ? _finger.Pressed : null;
+
+    private float Unit => _hits?.Unit ?? 1;
+
+    private float MostScroll => _layout is { } layout ? Math.Max(0, layout.ContentHeight - layout.Viewport.Height) : 0;
+
     private void Touch(object? sender, SKTouchEventArgs args)
     {
         args.Handled = true;
-        if (Busy || _hits is not { } hits) return;
-        var point = args.Location;
-        switch (args.ActionType)
+        // Something opened over the boxes while the finger was down: that touch is over, and what it carried goes back.
+        if (Busy || _router?.IsTop(this) == false)
         {
-            case SKTouchAction.Pressed:
-                _pressAt = point;
-                _scrolling = false;
-                _scrollStart = _scrollTo;
-                StartLongPress();
+            _finger.Drop();
+            _scroller.Handle(SKTouchAction.Cancelled, args.Location);
+            if (_carrying) CancelCarry();
+            return;
+        }
+        if (_hits is null) return;
+        var result = _finger.Handle(_canvas, args);
+        var tapped = _carrying ? null : _scroller.Handle(args);
+        switch (result)
+        {
+            case FingerResult.Drag when _carrying:
+                if (BoxAt(_finger.At) is { } over && over != Cursor) { Cursor = over; _strayed = true; Repaint(); }
                 break;
-            case SKTouchAction.Moved when _pressAt is { } start:
-                if (_dragging)
-                {
-                    if (BoxAt(point) is { } over && over != Cursor) { Cursor = over; Repaint(); }
-                }
-                else if (_scrolling || Math.Abs(point.Y - start.Y) > 18 * hits.Unit)
-                {
-                    _longPress?.Stop();
-                    _scrolling = true;
-                    SetScroll(_scrollStart - (point.Y - start.Y) / hits.Unit, snap: true);
-                }
+            case FingerResult.Cancelled when _carrying:
+                CancelCarry();
                 break;
-            case SKTouchAction.Released:
-            case SKTouchAction.Cancelled:
-                _longPress?.Stop();
-                var tapped = args.ActionType == SKTouchAction.Released && !_scrolling && _pressAt is not null;
-                _pressAt = null;
-                _scrolling = false;
-                if (_dragging) { SetDown(); break; }
-                if (!tapped) break;
-                if (hits.Prompts.Select((r, i) => (r, i)).FirstOrDefault(p => p.r.Contains(point)) is { r.Width: > 0 } prompt && prompt.i < _prompts.Count)
-                {
-                    OnPadButton(_prompts[prompt.i].Button);
-                    break;
-                }
-                if (hits.Previous.Contains(point)) { if (Held is null) CycleView(-1); break; }
-                if (hits.Next.Contains(point)) { if (Held is null) CycleView(1); break; }
-                if (BoxAt(point) is { } box)
-                {
-                    if (Held is not null) { Cursor = box; SetDown(); }
-                    else if (box == Cursor) Close(box); // a second tap opens it
-                    else { Cursor = box; Moved(); }
-                }
+            case FingerResult.Lifted when _carrying:
+                // Let go where it was picked up, it stays in hand: the next tap says where it goes.
+                _carrying = false;
+                if (_strayed) SetDown();
+                break;
+            // One that stopped the boxes gliding was not meant for the one under it.
+            case FingerResult.Tap when tapped is not null:
+                TapAt(_finger.Start);
                 break;
         }
     }
 
-    private void StartLongPress()
+    private void TapAt(SKPoint point)
     {
-        _longPress ??= Application.Current?.Dispatcher.CreateTimer();
-        if (_longPress is null) return;
-        _longPress.Stop();
-        _longPress.Interval = TimeSpan.FromMilliseconds(380);
-        _longPress.IsRepeating = false;
-        _longPress.Tick -= OnLongPress;
-        _longPress.Tick += OnLongPress;
-        _longPress.Start();
+        if (_hits is not { } hits || OwnTap(point)) return;
+        if (hits.Prompts.Select((r, i) => (r, i)).FirstOrDefault(p => p.r.Contains(point)) is { r.Width: > 0 } prompt && prompt.i < _prompts.Count)
+        {
+            OnPadButton(_prompts[prompt.i].Button);
+            return;
+        }
+        if (hits.Previous.Contains(point)) { if (Held is null) CycleView(-1); return; }
+        if (hits.Next.Contains(point)) { if (Held is null) CycleView(1); return; }
+        if (BoxAt(point) is not { } box) return;
+        if (Held is not null) { Cursor = box; SetDown(); }
+        else if (box == Cursor) Close(box); // a second tap opens it
+        else { Cursor = box; Moved(); }
     }
 
-    private void OnLongPress(object? sender, EventArgs e)
+    /// <summary>A finger rests on a box: it is lifted, and goes with the finger.</summary>
+    private bool Lift(SKPoint at)
     {
-        if (_pressAt is not { } start || _scrolling || Held is not null || BoxAt(start) is not { } box) return;
+        if (Busy || Held is not null || _scroller.Pressed is null || BoxAt(at) is not { } box) return false;
         Cursor = box;
-        _dragging = true;
+        _scroller.Handle(SKTouchAction.Cancelled, at);
         PickUp(box);
+        (_carrying, _strayed) = (Held is not null, false);
+        return true;
     }
 
     // ── Paint ──────────────────────────────────────────────────────────────
 
+    /// <summary>The finger's scroll, in screen pixels. Where it stands already it only paints: the pad may be easing it elsewhere.</summary>
+    private void ScrollTo(float offset)
+    {
+        if (Math.Abs(offset - _scroll * Unit) < 0.01f) Repaint();
+        else SetScroll(offset / Unit, snap: true);
+    }
+
     private void SetScroll(float target, bool snap)
     {
-        var max = _layout is { } layout ? Math.Max(0, layout.ContentHeight - layout.Viewport.Height) : target;
-        target = Math.Clamp(target, 0, max);
+        target = Math.Clamp(target, 0, _layout is null ? target : MostScroll);
         if (Math.Abs(target - _scrollTo) < 0.5f && !snap) return;
         _scrollFrom = _scroll;
         _scrollTo = target;
@@ -453,9 +497,9 @@ public abstract class BoxOverview : IPadPagingHandler
         var info = args.Info;
         canvas.Clear(SKColors.Transparent);
         var runs = Runs();
-        var layout = _layout = BankOverviewPaint.Layout(runs, info.Size);
+        var layout = _layout = LayoutOf(runs, info.Size);
         // The view follows the cursor when it moves; a finger may scroll away from it.
-        if (SnapNext || _followed != Cursor) SetScroll(BankOverviewPaint.ScrollFor(layout, Cursor, _scrollTo), SnapNext);
+        if (SnapNext || _followed != Cursor) SetScroll(ScrollFor(layout, Cursor, _scrollTo), SnapNext);
         _followed = Cursor;
         SnapNext = false;
         if (_scroll != _scrollTo)
@@ -465,14 +509,13 @@ public abstract class BoxOverview : IPadPagingHandler
             _scroll = t >= 1f ? _scrollTo : _scrollFrom + (_scrollTo - _scrollFrom) * eased;
         }
 
-        PksmPaint.LogoGrid(canvas, new SKRect(0, 0, info.Width, info.Height), 32 * info.Width / BankOverviewPaint.DesignWidth);
         // Only the cards near the view get their art: a Bank of hundreds of boxes never loads it all at once.
         var cards = new BankOverviewCard[BoxCount];
         for (var box = 0; box < cards.Length; box++)
             cards[box] = _cards[box] ?? new BankOverviewCard(box, "", 0, false, false, [], null, default, default);
         foreach (var (box, _, _, rect) in layout.Cards)
         {
-            var near = rect.Bottom > _scroll - BankOverviewPaint.RowPitch && rect.Top < _scroll + layout.Viewport.Height + BankOverviewPaint.RowPitch;
+            var near = rect.Bottom > _scroll - Rows.Pitch && rect.Top < _scroll + layout.Viewport.Height + Rows.Pitch;
             if (near || box == Held) cards[box] = Card(box);
             else if (_cards[box] is null) cards[box] = cards[box] with { Count = Occupied(box) };
         }
@@ -484,7 +527,7 @@ public abstract class BoxOverview : IPadPagingHandler
             : Summary;
         var scene = new BankOverviewScene(cards, runs, Title, CanCycleView && Held is null, Cursor, _scroll, Held,
             _carry == Carry.Swap, status, [.. _prompts.Select(p => (p.Key, p.Label))], BoxBackground.Style, _padlock, EmptyNote);
-        _hits = BankOverviewPaint.Paint(canvas, info, scene, _face);
+        _hits = PaintScene(canvas, info, scene, layout);
         if (_scroll != _scrollTo) Repaint();
     }
 }

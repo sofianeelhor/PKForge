@@ -25,9 +25,8 @@ public sealed class LuminescentPlatinumTests
     }
 
     /// <summary>
-    /// A Pokémon sent from Luminescent Platinum to the Bank and back came home rewritten:
-    /// its recorded format was not one PKForge knew, so the bytes were read as a Sword
-    /// record and "converted" to the game they had never left.
+    /// A Pokémon sent from Luminescent Platinum to the Bank and back comes home as it left: its
+    /// recorded format is the hack's, never read as a Sword record and "converted".
     /// </summary>
     [Fact]
     public void APokemonComesBackFromTheBankExactlyAsItLeft()
@@ -235,7 +234,7 @@ public sealed class LuminescentPlatinumTests
 
     /// <summary>
     /// A 1.x save keeps BDSP's u32-per-species Pokédex. Written as the 2.x packed layout,
-    /// species 2's state landed in the high nibble of species 1's entry (an invalid state).
+    /// species 2's state would land in the high nibble of species 1's entry (an invalid state).
     /// </summary>
     [Fact]
     public void AOnePointXDexEntryIsWrittenInBdspLayout()

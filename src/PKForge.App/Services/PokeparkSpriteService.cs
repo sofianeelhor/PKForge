@@ -19,15 +19,16 @@ public sealed class PokeparkSpriteService
 {
     private const string Root = "https://raw.githubusercontent.com/PMDCollab/SpriteCollab/master/";
     private const int Capacity = 64;
+    private const int DiskCapacity = 200;
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(12) };
     private readonly SemaphoreSlim _network = new(2);
     private readonly object _gate = new();
-    private readonly Dictionary<string, Sheet?> _sheets = new();
+    private readonly Dictionary<string, Sheet> _sheets = new();
     private readonly Dictionary<string, List<Action>> _pending = new();
     private readonly Dictionary<string, DateTime> _retryAfter = new();
-    private readonly Queue<string> _order = new();
     private readonly Dictionary<string, SKBitmap?> _portraits = new();
     private readonly HashSet<string> _portraitLoads = new();
+    private readonly ParkRetry _retry = new();
 
     private sealed record Animation(SKBitmap Bitmap, int Width, int Height, int[] Durations, int TotalDurationMs, SKPoint[] Feet, SKRect Bounds)
     {
@@ -43,25 +44,19 @@ public sealed class PokeparkSpriteService
         public string Credits { get; } = credits;
         public Dictionary<string, Animation?> Animations { get; } = new(StringComparer.Ordinal);
         public HashSet<string> Loading { get; } = new(StringComparer.Ordinal);
+        /// <summary>When a painter last asked for it: the sheet unseen for longest goes first.</summary>
+        public long Used { get; set; } = Environment.TickCount64;
     }
 
     // PMDCollab numbers forms its own way: ParkSprites maps PKHeX's forms to its folders, and
     // gives nothing for a form or a shiny it has not drawn (the bundled still sprite shows).
     private static string? Key(int species, int form, bool shiny) => ParkSprites.Key(species, form, shiny);
 
-    public static string GetSourceUrl(int species, int form, bool shiny) => Key(species, form, shiny) is { } key
-        ? "https://github.com/PMDCollab/SpriteCollab/tree/master/sprite/" + key
-        : "https://sprites.pmdcollab.org/";
-
     public string? GetAttribution(int species, int form, bool shiny)
     {
         var key = Key(species, form, shiny);
         lock (_gate) return key is not null && _sheets.TryGetValue(key, out var sheet) ? sheet?.Credits : null;
     }
-
-    /// <summary>A standing or walking frame, for cards and bubbles.</summary>
-    public ParkSpriteFrame? GetFrame(int species, int form, bool shiny, int direction, long elapsedMs, bool isWalking = true) =>
-        GetFrame(species, form, shiny, isWalking ? ParkPose.Walk : ParkPose.Idle, direction, elapsedMs);
 
     /// <param name="direction">0 south, then SE, E, NE, N, NW, W, SW (native PMD row order).</param>
     /// <param name="elapsedMs">Time since the pose started: one-shot animations hold their last frame.</param>
@@ -72,17 +67,14 @@ public sealed class PokeparkSpriteService
         var name = "";
         lock (_gate)
         {
-            if (key is null || !_sheets.TryGetValue(key, out var sheet) || sheet is null) return null;
+            if (key is null || !_sheets.TryGetValue(key, out var sheet)) return null;
+            sheet.Used = Environment.TickCount64;
             foreach (var candidate in ParkPoses.Animations(pose))
             {
                 if (!sheet.Definitions.ContainsKey(candidate)) continue;
-                if (sheet.Animations.TryGetValue(candidate, out var loaded))
-                {
-                    if (loaded is null) continue; // missing or broken upstream: try the next one
-                    animation = loaded; name = candidate;
-                    break;
-                }
-                if (sheet.Loading.Add(candidate)) _ = LoadAnimationAsync(sheet, candidate);
+                if (Pose(sheet, candidate).Animation is not { } loaded) continue; // loading, missing or broken: try the next one
+                animation = loaded; name = candidate;
+                break;
             }
             if (animation is null && (sheet.Animations.GetValueOrDefault("Idle") ?? sheet.Animations.GetValueOrDefault("Walk")) is { } fallback)
             {
@@ -113,18 +105,14 @@ public sealed class PokeparkSpriteService
         var pending = false;
         lock (_gate)
         {
-            if (key is null || !_sheets.TryGetValue(key, out var sheet) || sheet is null) return null;
+            if (key is null || !_sheets.TryGetValue(key, out var sheet)) return null;
+            sheet.Used = Environment.TickCount64;
             foreach (var candidate in ParkPoses.Animations(pose))
             {
                 if (!sheet.Definitions.ContainsKey(candidate)) continue;
-                if (sheet.Animations.TryGetValue(candidate, out var loaded))
-                {
-                    if (loaded is null) continue;
-                    animation = loaded;
-                    break;
-                }
-                pending = true;
-                if (sheet.Loading.Add(candidate)) _ = LoadAnimationAsync(sheet, candidate);
+                (var known, animation) = Pose(sheet, candidate);
+                if (animation is not null) break;
+                if (!known) pending = true;
             }
             animation ??= sheet.Animations.GetValueOrDefault("Idle") ?? sheet.Animations.GetValueOrDefault("Walk");
         }
@@ -141,6 +129,21 @@ public sealed class PokeparkSpriteService
         return new(animation.Bitmap, sources, feet, [.. animation.Durations], pending);
     }
 
+    /// <summary>A loaded animation, or the start of its load; null once known when there is none, or when the network
+    /// failed it, which is asked again later. Inside the gate.</summary>
+    private (bool Known, Animation? Animation) Pose(Sheet sheet, string name)
+    {
+        var known = sheet.Animations.TryGetValue(name, out var loaded);
+        if (loaded is null && !sheet.Loading.Contains(name) && (!known || _retry.Due(PoseId(sheet, name), DateTime.UtcNow)))
+        {
+            sheet.Loading.Add(name);
+            _ = Task.Run(() => LoadAnimationAsync(sheet, name));
+        }
+        return (known, loaded);
+    }
+
+    private static string PoseId(Sheet sheet, string name) => sheet.Key + ":" + name;
+
     /// <summary>How big to draw the species (issue #48, see <see cref="ParkSpriteScale"/>): from the
     /// height of its standing animation, the same for every pose; 1 until that has loaded.</summary>
     public float GetScale(int species, int form, bool shiny)
@@ -148,7 +151,7 @@ public sealed class PokeparkSpriteService
         var key = Key(species, form, shiny);
         lock (_gate)
         {
-            if (key is null || !_sheets.TryGetValue(key, out var sheet) || sheet is null) return 1;
+            if (key is null || !_sheets.TryGetValue(key, out var sheet)) return 1;
             var standing = sheet.Animations.GetValueOrDefault("Idle") ?? sheet.Animations.GetValueOrDefault("Walk");
             return standing is null ? 1 : ParkSpriteScale.For(standing.Bounds.Height);
         }
@@ -182,13 +185,18 @@ public sealed class PokeparkSpriteService
         }
     }
 
-    /// <summary>A loaded portrait, or the start of its load; null once known when there is none. Inside the gate.</summary>
+    /// <summary>A loaded portrait, or the start of its load; null once known when there is none, or when the network
+    /// failed it, which is asked again later. Inside the gate.</summary>
     private (bool Known, SKBitmap? Portrait) Portrait(string key, string emotion)
     {
         var id = key + "/" + emotion;
-        if (_portraits.TryGetValue(id, out var portrait)) return (true, portrait);
-        if (_portraitLoads.Add(id)) _ = LoadPortraitAsync(key, emotion, id);
-        return (false, null);
+        var known = _portraits.TryGetValue(id, out var portrait);
+        if (portrait is null && !_portraitLoads.Contains(id) && (!known || _retry.Due(id, DateTime.UtcNow)))
+        {
+            _portraitLoads.Add(id);
+            _ = Task.Run(() => LoadPortraitAsync(key, emotion, id));
+        }
+        return (known, portrait);
     }
 
     /// <summary>Loads the species' animation list, Walk and Idle. Callback may run off the UI thread.</summary>
@@ -198,28 +206,38 @@ public sealed class PokeparkSpriteService
         if (key is null) return;
         lock (_gate)
         {
-            if (_sheets.TryGetValue(key, out var known) && (known is not null || _retryAfter.GetValueOrDefault(key) > DateTime.UtcNow)) return;
+            if (_sheets.ContainsKey(key) || _retryAfter.TryGetValue(key, out var after) && after > DateTime.UtcNow) return;
             if (_pending.TryGetValue(key, out var listeners))
             {
                 if (listeners.Count < 16 && !listeners.Contains(onLoaded)) listeners.Add(onLoaded);
                 return;
             }
-            if (_pending.Count >= 24) return;
+            if (_pending.Count >= Capacity) return;
             _pending[key] = [onLoaded];
         }
-        _ = LoadSheetAsync(key);
+        // Painters ask too: not even the opening of the files is done on their thread.
+        _ = Task.Run(() => LoadSheetAsync(key));
     }
 
     private static string CacheFolder(string key) => Path.Combine(FileSystem.CacheDirectory, "pokepark-pmd-v1", key.Replace('/', '_'));
 
+    // The folders unused for longest are deleted first, and reading a file does not change its folder's time.
+    private static void Touch(string directory)
+    {
+        try { Directory.SetLastWriteTimeUtc(directory, DateTime.UtcNow); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+    }
+
     private async Task LoadSheetAsync(string key)
     {
         Sheet? sheet = null;
+        var idleFailed = false;
         await _network.WaitAsync().ConfigureAwait(false);
         try
         {
             var directory = CacheFolder(key);
             Directory.CreateDirectory(directory);
+            Touch(directory);
             var xml = await ReadAsync("sprite/" + key, directory, "AnimData.xml", 256 * 1024).ConfigureAwait(false);
             var document = XDocument.Parse(Encoding.UTF8.GetString(xml));
             var elements = document.Root?.Element("Anims")?.Elements("Anim").ToArray() ?? [];
@@ -241,7 +259,7 @@ public sealed class PokeparkSpriteService
             if (walk is null) { sheet = null; return; }
             Animation? idle = null;
             try { idle = await DecodeAnimationAsync(sheet, "Idle").ConfigureAwait(false); }
-            catch (Exception ex) when (IsDownloadFailure(ex)) { }
+            catch (Exception ex) when (IsDownloadFailure(ex)) { idleFailed = !IsMissing(ex); }
             sheet.Animations["Walk"] = walk;
             sheet.Animations["Idle"] = idle;
         }
@@ -257,15 +275,16 @@ public sealed class PokeparkSpriteService
             List<Action> listeners;
             lock (_gate)
             {
-                if (!_sheets.ContainsKey(key)) _order.Enqueue(key);
-                _sheets[key] = sheet;
-                _retryAfter[key] = DateTime.UtcNow.AddMinutes(5);
-                while (_sheets.Count > Capacity && _order.TryDequeue(out var oldest))
+                if (sheet is null) _retryAfter[key] = DateTime.UtcNow.AddMinutes(5);
+                else
                 {
-                    // Frames can still be in use by a painter; SKBitmap's finalizer owns disposal.
-                    _sheets.Remove(oldest);
-                    _retryAfter.Remove(oldest);
+                    sheet.Used = Environment.TickCount64;
+                    _sheets[key] = sheet;
+                    _retryAfter.Remove(key);
+                    if (idleFailed) _retry.Failed(PoseId(sheet, "Idle"), DateTime.UtcNow);
                 }
+                // Frames can still be in use by a painter; SKBitmap's finalizer owns disposal.
+                while (_sheets.Count > Capacity) _sheets.Remove(_sheets.MinBy(s => s.Value.Used).Key);
                 listeners = _pending[key];
                 _pending.Remove(key);
             }
@@ -277,15 +296,28 @@ public sealed class PokeparkSpriteService
     private async Task LoadAnimationAsync(Sheet sheet, string name)
     {
         Animation? animation = null;
+        var failed = false;
         await _network.WaitAsync().ConfigureAwait(false);
         try { animation = await DecodeAnimationAsync(sheet, name).ConfigureAwait(false); }
-        catch (Exception ex) when (IsDownloadFailure(ex)) { }
+        catch (Exception ex) when (IsDownloadFailure(ex)) { failed = !IsMissing(ex); }
         finally
         {
             _network.Release();
-            // A failed animation stays null: poses use their next choice from now on.
-            lock (_gate) sheet.Animations[name] = animation;
+            lock (_gate)
+            {
+                // A missing animation stays null: poses use their next choice from now on.
+                sheet.Animations[name] = animation;
+                sheet.Loading.Remove(name);
+                Settle(PoseId(sheet, name), failed);
+            }
         }
+    }
+
+    // Inside the gate.
+    private void Settle(string id, bool failed)
+    {
+        if (failed) _retry.Failed(id, DateTime.UtcNow);
+        else _retry.Settled(id);
     }
 
     private static async Task<Animation?> DecodeAnimationAsync(Sheet sheet, string requested)
@@ -328,31 +360,46 @@ public sealed class PokeparkSpriteService
             }
         }
         catch (Exception ex) when (IsDownloadFailure(ex)) { }
-        return new(bitmap, width, height, durations, durations.Sum(), feet, VisualBounds(bitmap, width, height));
+        var bounds = VisualBounds(bitmap, width, height);
+        // Read-only from here on: drawing one frame shares the sheet's pixels instead of copying all of them.
+        bitmap.SetImmutable();
+        return new(bitmap, width, height, durations, durations.Sum(), feet, bounds);
     }
 
     private async Task LoadPortraitAsync(string key, string emotion, string id)
     {
         SKBitmap? portrait = null;
+        var failed = false;
         await _network.WaitAsync().ConfigureAwait(false);
         try
         {
             var directory = Path.Combine(CacheFolder(key), "portrait");
             Directory.CreateDirectory(directory);
+            Touch(CacheFolder(key));
             var png = await ReadAsync("portrait/" + key, directory, emotion + ".png", 64 * 1024).ConfigureAwait(false);
             portrait = SKBitmap.Decode(png);
             if (portrait is { Width: not 40 } or { Height: not 40 }) portrait = null;
+            portrait?.SetImmutable();
         }
-        catch (Exception ex) when (IsDownloadFailure(ex)) { }
+        catch (Exception ex) when (IsDownloadFailure(ex)) { failed = !IsMissing(ex); }
         finally
         {
             _network.Release();
-            lock (_gate) _portraits[id] = portrait;
+            lock (_gate)
+            {
+                _portraits[id] = portrait;
+                _portraitLoads.Remove(id);
+                Settle(id, failed);
+            }
         }
     }
 
     private static bool IsDownloadFailure(Exception ex) => ex is HttpRequestException or IOException or TaskCanceledException
-        or System.Xml.XmlException or FormatException or OverflowException or UnauthorizedAccessException;
+        or System.Xml.XmlException or FormatException or OverflowException or UnauthorizedAccessException or InvalidDataException;
+
+    // PMDCollab has none, or not one that can be used: asking again would change nothing.
+    private static bool IsMissing(Exception ex) => ex is HttpRequestException { StatusCode: System.Net.HttpStatusCode.NotFound }
+        or FormatException or OverflowException or InvalidDataException;
 
     /// <summary>The opaque envelope of every frame, relative to the cell's center.</summary>
     private static SKRect VisualBounds(SKBitmap bitmap, int width, int height)
@@ -378,7 +425,9 @@ public sealed class PokeparkSpriteService
         {
             var root = new DirectoryInfo(Path.Combine(FileSystem.CacheDirectory, "pokepark-pmd-v1"));
             if (!root.Exists) return;
-            foreach (var folder in root.GetDirectories().OrderByDescending(d => d.LastWriteTimeUtc).Skip(Capacity))
+            var folders = root.GetDirectories();
+            if (folders.Length <= DiskCapacity) return;
+            foreach (var folder in folders.OrderByDescending(d => d.LastWriteTimeUtc).Skip(DiskCapacity))
                 try { folder.Delete(true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
         }
         catch (IOException) { }
@@ -423,7 +472,7 @@ public sealed class PokeparkSpriteService
             return await File.ReadAllBytesAsync(path).ConfigureAwait(false);
         using var response = await Http.GetAsync(Root + (remote.Length > 0 ? remote + "/" : "") + file, HttpCompletionOption.ResponseHeadersRead).ConfigureAwait(false);
         response.EnsureSuccessStatusCode();
-        if (response.Content.Headers.ContentLength > limit) throw new IOException("PMD asset exceeds size limit.");
+        if (response.Content.Headers.ContentLength > limit) throw new InvalidDataException("PMD asset exceeds size limit.");
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(12));
         await using var input = await response.Content.ReadAsStreamAsync(timeout.Token).ConfigureAwait(false);
         using var output = new MemoryStream();
@@ -431,10 +480,12 @@ public sealed class PokeparkSpriteService
         int read;
         while ((read = await input.ReadAsync(buffer, timeout.Token).ConfigureAwait(false)) > 0)
         {
-            if (output.Length + read > limit) throw new IOException("PMD asset exceeds size limit.");
+            if (output.Length + read > limit) throw new InvalidDataException("PMD asset exceeds size limit.");
             output.Write(buffer, 0, read);
         }
         var bytes = output.ToArray();
+        // The disk cache may have let go of the folder since the species was loaded.
+        Directory.CreateDirectory(directory);
         await File.WriteAllBytesAsync(path + ".tmp", bytes).ConfigureAwait(false);
         File.Move(path + ".tmp", path, true);
         return bytes;

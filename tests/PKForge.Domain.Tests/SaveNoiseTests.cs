@@ -4,9 +4,8 @@ using Xunit;
 namespace PKForge.Domain.Tests;
 
 /// <summary>
-/// "My menu shows ten copies of each game": Syncthing's hidden versions folder and the
-/// backups emulators keep stood on the shelf like any other save. They are recognized and
-/// start in Hidden saves instead.
+/// Syncthing's hidden versions folder and the backups emulators keep are recognized: they
+/// start in Hidden saves, not on the shelf.
 /// </summary>
 public sealed class SaveNoiseTests
 {

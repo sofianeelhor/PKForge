@@ -171,6 +171,64 @@ public sealed class FileBankServiceTests : IDisposable
     }
 
     [Fact]
+    public void ALargeBatchLandsWholeOrNotAtAll()
+    {
+        var bank = new FileBankService(_root);
+        var added = bank.AddMany([.. Enumerable.Range(0, 200).Select(i => new BankDeposit([(byte)i, 7], Info(i + 1)))]);
+        var reloaded = new FileBankService(_root);
+        Assert.Equal(added, reloaded.GetAll());
+        for (var i = 0; i < 200; i++) Assert.Equal([(byte)i, 7], reloaded.GetData(added[i].Id));
+
+        Assert.Throws<ArgumentNullException>(() => bank.AddMany(
+            [.. Enumerable.Range(0, 60).Select(i => new BankDeposit(i == 41 ? null! : [1], Info(1)))]));
+        Assert.Equal(200, bank.Count);
+        Assert.Equal(200, Directory.GetFiles(_root, "*.bin").Length);
+    }
+
+    [Fact]
+    public void TheContentHashFollowsAnEdit()
+    {
+        var bank = new FileBankService(_root);
+        var entry = bank.Add([1, 2], Info(1));
+        Assert.Equal(MirrorPlan.Hash([1, 2]), bank.DataHash(entry.Id));
+        bank.Replace(entry.Id, [3, 4], Info(2));
+        Assert.Equal(MirrorPlan.Hash([3, 4]), bank.DataHash(entry.Id));
+        bank.Remove(entry.Id);
+        Assert.Throws<InvalidOperationException>(() => bank.DataHash(entry.Id));
+    }
+
+    [Fact]
+    public void ADamagedIndexNeverReplacesTheGoodBackup()
+    {
+        var bank = new FileBankService(_root);
+        var a = bank.Add([1], Info(1));
+        bank.Add([2], Info(2));
+        var index = Path.Combine(_root, "index.json");
+        File.WriteAllText(index, "{ not json");
+
+        bank = new FileBankService(_root);
+        Assert.True(bank.LoadedFromBackup);
+        Assert.Equal([a], bank.GetAll());
+        Assert.Equal(1, bank.CountUnlistedFiles()); // the deposit the backup does not list
+
+        // A write that fails leaves the backup as good as it was.
+        var blocker = index + ".tmp";
+        Directory.CreateDirectory(blocker);
+        Assert.ThrowsAny<Exception>(() => bank.Add([3], Info(3)));
+        Directory.Delete(blocker);
+        Assert.Equal([a], new FileBankService(_root).GetAll());
+
+        var c = bank.Add([3], Info(3));
+        Assert.Equal("{ not json", File.ReadAllText(index + ".damaged"));
+        Assert.Contains(a.Id.ToString(), File.ReadAllText(index + ".bak"));
+        var reopened = new FileBankService(_root);
+        Assert.Equal([a, c], reopened.GetAll());
+        Assert.True(reopened.LoadedFromBackup); // until the folder was asked for what is missing
+        reopened.SettleBackup();
+        Assert.False(new FileBankService(_root).LoadedFromBackup);
+    }
+
+    [Fact]
     public void AnUnreadableIndexIsNeverOverwrittenByTheEmptyFallback()
     {
         Directory.CreateDirectory(_root);

@@ -46,7 +46,7 @@ public sealed class RadicalRedSessionTests
         Assert.Equal(1024, terapagos.Species); // national id: RR 1370 is Terapagos-Terastal, bridged by name
         Assert.Equal("Terapagos-Terastal", terapagos.SpeciesName);
         Assert.Equal("Terapagos", terapagos.Nickname);
-        Assert.Equal("sri", terapagos.OriginalTrainer);
+        Assert.Equal(session.GetTrainer().Name, terapagos.OriginalTrainer);
         Assert.Equal(85, terapagos.Level);
         Assert.Equal(308, terapagos.CurrentHp);
         Assert.NotNull(terapagos.Stats);
@@ -62,10 +62,7 @@ public sealed class RadicalRedSessionTests
         if (session is null) return;
 
         var trainer = session.GetTrainer();
-        Assert.Equal("sri", trainer.Name);
-        Assert.Equal(45930, trainer.TID);
-        Assert.Equal(36901, trainer.SID);
-        Assert.Equal(1_391_024u, trainer.Money);
+        Assert.Equal("2034DD6D1610", PlayerFacts.Of(trainer.Name, trainer.TID, trainer.SID, trainer.Money));
     }
 
     [Fact]
@@ -267,7 +264,7 @@ public sealed class RadicalRedSessionTests
 
         var outcome = session.GenerateFromShowdownText(7, 2, "Mewtwo\nLevel: 70\n- Tera Starstorm");
         Assert.True(outcome.Success, outcome.Message);
-        Assert.Contains("skipped", outcome.Message); // honest about the unresolvable move
+        Assert.Contains("left out", outcome.Message); // honest about the unresolvable move
         Assert.Equal(0, session.ReadEntity(7, 2).Move1);
     }
 

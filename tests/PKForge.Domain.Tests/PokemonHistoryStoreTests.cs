@@ -31,6 +31,35 @@ public sealed class PokemonHistoryStoreTests : IDisposable
     }
 
     [Fact]
+    public void AFileChangedFromOutsideIsReadAgain()
+    {
+        var directory = Path.Combine(_root, FilePokemonHistoryStore.Folder);
+        var store = new FilePokemonHistoryStore(directory);
+        var record = Trip(null, ["soul:a"], "White", "PK5", "Emerald", "PK3", Monday, 1);
+        store.Save(record);
+        Assert.Equal(1, store.Find(["soul:a"])!.DepartureFor("PK5")!.Bytes()[0]);
+
+        // A second store over the same folder, as an import uses.
+        var other = new FilePokemonHistoryStore(directory);
+        other.Save(Trip(null, ["soul:a", "soul:b"], "White", "PK5", "Emerald", "PK3", Monday, 2));
+        Assert.Equal(2, store.Find(["soul:b"])!.DepartureFor("PK5")!.Bytes()[0]);
+
+        // Saved twice in one instant with the same size: the second one is what is read.
+        for (byte seed = 3; seed < 40; seed++)
+        {
+            store.Save(Trip(null, ["soul:a", "soul:b"], "White", "PK5", "Emerald", "PK3", Monday, seed));
+            Assert.Equal(seed, store.Find(["soul:a"])!.DepartureFor("PK5")!.Bytes()[0]);
+        }
+
+        File.WriteAllText(Path.Combine(directory, "broken.json"), "{ not json");
+        Assert.Single(store.All());
+        File.Delete(Path.Combine(directory, record.Id + ".json"));
+        Assert.Empty(store.All());
+        Directory.Delete(directory, recursive: true);
+        Assert.Empty(store.All());
+    }
+
+    [Fact]
     public void ADamagedFileIsSkippedNotFatal()
     {
         var directory = Path.Combine(_root, FilePokemonHistoryStore.Folder);

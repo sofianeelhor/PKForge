@@ -49,12 +49,21 @@ internal sealed class FireRedHackTables
     /// <summary>Highest CFRU move id the expanded Crystal Advance Redux save proves (Baby-Doll
     /// Eyes): later ids are named from the same table but never written.</summary>
     private const int ExpandedMoveMax = 462;
-    /// <summary>The expanded Crystal Advance Redux's Hisuian Voltorb, the one added species a save shows.</summary>
-    private const int CrystalHisuianVoltorb = 602;
+    /// <summary>The expanded Crystal Advance Redux's added species past Sinnoh's that saves show
+    /// (Data/README.md): national species and form by stored id.</summary>
+    private static readonly Dictionary<int, (Species National, int Form)> CrystalAdded = new()
+    {
+        [585] = (Species.Sirfetchd, 0),
+        [602] = (Species.Voltorb, 1), // Hisui's
+        [623] = (Species.Pikachu, 0), // a second one, whose look only the game knows
+        [636] = (Species.Lugia, 0),   // XD001, the Shadow Lugia
+    };
     /// <summary>Highest retail Gen 3 internal species id.</summary>
     private const int RetailInternalMax = 411;
     private const int ExtendedFirst = 440;
     private const int ExtendedLast = 958;
+    /// <summary>Arceus: up to there, both hacks keep the CFRU's order.</summary>
+    private const int SinnohLast = 546;
     private const int ExtendedShift = 53;
 
     private readonly FireRedHackGame _game;
@@ -77,16 +86,15 @@ internal sealed class FireRedHackTables
     {
         if (raw is >= 1 and <= 251 or >= 277 and <= RetailInternalMax)
             return SpeciesConverter.GetNational3((ushort)raw);
-        if (_game == FireRedHackGame.FireRedExtended && raw is >= ExtendedFirst and <= ExtendedLast)
+        var last = _game == FireRedHackGame.FireRedExtended ? ExtendedLast : Expanded ? SinnohLast : 0;
+        if (raw >= ExtendedFirst && raw <= last)
             return raw - ExtendedShift;
-        if (Expanded && raw == CrystalHisuianVoltorb)
-            return (int)Species.Voltorb;
-        return 0;
+        return Expanded && CrystalAdded.TryGetValue(raw, out var added) ? (int)added.National : 0;
     }
 
     /// <summary>The form behind a stored species id (Hisuian Voltorb has an id of its own; Unown's letter is in its PID), else 0.</summary>
     public int FormOf(int raw, uint pid) =>
-        Expanded && raw == CrystalHisuianVoltorb ? 1 : NationalOf(raw) == (int)Species.Unown ? EntityPID.GetUnownForm3(pid) : 0;
+        Expanded && CrystalAdded.TryGetValue(raw, out var added) ? added.Form : NationalOf(raw) == (int)Species.Unown ? EntityPID.GetUnownForm3(pid) : 0;
 
     /// <summary>True when the species' data (growth, base stats) is FireRed's own.</summary>
     public static bool IsRetailSpecies(int raw) => raw is >= 1 and <= 251 or >= 277 and <= RetailInternalMax;
@@ -123,7 +131,7 @@ internal sealed class FireRedHackTables
     {
         if (_game == FireRedHackGame.FireRedExtended || RetailPersonal(raw) is not { } retail) return null;
         return !Expanded || (ModernPersonal(raw)!.Type1, ModernPersonal(raw)!.Type2) == (retail.Type1, retail.Type2)
-            ? [retail.Type1, retail.Type2] : null;
+            ? retail.Type1 == retail.Type2 ? [retail.Type1] : [retail.Type1, retail.Type2] : null;
     }
 
     /// <summary>The ability behind an ability slot under the same rule, or 0.</summary>

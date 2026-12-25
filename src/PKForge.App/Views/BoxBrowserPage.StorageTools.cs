@@ -2,13 +2,12 @@ using PKForge.App.Services;
 using PKForge.Chrome;
 using PKForge.Domain;
 using PKForge.Infrastructure;
-using SkiaSharp;
 
 namespace PKForge.App.Views;
 
 /// <summary>
-/// The painted storage tools: Sort (<see cref="SortPaint"/>), the batch editor
-/// (<see cref="BatchPaint"/>) and Presets (<see cref="PresetPaint"/>). Every write still goes
+/// The storage tools that work on whole boxes: Sort, the batch editor and Presets, each a window on
+/// the disc. Every write still goes
 /// through <see cref="ViewModels.BoxBrowserViewModel.RunMutationAsync"/>: a restore point first,
 /// the Hardcore guard, locked boxes left alone.
 /// </summary>
@@ -16,44 +15,77 @@ public sealed partial class BoxBrowserPage
 {
     private static string MonPresetPath => Path.Combine(FileSystem.AppDataDirectory, "mon-presets.json");
 
+    /// <summary>Why a preset wasn't kept. A damaged file's own message only points at a character in it.</summary>
+    private static string PresetRefusal(Exception error) =>
+        error is System.Text.Json.JsonException ? "Your presets can't be read." : ErrorText.Plain(error);
+
     /// <summary>Auto-sort: choose a key, a direction and the boxes, watch the result, sort.</summary>
     private async Task ShowSortMenuAsync()
     {
         if (_sessionsFor() is not { } session) return;
-        await new SortScreen(this, session).RunAsync();
+        await new SortWindow(this, session).Completion;
         _canvas.InvalidateSurface();
     }
 
-    /// <summary>One-tap preset packs (and the player's own), tried on a Pokémon before applying.</summary>
-    private async Task ShowPresetsMenuAsync()
-    {
-        if (Denied(SaveAction.BatchEdit)) return;
-        if (_sessionsFor() is not { } session) return;
-        await new PresetsScreen(this, session).RunAsync();
-        _canvas.InvalidateSurface();
-    }
+    private Task ShowPresetsMenuAsync() => ShowManyAsync(1);
+
+    private Task RunBatchEditorAsync() => ShowManyAsync(0);
 
     /// <summary>
-    /// The batch editor: tick operations (level, IVs, EV spread, heal, training, friendship,
-    /// nicknames, held items, expert lines), see who changes and how, then one backed-up write
-    /// to the organizer selection, one box or every box. A dry run on copies comes first.
+    /// What edits many Pokémon at once. The batch editor: switch operations on (level, IVs, EV spread,
+    /// heal, training, friendship, nicknames, held items, expert lines), see who changes and how, then
+    /// one backed-up write to the marked Pokémon, one box or every box, after a dry run on copies. The
+    /// presets: one change each, tried on a Pokémon first. The disc turns from one to the other.
     /// </summary>
-    private async Task RunBatchEditorAsync()
+    private async Task ShowManyAsync(int tool)
     {
         if (Denied(SaveAction.BatchEdit)) return;
-        if (_sessionsFor() is not { } session) return;
-        await new BatchScreen(this, session).RunAsync();
+        while (tool >= 0 && _sessionsFor() is { } session)
+        {
+            ManyWindow window = tool == 0 ? new BatchWindow(this, session) : new PresetsWindow(this, session);
+            await window.Completion;
+            tool = window.Next;
+        }
         _canvas.InvalidateSurface();
+    }
+
+    private abstract class ManyWindow : DialWindow
+    {
+        private readonly int tool;
+
+        protected ManyWindow(Grid host, ISpriteService sprites, int tool) : base(host, sprites) => _page = this.tool = tool;
+
+        /// <summary>The tool the disc was turned to, or -1.</summary>
+        public int Next { get; private set; } = -1;
+
+        protected override IReadOnlyList<(string Name, string Icon)> Pages => [("Batch", "art_batch"), ("Presets", "art_preset")];
+
+        protected override IEnumerable<(string, string)> LastKeys => [("LR", "Tool"), ("B", "Close")];
+
+        protected override void TurnPage(int page)
+        {
+            page = (page + Pages.Count) % Pages.Count;
+            if (page == tool) return;
+            Next = page;
+            Close(Changed);
+        }
     }
 
     /// <summary>The unlocked boxes of the save (all when it has no document id).</summary>
-    private List<int> UnlockedBoxes(IEnumerable<int> boxes)
-    {
-        var docId = DocumentId;
-        return [.. boxes.Where(box => docId is null || !Protection.IsBoxLocked(docId, box))];
-    }
+    private List<int> UnlockedBoxes(IEnumerable<int> boxes) => [.. boxes.Where(box => !IsLocked(box))];
 
-    private bool IsLocked(int box) => DocumentId is { } docId && box >= 0 && Protection.IsBoxLocked(docId, box);
+    /// <summary>
+    /// A locked box. In Let's Go the Pokémon move from box to box whenever one leaves, so there the
+    /// lock is on each of them, and a box is locked while all of its own are.
+    /// </summary>
+    private bool IsLocked(int box)
+    {
+        if (DocumentId is not { } docId || box < 0) return false;
+        if (Protection.IsBoxLocked(docId, box)) return true;
+        if (!_viewModel.OneList || !Protection.LocksAnyMon(docId) || _sessionsFor() is not { } session) return false;
+        var held = _viewModel.AllSlots.Where(s => s.Box == box && s.Species is not null).ToList();
+        return held.Count > 0 && held.All(s => Protection.IsMonLocked(docId, box, s.Slot, session.GetRngInfo(box, s.Slot).Pid, anywhere: true));
+    }
 
     /// <summary>The non-empty Pokémon of some boxes (box -1 is the party), read once.</summary>
     private static List<EntityDetail> ReadMons(ISaveEngineSession session, IEnumerable<int> boxes)
@@ -80,7 +112,8 @@ public sealed partial class BoxBrowserPage
 
     // ══ Sort ══════════════════════════════════════════════════════════════
 
-    private sealed class SortScreen : ToolScreen
+    /// <summary>The orders on the disc, and the box as it would be once sorted; nothing moves before Sort.</summary>
+    private sealed class SortWindow : DialWindow
     {
         private static readonly (string Label, SortCriteria Criteria, string Normal, string Reversed)[] Keys =
         [
@@ -93,46 +126,42 @@ public sealed partial class BoxBrowserPage
             ("Shiny first", SortCriteria.ShinyFirst, "Shinies first", "Shinies last"),
             ("Trainer (OT)", SortCriteria.OriginalTrainer, "A to Z", "Z to A"),
         ];
-        private static readonly string[] Scopes = ["This box", "Range", "All boxes"];
 
-        private readonly BoxBrowserPage _page;
+        private static readonly string[] Icons = ["px_code", "px_rename", "px_level", "art_stats", "px_type", "px_calendar", "icon_shiny", "art_card"];
+
+        private readonly BoxBrowserPage _page0;
         private readonly ISaveEngineSession _session;
         private readonly Dictionary<(int, int), EntityDetail> _mons = [];
-        private int _key;
+        private readonly Dictionary<int, List<(EntityDetail Mon, int Box, int Slot)?>> _after = [];
         private bool _reverse;
-        private int _scope;
-        private int _from;
-        private int _to;
-        private List<SortPreviewBox> _preview = [];
-        private int _count;
+        private int _scope, _from, _to, _view, _count;
         private string _status = "";
 
-        public SortScreen(BoxBrowserPage page, ISaveEngineSession session) : base(page._hostGrid)
+        public SortWindow(BoxBrowserPage page, ISaveEngineSession session) : base(page._hostGrid, page._sprites)
         {
-            _page = page;
-            _session = session;
+            (_page0, _session) = (page, session);
             var box = page._viewModel.BoxIndex;
             _scope = box >= 0 ? 0 : 2;
             _from = Math.Max(0, box);
             _to = Math.Min(page._viewModel.BoxCount - 1, _from + 1);
-            Focus = SortPaint.KeyBase;
-            Rebuild();
+            Work();
+            Open();
         }
 
-        private int BoxCount => _page._viewModel.BoxCount;
+        private int _key => base._page;
 
-        protected override IReadOnlyList<(string Key, string Label, PadButton Button)> Prompts =>
-        [
-            ("A", "Choose", PadButton.A), ("Y", "Sort", PadButton.Y), ("LR", "Order by", PadButton.R),
-            ("X", "Reverse", PadButton.X), ("B", "Close", PadButton.B),
-        ];
+        private int BoxCount => _page0._viewModel.BoxCount;
 
-        /// <summary>The boxes the sort writes (locked ones out, except a single box chosen on purpose, as before).</summary>
+        protected override IReadOnlyList<(string Name, string Icon)> Pages => [.. Keys.Select((k, i) => (Words[i], Icons[i]))];
+
+        private static readonly string[] Words = ["Dex no.", "A to Z", "Level", "IVs", "Type", "Age", "Shiny", "Trainer"];
+
+        /// <summary>The boxes the sort writes (locked ones out, except a single box chosen on purpose).</summary>
         private IReadOnlyList<int> Targets() => _scope switch
         {
-            0 => _page._viewModel.BoxIndex >= 0 ? [_page._viewModel.BoxIndex] : [],
-            1 => _page.UnlockedBoxes(Enumerable.Range(Math.Min(_from, _to), Math.Abs(_to - _from) + 1)),
-            _ => _page.UnlockedBoxes(Enumerable.Range(0, BoxCount)),
+            0 => _page0._viewModel.BoxIndex >= 0 ? [_page0._viewModel.BoxIndex] : [],
+            1 => _page0.UnlockedBoxes(Enumerable.Range(Math.Min(_from, _to), Math.Abs(_to - _from) + 1)),
+            _ => _page0.UnlockedBoxes(Enumerable.Range(0, BoxCount)),
         };
 
         /// <summary>The boxes the preview shows: the targets, plus the locked ones in the scope as they are.</summary>
@@ -152,155 +181,132 @@ public sealed partial class BoxBrowserPage
             return mon;
         }
 
-        private void Rebuild()
+        /// <summary>Where everyone would stand.</summary>
+        private void Work()
         {
             var targets = Targets();
-            var criteria = Keys[_key].Criteria;
             IReadOnlyList<(int Box, int Slot)>? order = null;
-            try { order = targets.Count == 0 ? [] : _session.PreviewSortOrder(criteria, targets, _reverse); }
+            try { order = targets.Count == 0 ? [] : _session.PreviewSortOrder(Keys[_key].Criteria, targets, _reverse); }
             catch (Exception e) when (e is ArgumentException or InvalidOperationException or NotSupportedException) { }
-            _status = order is null ? "This save can't be sorted here" : HardcoreMode.Blocks(SaveAction.Move, out var why) ? why : "";
+            _status = order is null ? "This save can't be sorted here." : HardcoreMode.Blocks(SaveAction.Move, out var why) ? why : "";
             _count = order?.Count ?? 0;
             var placed = 0;
-            _preview = [];
+            _after.Clear();
+            // A Gen 1 or 2 box holds 20: the sort fills each box only that far, and so does its preview.
+            var capacity = _page0._viewModel.BoxCapacity;
             foreach (var box in Shown())
             {
-                var locked = _scope != 0 && _page.IsLocked(box);
-                // A Gen 1 or 2 box holds 20: the sort fills each box only that far, and so does its preview.
-                var capacity = _page._viewModel.BoxCapacity;
-                var mons = new List<EntityDetail?>(capacity);
-                if (locked || order is null)
-                    for (var slot = 0; slot < capacity; slot++) mons.Add(Mon(box, slot) is { IsEmpty: false } m ? m : null);
-                else
-                    for (var slot = 0; slot < capacity; slot++)
-                        mons.Add(placed < order.Count ? Mon(order[placed].Box, order[placed++].Slot) : null);
-                _preview.Add(Card(box, mons, locked));
+                var stays = order is null || !targets.Contains(box);
+                var slots = new List<(EntityDetail, int, int)?>(capacity);
+                for (var slot = 0; slot < capacity; slot++)
+                {
+                    var (b, i) = stays ? (box, slot) : placed < order!.Count ? order[placed++] : (-1, -1);
+                    slots.Add(b >= 0 && Mon(b, i) is { IsEmpty: false } mon ? (mon, b, i) : null);
+                }
+                _after[box] = slots;
             }
+            _view = Math.Clamp(_view, 0, Math.Max(0, _after.Count - 1));
         }
 
-        private SortPreviewBox Card(int box, List<EntityDetail?> mons, bool locked)
+        private int Box => Shown() is { Count: > 0 } shown ? shown[Math.Min(_view, shown.Count - 1)] : -1;
+
+        private (EntityDetail Mon, int Box, int Slot)? Pointed =>
+            At("s") is { } i && _after.TryGetValue(Box, out var slots) && i < slots.Count ? slots[i] : null;
+
+        protected override void Lay()
         {
-            var icons = mons.Select(m => m is null ? null : IconOf(_page._sprites, m.Look, RedrawLater)).ToList();
-            var shiny = mons.Select(m => m?.IsShiny ?? false).ToList();
-            var name = SafeBoxName(box);
-            var present = mons.OfType<EntityDetail>().ToList();
-            if (locked) return new SortPreviewBox(name, icons, shiny, true, "Locked: stays as it is");
-            if (present.Count == 0) return new SortPreviewBox(name, icons, shiny, false, "Empty");
-            var (first, last) = (present[0], present[^1]);
-            string caption = Keys[_key].Criteria switch
+            if (Box < 0 || !_after.TryGetValue(Box, out var slots)) { _empty = "Pick a box first: the party can't be sorted."; Scopes(); return; }
+            if (_after.Count > 1)
+                Tabs(Title, [.. Shown().Select(SafeBoxName)], _view, i => _view = i, turning: true);
+            var columns = slots.Count == 20 ? 5 : 6;
+            var rows = (slots.Count + columns - 1) / columns;
+            var (wide, tall) = ((Right - Left - 8) / columns, (Dial.BoxBottom - Dial.BoxTop - 6) / rows);
+            for (var i = 0; i < slots.Count; i++)
             {
-                SortCriteria.DexNumber => $"#{first.Species:000} → #{last.Species:000}",
-                SortCriteria.LevelDesc => $"Lv. {first.Level} → {last.Level}",
-                SortCriteria.IvTotalDesc => $"IVs {first.IVs.Sum()} → {last.IVs.Sum()}",
-                SortCriteria.ShinyFirst => present.Count(m => m.IsShiny) is var n && n > 0 ? $"{n} shiny" : "No shiny",
-                SortCriteria.OriginalTrainer => $"{first.OriginalTrainer} → {last.OriginalTrainer}",
-                _ => $"{first.SpeciesName} → {last.SpeciesName}",
+                var (x, y) = (Left + 6 + i % columns * wide, Dial.BoxTop + 3 + i / columns * tall);
+                var cell = new EditCell($"s{i}", EditKind.Slot, x, x + wide - 2, y, y + tall - 1) { Look = slots[i]?.Mon.Look };
+                Add(cell, slots[i] is not { } on ? new(null)
+                    : new(null, on.Mon.SpeciesName, on.Box == Box && on.Slot == i ? "stays there." : on.Box == Box ? $"from slot {on.Slot + 1}." : $"from {SafeBoxName(on.Box)}, slot {on.Slot + 1}."));
+            }
+            Do(_count == 0 ? "Nothing to sort" : $"Sort {_count} Pokémon", "art_sort", SortAsync, "+", "Sort", _count == 0 || HardcoreMode.Blocks(SaveAction.Move, out _));
+            Do(_reverse ? Keys[_key].Reversed : Keys[_key].Normal, "px_reverse", () => { _reverse = !_reverse; Work(); }, "X", "Reverse");
+            Scopes();
+        }
+
+        private void Scopes()
+        {
+            Do(_scope switch { 0 => "This box", 1 => "From box to box", _ => "All the boxes" }, "art_boxes", () =>
+            {
+                _scope = (_scope + 1) % 3;
+                if (_scope == 0 && _page0._viewModel.BoxIndex < 0) _scope = 1;
+                _view = 0;
+                Work();
+            }, "-", "Boxes");
+            if (_scope != 1) return;
+            Do($"From {SafeBoxName(Math.Min(_from, _to))}", "px_range", () => AskAsync(true));
+            Do($"To {SafeBoxName(Math.Max(_from, _to))}", "px_range", () => AskAsync(false));
+        }
+
+        private async Task AskAsync(bool first)
+        {
+            (_from, _to) = (Math.Min(_from, _to), Math.Max(_from, _to));
+            if (await StatsPopup.ShowSingleAsync(_host, first ? "From box" : "To box", (first ? _from : _to) + 1, BoxCount, min: 1) is not { } number) return;
+            if (first) _from = number - 1; else _to = number - 1;
+            _view = 0;
+            Work();
+        }
+
+        private string Title => Words[_key];
+
+        protected override bool ShowsWalls => true;
+
+        protected override EditScene Dress(EditScene scene)
+        {
+            var on = Pointed;
+            return scene with
+            {
+                Title = Title, Aside = _after.Count > 1 ? "" : Box < 0 ? "" : Told(),
+                Wall = Box < 0 ? null : _page0.WallOf(_session, Box),
+                Look = on?.Mon.Look, Emblem = "art_sort", Types = on?.Mon.Types ?? [],
+                Name = on is { } mon ? Shown0(mon.Mon) : "Once sorted",
+                Note = _after.Count > 1 ? Told() : "",
+                Told = _status.Length > 0 ? _status : scene.Told, More = _status.Length > 0 ? "" : scene.More,
             };
-            if (Keys[_key].Criteria == SortCriteria.Type && first.Types is { Count: > 0 } a && last.Types is { Count: > 0 } b)
-                return new SortPreviewBox(name, icons, shiny, false, caption, a[0], b[0]);
-            return new SortPreviewBox(name, icons, shiny, false, caption);
+        }
+
+        private static string Shown0(EntityDetail mon) => mon.Nickname.Length > 0 ? mon.Nickname : mon.SpeciesName;
+
+        /// <summary>What the box would run from and to.</summary>
+        private string Told()
+        {
+            if (_scope != 0 && _page0.IsLocked(Box)) return "Locked, it stays as it is.";
+            var present = _after[Box].OfType<(EntityDetail Mon, int, int)>().Select(x => x.Mon).ToList();
+            if (present.Count == 0) return "Empty";
+            var (first, last) = (present[0], present[^1]);
+            return Keys[_key].Criteria switch
+            {
+                SortCriteria.DexNumber => $"#{first.Species:000} to #{last.Species:000}",
+                SortCriteria.LevelDesc => $"Lv. {first.Level} to {last.Level}",
+                SortCriteria.IvTotalDesc => $"IVs {first.IVs.Sum()} to {last.IVs.Sum()}",
+                SortCriteria.ShinyFirst => present.Count(m => m.IsShiny) is var n && n > 0 ? $"{n} shiny" : "No shiny",
+                SortCriteria.OriginalTrainer => $"{first.OriginalTrainer} to {last.OriginalTrainer}",
+                _ => $"{first.SpeciesName} to {last.SpeciesName}",
+            };
+        }
+
+        protected override IEnumerable<(string, string)> LastKeys => [("LR", "Order"), ("B", "Close")];
+
+        protected override void TurnPage(int page)
+        {
+            base._page = (page + Pages.Count) % Pages.Count;
+            Work();
+            Build();
         }
 
         private string SafeBoxName(int box)
         {
             try { return _session.GetBoxName(box) is { Length: > 0 } n ? n : $"BOX {box + 1}"; }
             catch (Exception e) when (e is ArgumentException or InvalidOperationException or NotSupportedException) { return $"BOX {box + 1}"; }
-        }
-
-        private void RedrawLater() => MainThread.BeginInvokeOnMainThread(() => { Rebuild(); Redraw(); });
-
-        protected override ToolHits Paint(SKCanvas canvas, SKImageInfo info)
-        {
-            var scene = new SortScene([.. Keys.Select(k => k.Label)], _key, [Keys[_key].Normal, Keys[_key].Reversed], _reverse,
-                Scopes, _scope, Math.Min(_from, _to) + 1, Math.Max(_from, _to) + 1, _scope == 1, _preview, Scroll, Focus, _count,
-                !HardcoreMode.Blocks(SaveAction.Move, out _), _status, PromptLabels(), TypePlates.Paint);
-            return SortPaint.Paint(canvas, info, scene, PixelTypeface());
-        }
-
-        private void SetKey(int key)
-        {
-            _key = (key + Keys.Length) % Keys.Length;
-            Rebuild();
-        }
-
-        private void SetScope(int scope)
-        {
-            if (scope == 0 && _page._viewModel.BoxIndex < 0)
-            {
-                _status = "The party can't be sorted: pick a box first";
-                return;
-            }
-            _scope = scope;
-            Scroll = 0;
-            Rebuild();
-            if (scope != 1 && Focus is SortPaint.From or SortPaint.To) Focus = SortPaint.ScopeBase + scope;
-        }
-
-        private void Step(int id, int direction)
-        {
-            if (BoxCount == 0) return;
-            if (id == SortPaint.From) _from = (_from + direction + BoxCount) % BoxCount;
-            else _to = (_to + direction + BoxCount) % BoxCount;
-            Rebuild();
-        }
-
-        protected override void Select(int id, SKPoint at)
-        {
-            base.Select(id, at);
-            Choose(id);
-            if (id is SortPaint.From or SortPaint.To && Hits?.Targets.FirstOrDefault(t => t.Id == id).Rect is { Width: > 0 } r)
-                Step(id, at.X < r.MidX ? -1 : 1);
-        }
-
-        private bool Choose(int id)
-        {
-            switch (id)
-            {
-                case >= SortPaint.KeyBase and < SortPaint.Normal: SetKey(id - SortPaint.KeyBase); return true;
-                case SortPaint.Normal or SortPaint.Reversed: _reverse = id == SortPaint.Reversed; Rebuild(); return true;
-                case >= SortPaint.ScopeBase and < SortPaint.From: SetScope(id - SortPaint.ScopeBase); return true;
-                default: return false;
-            }
-        }
-
-        protected override async Task ActivateAsync(int id)
-        {
-            if (Choose(id)) return;
-            if (id == SortPaint.From || id == SortPaint.To) { Step(id, 1); return; }
-            if (id == SortPaint.Go) await SortAsync();
-        }
-
-        protected override bool Horizontal(int direction)
-        {
-            if (Focus is SortPaint.From or SortPaint.To)
-            {
-                // Past the end of a stepper the d-pad walks on, as everywhere else.
-                Step(Focus, direction);
-                return true;
-            }
-            return false;
-        }
-
-        protected override bool Vertical(int direction)
-        {
-            if (Focus != SortPaint.Preview || Hits is null) return false;
-            var size = Canvas.CanvasSize;
-            var next = Math.Clamp(Scroll + direction * SortPaint.RowStep(new SKSizeI((int)size.Width, (int)size.Height), _preview.Count), 0f, Hits.MaxScroll);
-            if (Math.Abs(next - Scroll) < 0.5f) return false;
-            Scroll = next;
-            return true;
-        }
-
-        protected override bool Button(PadButton button)
-        {
-            switch (button)
-            {
-                case PadButton.L: SetKey(_key - 1); return true;
-                case PadButton.R: SetKey(_key + 1); return true;
-                case PadButton.X: _reverse = !_reverse; Rebuild(); return true;
-                case PadButton.Y: Activate(SortPaint.Go); return true;
-                default: return false;
-            }
         }
 
         private async Task SortAsync()
@@ -316,9 +322,9 @@ public sealed partial class BoxBrowserPage
                 1 => $"Pokémon move between boxes {Math.Min(_from, _to) + 1:00} and {Math.Max(_from, _to) + 1:00}. Locked boxes stay as they are.",
                 _ => "Pokémon move between boxes. Locked boxes stay as they are.",
             };
-            var confirmed = await PadMenu.ConfirmAsync(Host, "Sort now?", $"{Keys[_key].Label}, {(reverse ? Keys[_key].Reversed : Keys[_key].Normal).ToLowerInvariant()}. {scopeText}", "Sort");
+            var confirmed = await PadMenu.ConfirmAsync(_host, "Sort now?", $"{Keys[_key].Label}, {(reverse ? Keys[_key].Reversed : Keys[_key].Normal).ToLowerInvariant()}. {scopeText}", "Sort");
             if (!confirmed) return;
-            var vm = _page._viewModel;
+            var vm = _page0._viewModel;
             var sorted = await vm.RunMutationAsync(session =>
             {
                 var placed = session.SortBoxes(criteria, boxes, reverse);
@@ -326,13 +332,13 @@ public sealed partial class BoxBrowserPage
             }, Math.Max(0, vm.SelectedSlot), refreshSlot: false, action: SaveAction.Move);
             if (!sorted) { _status = vm.Status; return; }
             vm.RefreshAllSlots();
-            Close();
+            Close(true);
         }
     }
 
     // ══ Batch editor ══════════════════════════════════════════════════════
 
-    private sealed class BatchScreen : ToolScreen
+    private sealed partial class BatchWindow : ManyWindow
     {
         private static readonly (string Label, string Summary, string[] Lines)[] Spreads =
         [
@@ -346,50 +352,37 @@ public sealed partial class BoxBrowserPage
 
         private const int Level = 0, Ivs = 1, Evs = 2, Heal = 3, Train = 4, Friend = 5, Names = 6, Items = 7, Expert = 8;
 
-        private readonly BoxBrowserPage _page;
+        private readonly BoxBrowserPage _page0;
         private readonly ISaveEngineSession _session;
         private readonly TrainingCaps _caps;
         private readonly IReadOnlyList<string> _itemNames;
+        private readonly bool _hyperTraining;
         private readonly List<(string Label, int Kind)> _scopes = [];
         private readonly bool[] _on = new bool[9];
-        private int _spread;
+        private int _spread, _scope, _changing, _first;
         private IReadOnlyList<string> _expert = [];
-        private int _scope;
-        private List<EntityDetail> _mons = [];
-        private List<BatchMon> _strip = [];
-        private List<int> _order = [];
-        private int _changing;
-        private int _cursor;
-        private string _field = "";
+        private List<EntityDetail> _mons = [], _order = [];
         private string _status = "";
         private string? _blocked;
         private IReadOnlyList<(int Box, int Slot)>? _slots;
         private IReadOnlyList<int>? _boxes;
 
-        public BatchScreen(BoxBrowserPage page, ISaveEngineSession session) : base(page._hostGrid)
+        public BatchWindow(BoxBrowserPage page, ISaveEngineSession session) : base(page._hostGrid, page._sprites, 0)
         {
-            _page = page;
-            _session = session;
+            (_page0, _session) = (page, session);
             _caps = session.GetTrainingCaps();
             // Hyper Training exists from Sun/Moon on: older games never offer it.
             _hyperTraining = session.Generation >= 7;
             try { _itemNames = session.GetItemNames(); }
             catch (Exception e) when (e is InvalidOperationException or NotSupportedException) { _itemNames = []; }
             var vm = page._viewModel;
-            if (vm.MarkedCount > 0) _scopes.Add(($"Selected ({vm.MarkedCount})", 0));
+            if (vm.MarkedCount > 0) _scopes.Add(($"{vm.MarkedCount} marked", 0));
             _scopes.Add((vm.BoxIndex == -1 ? "The party" : "This box", 1));
             _scopes.Add(("All boxes", 2));
-            Focus = BatchPaint.OpBase;
+            _cursor = "o0";
             SetScope(0);
+            Open();
         }
-
-        private string StatKind => _caps.IvMax == 15 ? "DVs" : "IVs";
-
-        protected override IReadOnlyList<(string Key, string Label, PadButton Button)> Prompts =>
-        [
-            ("A", "Toggle", PadButton.A), ("Y", "Apply", PadButton.Y), ("LR", "Scope", PadButton.R),
-            ("X", "Save as preset", PadButton.X), ("B", "Close", PadButton.B),
-        ];
 
         private IReadOnlyList<string> LinesOf(int op) => op switch
         {
@@ -418,32 +411,29 @@ public sealed partial class BoxBrowserPage
         private void SetScope(int index)
         {
             _scope = Math.Clamp(index, 0, _scopes.Count - 1);
-            var vm = _page._viewModel;
+            var vm = _page0._viewModel;
             _blocked = null;
             _slots = null;
             _boxes = null;
             switch (_scopes[_scope].Kind)
             {
                 case 0:
-                    _slots = vm.MarkedSlots.Where(m => !_page.IsLocked(m.Box)).ToList();
+                    _slots = vm.MarkedSlots.Where(m => !_page0.IsLocked(m.Box)).ToList();
                     if (_slots.Count == 0) _blocked = "Every marked box is locked";
                     break;
                 case 1:
-                    if (_page.IsLocked(vm.BoxIndex)) _blocked = "This box is locked";
+                    if (_page0.IsLocked(vm.BoxIndex)) _blocked = "This box is locked";
                     else _boxes = [vm.BoxIndex];
                     break;
                 default:
-                    _boxes = _page.UnlockedBoxes(Enumerable.Range(0, vm.BoxCount));
+                    _boxes = _page0.UnlockedBoxes(Enumerable.Range(0, vm.BoxCount));
                     if (_boxes.Count == 0) _blocked = "Every box is locked";
                     break;
             }
             _mons = _slots is not null
                 ? [.. _slots.Select(s => Read(s.Box, s.Slot)).OfType<EntityDetail>()]
                 : _boxes is not null ? ReadMons(_session, _boxes) : [];
-            _cursor = 0;
-            _order = [];
-            Scroll = 0;
-            Rebuild();
+            Work();
         }
 
         private EntityDetail? Read(int box, int slot)
@@ -454,210 +444,114 @@ public sealed partial class BoxBrowserPage
 
         private string ItemName(int id) => NameOf(_itemNames, id);
 
-        private void Rebuild()
+        /// <summary>Who changes, those first, so a handful among hundreds is not lost.</summary>
+        private void Work()
         {
             var plan = Plan();
-            // The strip shows the field under the cursor's operation, or the first one ticked.
-            var shown = Focus - BatchPaint.OpBase is var f && f is >= 0 and <= Expert && IsOn(f) ? f
-                : Enumerable.Range(0, Expert + 1).FirstOrDefault(IsOn, -1);
-            var shownLines = shown >= 0 ? LinesOf(shown) : [];
-            _changing = 0;
-            _field = "";
-            var changes = new bool[_mons.Count];
-            for (var i = 0; i < _mons.Count; i++)
-            {
-                changes[i] = plan.Count > 0 && BatchForecast.Of(_mons[i], plan, ItemName).Any(l => l.Changes);
-                if (changes[i]) _changing++;
-            }
-            // Who changes comes first, so a handful among hundreds is not lost down the strip.
-            var pointed = _order.Count > 0 && _cursor < _order.Count ? _order[_cursor] : 0;
-            _order = [.. Enumerable.Range(0, _mons.Count).OrderBy(i => changes[i] ? 0 : 1)];
-            _cursor = Math.Max(0, _order.IndexOf(pointed));
-            _strip = new List<BatchMon>(_mons.Count);
-            foreach (var i in _order)
-            {
-                var mon = _mons[i];
-                var icon = IconOf(_page._sprites, mon.Look, RedrawLater);
-                if (plan.Count == 0)
-                {
-                    _strip.Add(new BatchMon(icon, "", "", true, mon.IsShiny));
-                    continue;
-                }
-                var line = shownLines.Count > 0 ? BatchForecast.Of(mon, shownLines, ItemName).FirstOrDefault() : null;
-                if (line is not null && _field.Length == 0) _field = line.Field.ToUpperInvariant();
-                _strip.Add(new BatchMon(icon, line?.Before ?? "", line is null ? "" : line.Known ? line.After : line.After + "?",
-                    changes[i] && (line?.Changes ?? true), mon.IsShiny));
-            }
-            _status = _blocked ?? (HardcoreMode.Blocks(SaveAction.BatchEdit, out var why) ? why : Focus == BatchPaint.OpBase + Evs ? Spreads[_spread].Label : "");
+            var changes = _mons.Select(m => plan.Count > 0 && BatchForecast.Of(m, plan, ItemName).Any(l => l.Changes)).ToList();
+            _changing = changes.Count(x => x);
+            _order = [.. Enumerable.Range(0, _mons.Count).OrderBy(i => changes[i] ? 0 : 1).Select(i => _mons[i])];
+            _first = 0;
+            _status = _blocked ?? (HardcoreMode.Blocks(SaveAction.BatchEdit, out var why) ? why : "");
         }
 
-        private void RedrawLater() => MainThread.BeginInvokeOnMainThread(() => { Rebuild(); Redraw(); });
+        private const int Rows = 5;
 
-        protected override ToolHits Paint(SKCanvas canvas, SKImageInfo info)
+        protected override void Lay()
         {
-            var ops = new List<BatchOp>
+            Tabs("Batch", [.. _scopes.Select(x => x.Label)], _scope, SetScope);
+            (string Name, string Icon, string End, string More)[] ops =
+            [
+                ("Level", "px_level", "100", "everyone at level 100."),
+                (_caps.IvMax == 15 ? "DVs" : "IVs", "ivs", $"{_caps.IvMax} each", "all six at their best."),
+                ("EVs", "art_stats", _spread == 0 ? "As they are" : Spreads[_spread].Summary, Spreads[_spread].Label + "."),
+                ("Heal, PP Max", "px_heal", "", "full HP, no status, PP at the most."),
+                ("Hyper Training", "px_train", _hyperTraining ? "" : "Not in this game", _hyperTraining ? "only where it's legal." : "it came with Sun and Moon."),
+                ("Friendship", "art_friendship", "255", "as fond of you as can be."),
+                ("Nicknames", "px_rename", "Take off", "back to the species' own names."),
+                ("Held items", "art_helditems", "Take off", "the items are lost."),
+                ("Your own lines", "px_code", _expert.Count == 0 ? "" : _expert.Count == 1 ? "1 line" : $"{_expert.Count} lines", "PKHeX style, one change to a line."),
+            ];
+            Many("o", ops.Length, 1, 44, Foot, 29, i =>
             {
-                new("Level = 100", "", _on[Level]),
-                new($"Max {StatKind} ({_caps.IvMax} everywhere)", "", _on[Ivs]),
-                new("EV spread", Spreads[_spread].Summary, _spread > 0, Cycles: true),
-                new("Heal + PP Max", "", _on[Heal]),
-                _hyperTraining
-                    ? new("Hyper Train where legal", "", _on[Train])
-                    : new("Hyper Training", "Gen 7 on", false),
-                new("Max friendship", "", _on[Friend]),
-                new("Nicknames → species names", "", _on[Names]),
-                new("Remove held items", "", _on[Items]),
-                new("Expert instructions", _expert.Count == 0 ? "" : _expert.Count == 1 ? "1 line" : $"{_expert.Count} lines", _expert.Count > 0, Opens: true),
+                var (name, icon, end, more) = ops[i];
+                var none = i == Train && !_hyperTraining;
+                var cell = Cell("", EditKind.Line) with { Value = name, Icon = icon, End = end, Mood = none || i is Evs or Expert ? 0 : 1, On = IsOn(i), Dark = none };
+                return (cell, new Stop(none ? null : i == Expert ? ExpertAsync : () => { Toggle(i, 1); return Task.CompletedTask; }, name, more,
+                    i == Evs ? way => Toggle(i, way) : null, Verb: i == Expert ? "Write" : i == Evs ? "Next" : IsOn(i) ? "Turn off" : "Turn on"));
+            });
+            var held = _blocked is not null || HardcoreMode.Blocks(SaveAction.BatchEdit, out _);
+            Do(_changing == 0 ? "Nothing to change" : $"Change {_changing}", "art_batch", ApplyAsync, "+", "Apply", held || _changing == 0);
+            Do("Keep as a preset", "art_preset", SaveAsPresetAsync, "Y", "Keep", Plan().Count == 0);
+            if (_order.Count > Rows) Do("The next ones", "px_next", () => _first = _first + Rows < _order.Count ? _first + Rows : 0, null, "Next ones");
+        }
+
+        /// <summary>Six numbers told as what they add up to: there is one line to a Pokémon.</summary>
+        private static string Total(string value)
+        {
+            var six = value.Split('/');
+            return six.Length == 6 && six.All(x => int.TryParse(x, out _)) ? six.Sum(int.Parse).ToString() : value;
+        }
+
+        private void Toggle(int op, int way)
+        {
+            if (op == Evs) _spread = (_spread + way + Spreads.Length) % Spreads.Length;
+            else _on[op] = !_on[op];
+            Work();
+        }
+
+        protected override bool TouchTakes => true;
+
+        protected override EditScene Dress(EditScene scene)
+        {
+            var plan = Plan();
+            // What the operation under the cursor does, or the first one that is on.
+            var shown = At("o") is { } f && IsOn(f) ? f : Enumerable.Range(0, Expert + 1).FirstOrDefault(IsOn, -1);
+            var lines = shown >= 0 ? LinesOf(shown) : [];
+            var rows = new List<EditChange>();
+            foreach (var mon in _order.Skip(_first).Take(Rows)) rows.Add(ChangeOf(mon, lines));
+            var stay = _mons.Count - _changing;
+            return scene with
+            {
+                Title = "Batch", Emblem = "art_batch", Name = plan.Count == 0 ? $"{_mons.Count} Pokémon" : $"{_changing} change",
+                Note = _mons.Count == 0 ? "Nobody here." : plan.Count == 0 ? "" : stay == 0 ? "All of them." : stay == 1 ? "One stays as it is." : $"{stay} stay as they are.",
+                Changes = rows,
+                Told = _status.Length > 0 ? _status : scene.Told, More = _status.Length > 0 ? "" : scene.More,
             };
-            BatchDetail? detail = null;
-            if (_mons.Count > 0)
-            {
-                var mon = _mons[_order.Count == _mons.Count ? _order[Math.Clamp(_cursor, 0, _mons.Count - 1)] : 0];
-                var lines = BatchForecast.Of(mon, Plan(), ItemName);
-                var name = mon.Nickname.Length > 0 && !mon.Nickname.Equals(mon.SpeciesName, StringComparison.OrdinalIgnoreCase) ? mon.Nickname : mon.SpeciesName;
-                detail = new BatchDetail(name, SpriteOf(_page._sprites, mon.Look, RedrawSoon), lines, lines.Any(l => l.Changes));
-            }
-            var scene = new BatchScene([.. _scopes.Select(s => s.Label)], _scope, ops, _field, _strip, _cursor, _changing, _mons.Count,
-                detail, Scroll, Focus, _blocked is null && !HardcoreMode.Blocks(SaveAction.BatchEdit, out _), _status, PromptLabels());
-            return BatchPaint.Paint(canvas, info, scene, PixelTypeface());
         }
 
-        private SKSizeI Size => new((int)Canvas.CanvasSize.Width, (int)Canvas.CanvasSize.Height);
-
-        /// <summary>Keeps the pointed Pokémon's row in view.</summary>
-        private void Follow()
+        /// <summary>What an operation's lines make of one Pokémon, in one line.</summary>
+        private EditChange ChangeOf(EntityDetail mon, IReadOnlyList<string> lines)
         {
-            var (columns, step, view) = BatchPaint.Grid(Size);
-            var top = (_cursor / columns) * step;
-            if (top < Scroll) Scroll = top;
-            else if (top + step > Scroll + view - 12f) Scroll = top + step - view + 12f;
-            Scroll = Math.Clamp(Scroll, 0f, BatchPaint.MaxScroll(Size, _mons.Count));
-        }
-
-        private readonly bool _hyperTraining;
-
-        private void Toggle(int op)
-        {
-            if (op == Train && !_hyperTraining)
-            {
-                _status = "Hyper Training came with Sun and Moon: this game has none.";
-                Redraw();
-                return;
-            }
-            if (op == Evs) _spread = (_spread + 1) % Spreads.Length;
-            else if (op != Expert) _on[op] = !_on[op];
-            Rebuild();
-        }
-
-        protected override void Select(int id, SKPoint at)
-        {
-            base.Select(id, at);
-            if (id >= BatchPaint.MonBase) _cursor = id - BatchPaint.MonBase;
-            else if (id is >= BatchPaint.ScopeBase and < BatchPaint.OpBase) SetScope(id - BatchPaint.ScopeBase);
-            else if (id - BatchPaint.OpBase is var op && op is >= 0 and < Expert)
-            {
-                // A tap on a tick row ticks it; on the EV row's arrows it cycles.
-                if (op == Evs && Hits?.Targets.FirstOrDefault(t => t.Id == id).Rect is { Width: > 0 } r)
-                    _spread = (_spread + (at.X < r.Right - r.Width * 0.2f ? Spreads.Length - 1 : 1)) % Spreads.Length;
-                else Toggle(op);
-            }
-            Rebuild();
-        }
-
-        protected override async Task ActivateAsync(int id)
-        {
-            if (id is >= BatchPaint.ScopeBase and < BatchPaint.OpBase) { SetScope(id - BatchPaint.ScopeBase); return; }
-            if (id == BatchPaint.OpBase + Expert) { await ExpertAsync(); return; }
-            if (id - BatchPaint.OpBase is var op && op is >= 0 and < Expert) { Toggle(op); return; }
-            if (id == BatchPaint.Apply || id >= BatchPaint.MonBase) await ApplyAsync();
+            var line = lines.Count > 0 ? BatchForecast.Of(mon, lines, ItemName).FirstOrDefault() : null;
+            var before = line?.Before ?? $"Lv. {mon.Level}";
+            return new(mon.Look, mon.Nickname.Length > 0 ? mon.Nickname : mon.SpeciesName, Total(before), line is null ? before : line.Known ? Total(line.After) : line.After + "?");
         }
 
         private async Task ExpertAsync()
         {
-            var text = await TextPopup.ShowAsync(Host, "Expert instructions",
+            var text = await TextPopup.ShowAsync(_host, "Expert instructions",
                 $"One per line, PKHeX style, added on top of the ticks (empty clears them):\nLevel=100\nIV_HP={_caps.IvMax}\nShiny=Yes\nEV_ATK={_caps.EvMax}");
             if (text is null) return;
             _expert = text.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-            Rebuild();
-        }
-
-        protected override bool Horizontal(int direction)
-        {
-            if (Focus == BatchPaint.OpBase + Evs)
-            {
-                _spread = (_spread + direction + Spreads.Length) % Spreads.Length;
-                Rebuild();
-                return true;
-            }
-            if (Focus >= BatchPaint.MonBase)
-            {
-                var (columns, _, _) = BatchPaint.Grid(Size);
-                if (direction < 0 && _cursor % columns == 0)
-                {
-                    Focus = BatchPaint.OpBase;
-                    Rebuild();
-                    return true;
-                }
-                _cursor = Math.Clamp(_cursor + direction, 0, _mons.Count - 1);
-                Focus = BatchPaint.MonBase + _cursor;
-                Follow();
-                return true;
-            }
-            if (direction > 0 && Focus is >= BatchPaint.OpBase and <= BatchPaint.Apply && _mons.Count > 0)
-            {
-                // Right from the plan enters the strip where the pointer was.
-                Focus = BatchPaint.MonBase + _cursor;
-                Follow();
-                return true;
-            }
-            return false;
-        }
-
-        protected override bool Vertical(int direction)
-        {
-            if (Focus < BatchPaint.MonBase) return false;
-            var (columns, _, _) = BatchPaint.Grid(Size);
-            var next = _cursor + direction * columns;
-            if (next < 0 || next >= _mons.Count) return true;
-            _cursor = next;
-            Focus = BatchPaint.MonBase + _cursor;
-            Follow();
-            return true;
-        }
-
-        protected override bool Walkable(int id) => id < BatchPaint.MonBase;
-
-        protected override void Scrolled() { }
-
-        public override string ToString() => "Batch editor";
-
-        protected override bool Button(PadButton button)
-        {
-            switch (button)
-            {
-                case PadButton.L: SetScope((_scope - 1 + _scopes.Count) % _scopes.Count); return true;
-                case PadButton.R: SetScope((_scope + 1) % _scopes.Count); return true;
-                case PadButton.Y: Activate(BatchPaint.Apply); return true;
-                case PadButton.X: _ = RunBusyAsync(SaveAsPresetAsync); return true;
-                default: return false;
-            }
+            Work();
         }
 
         /// <summary>The ticks as a personal preset, for the Presets screen.</summary>
         private async Task SaveAsPresetAsync()
         {
             var plan = Plan();
-            if (plan.Count == 0) { _status = "Tick something first"; return; }
-            var name = await TextPopup.ShowAsync(Host, "Save as preset", "Preset name:");
+            if (plan.Count == 0) { _status = "Switch something on first."; return; }
+            var name = await TextPopup.ShowLineAsync(_host, "Save as preset", "Its name.");
             if (string.IsNullOrWhiteSpace(name)) return;
             try
             {
                 new MonPresetStore(MonPresetPath).Save(new MonPreset(Guid.NewGuid().ToString("N"), name.Trim(), plan));
-                _status = $"Saved “{name.Trim()}” in Presets";
+                _status = $"{name.Trim()} is in Presets.";
             }
             catch (Exception e) when (e is ArgumentException or IOException or UnauthorizedAccessException or System.Text.Json.JsonException or InvalidDataException)
             {
-                _status = e.Message;
+                _status = PresetRefusal(e);
             }
         }
 
@@ -665,12 +559,12 @@ public sealed partial class BoxBrowserPage
         {
             if (_blocked is not null) { _status = _blocked; return; }
             var plan = Plan();
-            if (plan.Count == 0) { _status = "No operations selected"; return; }
-            var vm = _page._viewModel;
+            if (plan.Count == 0) { _status = "Switch something on first."; return; }
+            var vm = _page0._viewModel;
             var slots = _slots;
             var boxes = _boxes;
             var scopeText = slots is not null
-                ? $"{slots.Count} selected Pokémon"
+                ? $"{slots.Count} marked Pokémon"
                 : boxes!.Count == 1
                     ? (vm.BoxIndex == -1 ? "the party" : $"box {boxes[0] + 1:00}")
                     : (boxes.Count == vm.BoxCount ? "every box" : $"{boxes.Count} unlocked boxes");
@@ -681,7 +575,7 @@ public sealed partial class BoxBrowserPage
             string? refused = null;
             if (InfoPickers.Info is { } info)
             {
-                var rehearsal = LoadingOverlay.Show(Host, "Checking…");
+                var rehearsal = LoadingOverlay.Show(_host, "Checking…");
                 try { dryRun = await Task.Run(() => info.DryRunBatch(_session, plan, boxes, slots)); }
                 catch (Exception e) when (e is ArgumentException or InvalidOperationException) { }
                 // A ROM hack's own batch reader refuses what its game can't take (an item, a line).
@@ -690,21 +584,21 @@ public sealed partial class BoxBrowserPage
             }
             if (refused is not null)
             {
-                await PadMenu.ShowAsync(Host, "Not applied", refused, "OK");
+                await PadMenu.ShowAsync(_host, "Not applied", refused, "OK");
                 return;
             }
             if (dryRun is { Targeted: > 0, Affected: 0 })
             {
-                await PadMenu.ShowAsync(Host, "Nothing would change", $"The {dryRun.Targeted} Pokémon in {scopeText} already match every operation.", "OK");
+                await PadMenu.ShowAsync(_host, "Nothing would change", $"The {dryRun.Targeted} Pokémon in {scopeText} already match every operation.", "OK");
                 return;
             }
             var impact = dryRun is null
                 ? $"{_mons.Count} Pokémon in {scopeText} will change."
                 : $"{dryRun.Affected} of {dryRun.Targeted} Pokémon in {scopeText} would change." +
                   // A ROM hack's Pokémon are never judged: no line about legality there.
-                  (!_session.SupportsLegalityAnalysis ? "" : dryRun.BecomeIllegal > 0 ? $"\n⚠ {dryRun.BecomeIllegal} would become ILLEGAL." : "\nNone would become illegal.") +
-                  (dryRun.AlreadyIllegal > 0 ? $"\n{dryRun.AlreadyIllegal} of them are already illegal." : "");
-            var confirmed = await PadMenu.ConfirmAsync(Host, dryRun is { BecomeIllegal: > 0 } ? "Apply? some would turn illegal" : "Apply batch edit?",
+                  (!_session.SupportsLegalityAnalysis ? "" : dryRun.BecomeIllegal > 0 ? $"\n⚠ {dryRun.BecomeIllegal} would become illegal." : "\nNone would become illegal.") +
+                  (dryRun.AlreadyIllegal > 0 ? dryRun.AlreadyIllegal == 1 ? "\n1 is already illegal." : $"\n{dryRun.AlreadyIllegal} are already illegal." : "");
+            var confirmed = await PadMenu.ConfirmAsync(_host, dryRun is { BecomeIllegal: > 0 } ? "Apply anyway?" : "Apply batch edit?",
                 $"{impact}\n{string.Join(" · ", plan)}", "Apply");
             if (!confirmed) return;
 
@@ -717,47 +611,39 @@ public sealed partial class BoxBrowserPage
             }, Math.Max(0, vm.SelectedSlot), refreshSlot: false, action: SaveAction.BatchEdit);
             if (!ok) { _status = vm.Status; return; }
             vm.RefreshAllSlots();
-            Close();
+            Close(true);
         }
     }
 
     // ══ Presets ═══════════════════════════════════════════════════════════
 
-    private sealed class PresetsScreen : ToolScreen
+    private sealed class PresetsWindow : ManyWindow
     {
         private sealed record Entry(string Title, string Summary, IReadOnlyList<string> Lines, PresetKind Kind, MonPreset? Custom = null, bool Countable = true, string? Short = null);
 
-        private readonly BoxBrowserPage _page;
+        private readonly BoxBrowserPage _page0;
         private readonly ISaveEngineSession _session;
         private readonly TrainingCaps _caps;
         private readonly IReadOnlyList<string> _itemNames;
         private readonly MonPresetStore _store = new(MonPresetPath);
         private List<Entry> _entries = [];
-        private List<PresetCard> _cards = [];
-        private int _scope;
+        private List<int?> _counts = [];
         private IReadOnlyList<int> _boxes = [];
         private List<EntityDetail> _mons = [];
-        private int _cursor;
-        private int _featured;
+        private int _scope, _featured;
         private string _status = "";
 
-        public PresetsScreen(BoxBrowserPage page, ISaveEngineSession session) : base(page._hostGrid)
+        public PresetsWindow(BoxBrowserPage page, ISaveEngineSession session) : base(page._hostGrid, page._sprites, 1)
         {
-            _page = page;
-            _session = session;
+            (_page0, _session) = (page, session);
             _caps = session.GetTrainingCaps();
             try { _itemNames = session.GetItemNames(); }
             catch (Exception e) when (e is InvalidOperationException or NotSupportedException) { _itemNames = []; }
-            Focus = PresetPaint.CardBase;
             LoadEntries();
+            _cursor = "p0";
             SetScope(0);
+            Open();
         }
-
-        protected override IReadOnlyList<(string Key, string Label, PadButton Button)> Prompts =>
-        [
-            ("A", "Apply", PadButton.A), ("LR", "Pokémon", PadButton.R), ("X", "Rename / delete", PadButton.X),
-            ("Y", "New", PadButton.Y), ("B", "Close", PadButton.B),
-        ];
 
         private void LoadEntries()
         {
@@ -767,7 +653,7 @@ public sealed partial class BoxBrowserPage
             [
                 new("Level 50 flat", "Level → 50", ["Level=50"], PresetKind.Apply),
                 new("Level 100", "Level → 100", ["Level=100"], PresetKind.Apply),
-                new(perfect, $"Every {(_caps.IvMax == 15 ? "DV" : "IV")} → {_caps.IvMax}", [.. stats.Select(s => $"IV_{s}={_caps.IvMax}")], PresetKind.Apply, Short: _caps.IvMax == 15 ? "6DV" : "6IV"),
+                new(perfect, $"Every {(_caps.IvMax == 15 ? "DV" : "IV")} → {_caps.IvMax}", [.. stats.Select(s => $"IV_{s}={_caps.IvMax}")], PresetKind.Apply, Short: _caps.IvMax == 15 ? "6 DVs" : "6 IVs"),
                 new("0 Attack IV (special)", "Attack IV → 0, for special attackers", ["IV_ATK=0"], PresetKind.Apply, Short: "0 Attack IV"),
                 new("0 Speed IV (Trick Room)", "Speed IV → 0, for Trick Room teams", ["IV_SPE=0"], PresetKind.Apply, Short: "0 Speed IV"),
                 new("Reset EVs", "Every EV → 0", [.. stats.Select(s => $"EV_{s}=0")], PresetKind.Apply),
@@ -783,7 +669,7 @@ public sealed partial class BoxBrowserPage
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Text.Json.JsonException or InvalidDataException)
             {
-                _status = "Your presets could not be read";
+                _status = "Your presets couldn't be read";
             }
             _entries.Add(new("Export box (Showdown)", "", [], PresetKind.Other, Short: "Export box"));
             _entries.Add(new("Import Showdown sets to this box", "Into empty slots.", [], PresetKind.Other, Short: "Import Showdown"));
@@ -793,139 +679,95 @@ public sealed partial class BoxBrowserPage
         private void SetScope(int scope)
         {
             _scope = scope;
-            var vm = _page._viewModel;
-            _boxes = scope == 0 ? [vm.BoxIndex] : _page.UnlockedBoxes(Enumerable.Range(0, vm.BoxCount));
+            var vm = _page0._viewModel;
+            _boxes = scope == 0 ? [vm.BoxIndex] : _page0.UnlockedBoxes(Enumerable.Range(0, vm.BoxCount));
             _mons = ReadMons(_session, _boxes);
             _featured = 0;
-            Rebuild();
+            Count();
         }
+
+        private void Count() => _counts = [.. _entries.Select(e => e.Kind == PresetKind.Apply && e.Countable ? _mons.Count(m => BatchForecast.Changes(m, e.Lines)) : (int?)null)];
 
         private string ItemName(int id) => NameOf(_itemNames, id);
 
-        private void Rebuild()
-        {
-            _cursor = Math.Clamp(_cursor, 0, Math.Max(0, _entries.Count - 1));
-            _cards = [.. _entries.Select(e => new PresetCard(e.Short ?? e.Title, e.Summary,
-                e.Kind == PresetKind.Apply && e.Countable ? _mons.Count(m => BatchForecast.Changes(m, e.Lines)) : null,
-                e.Kind, e.Custom is not null))];
-            if (_status.Length == 0 || _status.StartsWith("Box", StringComparison.Ordinal) || _status.StartsWith("Every", StringComparison.Ordinal) || _status.StartsWith("All", StringComparison.Ordinal))
-                _status = _scope == 1 && _boxes.Count == 0 ? "Every box is locked"
-                    : _scope == 0 ? $"Box {_page._viewModel.BoxIndex + 1:00} · {_mons.Count} Pokémon" : $"All unlocked boxes · {_mons.Count} Pokémon";
-        }
+        private Entry? Entry0 => At("p") is { } i && i < _entries.Count ? _entries[i] : null;
 
-        protected override ToolHits Paint(SKCanvas canvas, SKImageInfo info)
+        private static string IconOf(Entry e) => e switch
         {
-            PresetFeatured? featured = null;
-            var entry = _entries[Math.Clamp(_cursor, 0, _entries.Count - 1)];
-            if (_mons.Count > 0)
+            { Kind: PresetKind.New } => "px_create",
+            { Custom: not null } => "art_preset",
+            { Kind: PresetKind.Other } => e.Title.StartsWith("Export", StringComparison.Ordinal) ? "art_export" : "art_showdown",
+            _ => e.Lines[0] switch
             {
-                var mon = _mons[Math.Clamp(_featured, 0, _mons.Count - 1)];
-                var nicknamed = mon.Nickname.Length > 0 && !mon.Nickname.Equals(mon.SpeciesName, StringComparison.OrdinalIgnoreCase);
-                var name = nicknamed ? mon.Nickname : mon.SpeciesName;
-                var facts = nicknamed ? $"{mon.SpeciesName} · Lv. {mon.Level}" : $"Lv. {mon.Level} · OT {mon.OriginalTrainer}";
-                featured = new PresetFeatured(name, facts, SpriteOf(_page._sprites, mon.Look, RedrawSoon), mon.IsShiny,
-                    mon.Types ?? [], BatchForecast.Of(mon, entry.Lines, ItemName), _featured, _mons.Count);
+                var l when l.StartsWith("Level", StringComparison.Ordinal) => "px_level",
+                var l when l.StartsWith("IV", StringComparison.Ordinal) => "ivs",
+                var l when l.StartsWith("EV", StringComparison.Ordinal) => "art_stats",
+                var l when l.StartsWith("Hyper", StringComparison.Ordinal) => "px_train",
+                _ => "art_friendship",
+            },
+        };
+
+        protected override void Lay()
+        {
+            Tabs("Presets", [_page0._viewModel.BoxIndex < 0 ? "The party" : "This box", "Unlocked boxes"], _scope, SetScope);
+            Many("p", _entries.Count, 2, 44, Foot, 44, i =>
+            {
+                var e = _entries[i];
+                var note = _counts[i] is { } n ? n == 0 ? "No change" : $"{n} to change" : e.Kind == PresetKind.New ? "Your own" : e.Countable ? "" : "Where it's legal";
+                return (Cell("", EditKind.Line) with { Value = e.Short ?? e.Title, Note = note, Icon = IconOf(e), Dark = _counts[i] == 0 },
+                    new Stop(() => TakeAsync(e), e.Short ?? e.Title, "", Verb: e.Kind == PresetKind.Apply ? "Apply" : "Open"));
+            });
+            if (Entry0 is not { } on) return;
+            if (on.Kind == PresetKind.Apply)
+            {
+                var count = At("p") is { } at ? _counts[at] : null;
+                Do(count is { } n ? n == 0 ? "Nothing to change" : $"Apply to {n}" : "Apply", "art_batch", () => TakeAsync(on), off: count == 0 || HardcoreMode.Blocks(SaveAction.BatchEdit, out _));
+                if (_mons.Count > 1) Do("Another Pokémon", "px_next", () => _featured = (_featured + 1) % _mons.Count, null, "Another");
             }
-            var scene = new PresetScene(["This box", "All unlocked boxes"], _scope, _cards, _cursor, Scroll, featured, Focus,
-                !HardcoreMode.Blocks(SaveAction.BatchEdit, out _), _status, PromptLabels(), TypePlates.Paint);
-            return PresetPaint.Paint(canvas, info, scene, PixelTypeface());
+            Do("New preset", "px_create", CreateAsync, "+", "New");
+            if (on.Custom is not null) Do("Rename or delete", "px_rename", ManageAsync, "X", "Rename");
         }
 
-        private SKSizeI Size => new((int)Canvas.CanvasSize.Width, (int)Canvas.CanvasSize.Height);
-
-        private void Follow()
+        private async Task TakeAsync(Entry entry)
         {
-            var (columns, step, view) = PresetPaint.Grid(Size);
-            var top = (_cursor / columns) * step;
-            if (top < Scroll) Scroll = top;
-            else if (top + step > Scroll + view) Scroll = top + step - view;
-            Scroll = Math.Clamp(Scroll, 0f, PresetPaint.MaxScroll(Size, _cards.Count));
-        }
-
-        protected override void Select(int id, SKPoint at)
-        {
-            base.Select(id, at);
-            if (id >= PresetPaint.CardBase) _cursor = id - PresetPaint.CardBase;
-            else if (id >= PresetPaint.ScopeBase) SetScope(id - PresetPaint.ScopeBase);
-        }
-
-        protected override async Task ActivateAsync(int id)
-        {
-            if (id is >= PresetPaint.ScopeBase and < PresetPaint.CardBase) { SetScope(id - PresetPaint.ScopeBase); return; }
-            if (id < PresetPaint.CardBase) return;
-            _cursor = id - PresetPaint.CardBase;
-            var entry = _entries[_cursor];
-            switch (entry.Kind)
+            _status = "";
+            if (entry.Kind == PresetKind.New) await CreateAsync();
+            else if (entry.Kind == PresetKind.Apply) await ApplyAsync(entry);
+            else if (entry.Title.StartsWith("Export", StringComparison.Ordinal)) await _page0.ExportBoxShowdownFromEngineAsync();
+            else
             {
-                case PresetKind.New: await CreateAsync(); return;
-                case PresetKind.Other:
-                    if (entry.Title.StartsWith("Export", StringComparison.Ordinal)) await _page.ExportBoxShowdownFromEngineAsync();
-                    else
-                    {
-                        await _page.ImportShowdownSetsToBoxAsync();
-                        SetScope(_scope);
-                    }
-                    return;
-                default: await ApplyAsync(entry); return;
+                await _page0.ImportShowdownSetsToBoxAsync();
+                SetScope(_scope);
             }
         }
 
-        // The cards are a grid of three: the d-pad walks it by index so it can scroll.
-        protected override bool Vertical(int direction)
+        protected override void Aimed()
         {
-            if (Focus < PresetPaint.CardBase)
-            {
-                if (direction > 0) { Focus = PresetPaint.CardBase + _cursor; Follow(); return true; }
-                return false;
-            }
-            var next = _cursor + direction * 3;
-            if (next < 0)
-            {
-                Focus = PresetPaint.ScopeBase + _scope;
-                return true;
-            }
-            if (next >= _cards.Count) next = _cards.Count - 1;
-            if (next / 3 == _cursor / 3) return true;
-            _cursor = next;
-            Focus = PresetPaint.CardBase + _cursor;
-            Follow();
-            return true;
+            _status = "";
+            if (ActOf(_cursor) is null) Build();
         }
 
-        protected override bool Horizontal(int direction)
+        protected override EditScene Dress(EditScene scene)
         {
-            if (Focus < PresetPaint.CardBase) return false;
-            var next = _cursor + direction;
-            if (next < 0 || next >= _cards.Count || next / 3 != _cursor / 3) return true;
-            _cursor = next;
-            Focus = PresetPaint.CardBase + _cursor;
-            Follow();
-            return true;
-        }
-
-        protected override bool Walkable(int id) => id < PresetPaint.CardBase;
-
-        protected override bool Button(PadButton button)
-        {
-            switch (button)
+            var mon = _mons.Count == 0 ? null : _mons[Math.Clamp(_featured, 0, _mons.Count - 1)];
+            var rows = mon is null || Entry0 is not { Kind: PresetKind.Apply } on ? []
+                : BatchForecast.Of(mon, on.Lines, ItemName).Take(5).Select(l => new EditChange(null, l.Field, l.Before, l.Known ? l.After : l.After + "?")).ToList();
+            return scene with
             {
-                case PadButton.L or PadButton.R when _mons.Count > 0:
-                    _featured = (_featured + (button == PadButton.R ? 1 : -1) + _mons.Count) % _mons.Count;
-                    return true;
-                case PadButton.Y: _ = RunBusyAsync(CreateAsync); return true;
-                case PadButton.X: _ = RunBusyAsync(ManageAsync); return true;
-                default: return false;
-            }
+                Title = "Presets", Look = mon?.Look, Emblem = "art_preset", Types = mon?.Types ?? [],
+                Name = mon is null ? "Nobody here" : mon.Nickname.Length > 0 ? mon.Nickname : mon.SpeciesName, Changes = rows,
+                Told = _status.Length > 0 ? _status : scene.Told, More = _status.Length > 0 ? "" : scene.More,
+            };
         }
 
         private async Task ApplyAsync(Entry entry)
         {
             if (_boxes.Count == 0) { _status = "Every box is locked"; return; }
             if (entry.Lines.Count == 0) return;
-            var vm = _page._viewModel;
+            var vm = _page0._viewModel;
             var boxes = _boxes;
             var scopeText = boxes.Count == vm.BoxCount ? "every unlocked box" : _scope == 1 ? $"{boxes.Count} unlocked boxes" : $"box {vm.BoxIndex + 1:00}";
-            var confirmed = await PadMenu.ConfirmAsync(Host, "Apply preset?", $"{entry.Title} on {scopeText}. Backed up first.", "Apply");
+            var confirmed = await PadMenu.ConfirmAsync(_host, "Apply preset?", $"{entry.Title} on {scopeText}. Restore points can undo it.", "Apply");
             if (!confirmed) return;
             var lines = entry.Lines;
             var ok = await vm.RunMutationAsync(s =>
@@ -937,17 +779,19 @@ public sealed partial class BoxBrowserPage
             }, Math.Max(0, vm.SelectedSlot), refreshSlot: false, action: SaveAction.BatchEdit);
             vm.RefreshAllSlots();
             _status = vm.Status;
-            if (ok) SetScope(_scope);
+            if (!ok) return;
+            Changed = true;
+            SetScope(_scope);
         }
 
         private async Task CreateAsync()
         {
-            var name = await TextPopup.ShowAsync(Host, "New preset", "Preset name:");
+            var name = await TextPopup.ShowLineAsync(_host, "New preset", "Its name.");
             if (string.IsNullOrWhiteSpace(name)) return;
-            var lines = await TextPopup.ShowAsync(Host, "Preset lines",
+            var lines = await TextPopup.ShowAsync(_host, "Preset lines",
                 $"One per line, PKHeX style:\nLevel=50\nIV_SPE=0\nFriendship=255\nEV_ATK={_caps.EvMax}");
             if (string.IsNullOrWhiteSpace(lines)) return;
-            Save(new MonPreset(Guid.NewGuid().ToString("N"), name.Trim(), Split(lines)), $"Made “{name.Trim()}”");
+            Save(new MonPreset(Guid.NewGuid().ToString("N"), name.Trim(), Split(lines)), $"{name.Trim()} is ready.");
         }
 
         private static string[] Split(string text) => text.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
@@ -958,53 +802,50 @@ public sealed partial class BoxBrowserPage
             {
                 _store.Save(preset);
                 LoadEntries();
-                _cursor = Math.Max(0, _entries.FindIndex(e => e.Custom?.Id == preset.Id));
-                Focus = PresetPaint.CardBase + _cursor;
+                Count();
+                _cursor = _spot = $"p{Math.Max(0, _entries.FindIndex(e => e.Custom?.Id == preset.Id))}";
                 _status = done;
-                Rebuild();
-                Follow();
             }
             catch (Exception e) when (e is ArgumentException or IOException or UnauthorizedAccessException or System.Text.Json.JsonException or InvalidDataException)
             {
-                _status = e.Message;
+                _status = PresetRefusal(e);
             }
         }
 
         /// <summary>X on one of the player's own cards: rename, change its lines or delete it.</summary>
         private async Task ManageAsync()
         {
-            if (_entries[Math.Clamp(_cursor, 0, _entries.Count - 1)].Custom is not { } preset)
+            if (Entry0?.Custom is not { } preset)
             {
                 _status = "Only your own presets can be renamed or deleted";
                 return;
             }
-            var choice = await PadMenu.ShowAsync(Host, preset.Name, string.Join(" · ", preset.Lines),
+            var choice = await PadMenu.ShowAsync(_host, preset.Name, string.Join(" · ", preset.Lines),
                 new PadOption("Rename", IconPath: "script"),
                 new PadOption("Change its lines", IconPath: "code"),
                 new PadOption("Delete", IconPath: "close"));
             switch (choice)
             {
                 case "Rename":
-                    var name = await TextPopup.ShowAsync(Host, "Rename preset", $"A new name for “{preset.Name}”:");
-                    if (!string.IsNullOrWhiteSpace(name)) Save(preset with { Name = name.Trim() }, "Renamed");
+                    var name = await TextPopup.ShowLineAsync(_host, "Rename preset", "", preset.Name);
+                    if (!string.IsNullOrWhiteSpace(name)) Save(preset with { Name = name.Trim() }, "Renamed.");
                     break;
                 case "Change its lines":
-                    var lines = await TextPopup.ShowAsync(Host, "Preset lines", $"Its lines now:\n{string.Join("\n", preset.Lines)}");
-                    if (!string.IsNullOrWhiteSpace(lines)) Save(preset with { Lines = Split(lines) }, "Lines changed");
+                    var lines = await TextPopup.ShowAsync(_host, "Preset lines", $"Its lines now:\n{string.Join("\n", preset.Lines)}");
+                    if (!string.IsNullOrWhiteSpace(lines)) Save(preset with { Lines = Split(lines) }, "Its lines are changed.");
                     break;
                 case "Delete":
-                    if (!await PadMenu.ConfirmAsync(Host, "Delete preset?", preset.Name, "Delete")) return;
+                    if (!await PadMenu.ConfirmAsync(_host, "Delete preset?", preset.Name, "Delete")) return;
                     try
                     {
                         _store.Delete(preset.Id);
                         LoadEntries();
-                        _status = "Deleted";
-                        Rebuild();
-                        Focus = PresetPaint.CardBase + _cursor;
+                        Count();
+                        _status = "Deleted.";
                     }
                     catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Text.Json.JsonException or InvalidDataException)
                     {
-                        _status = e.Message;
+                        _status = PresetRefusal(e);
                     }
                     break;
             }

@@ -43,7 +43,7 @@ public sealed class ThemePicker : IPadPagingHandler
     private long _noticeUntil;
     private const int NoticeMs = 2800;
 
-    public static Task<ColorTheme?> ShowAsync(Grid host) => new ThemePicker(host)._result.Task;
+    public static Task<ColorTheme?> ShowAsync(Grid host) => TouchMode.On ? ThemeSheet.ShowAsync(host) : new ThemePicker(host)._result.Task;
 
     private ThemePicker(Grid host)
     {
@@ -54,7 +54,7 @@ public sealed class ThemePicker : IPadPagingHandler
 
         _canvas = new SKCanvasView { EnableTouchEvents = true };
         _canvas.PaintSurface += PaintGuard.Wrap("ThemePicker.Paint", Paint);
-        _canvas.Touch += Touch;
+        _canvas.Touch += TouchGuard.Wrap("ThemePicker.Touch", Touch);
         _pacer = new FramePacer(new FrameInvalidator(_canvas));
         _touchScroll = new TouchScroller(_canvas.Dispatcher, () => _scroll.Value, offset => { _scroll.Snap(offset); _pacer.Kick(); },
             () => _maxScroll, () => _viewHeight, () => new SKRect(float.MaxValue, 0, float.MaxValue, 1), slop: 10 * (float)Math.Max(1, DeviceDisplay.Current.MainDisplayInfo.Density), grabWidth: 0);
@@ -64,6 +64,15 @@ public sealed class ThemePicker : IPadPagingHandler
     }
 
     public bool OnPadButton(PadButton button)
+    {
+        var was = _cursor;
+        var taken = Press(button);
+        // The cursor is where it was: no tick.
+        if (_cursor == was) _router?.Still();
+        return taken;
+    }
+
+    private bool Press(PadButton button)
     {
         switch (button)
         {
@@ -111,7 +120,7 @@ public sealed class ThemePicker : IPadPagingHandler
         args.Handled = true;
         // Touch locations arrive in canvas pixels, like the tile rects.
         if (args.ActionType == SKTouchAction.Pressed) _follow = false;
-        if (_touchScroll.Handle(args.ActionType, args.Location) is not { } point) return;
+        if (_touchScroll.Handle(args) is not { } point) return;
         foreach (var (rect, button) in _hintHits)
         {
             if (!rect.Contains(point)) continue;
@@ -174,7 +183,7 @@ public sealed class ThemePicker : IPadPagingHandler
             {
                 // A flat veil of the picker's own void: the theme shows through, dim, until it is earned.
                 using var veil = new SKPaint { Color = Pksm.LogoVoid.WithAlpha(0xC4), IsAntialias = true };
-                canvas.DrawRoundRect(tile, tileH * 0.04f, tileH * 0.04f, veil);
+                canvas.DrawRoundRectPx(tile, tileH * 0.04f, tileH * 0.04f, veil);
             }
             using var border = new SKPaint
             {
@@ -183,7 +192,7 @@ public sealed class ThemePicker : IPadPagingHandler
                 StrokeWidth = (i == _cursor ? 4 : 1.5f) * _density,
                 IsAntialias = true,
             };
-            canvas.DrawRoundRect(tile, tileH * 0.04f, tileH * 0.04f, border);
+            canvas.DrawRoundRectPx(tile, tileH * 0.04f, tileH * 0.04f, border);
             var name = locked ? Hint(theme) : theme.Id == _currentId ? $"{theme.Name} (in use)" : theme.Name;
             PksmPaint.CenterText(canvas, name, tile.MidX, tile.Bottom + caption * 0.6f, small,
                 i == _cursor ? Pksm.ShinyGold : locked ? ColorTheme.Current.InkSoft : ColorTheme.Current.Bright, SKColors.Black, SKTextAlign.Center);
@@ -202,9 +211,9 @@ public sealed class ThemePicker : IPadPagingHandler
             // The notice takes the hint bar's place: one flat line, gone after a moment.
             var inset = SKRect.Inflate(hintBar, -6 * _density, -4 * _density);
             using var plate = new SKPaint { Color = Pksm.LogoVoid, IsAntialias = true };
-            canvas.DrawRoundRect(inset, 6 * _density, 6 * _density, plate);
+            canvas.DrawRoundRectPx(inset, 6 * _density, 6 * _density, plate);
             using var rim = new SKPaint { Color = Pksm.SelectBorder, IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = 2 * _density };
-            canvas.DrawRoundRect(inset, 6 * _density, 6 * _density, rim);
+            canvas.DrawRoundRectPx(inset, 6 * _density, 6 * _density, rim);
             PksmPaint.CenterText(canvas, _notice!, hintBar.MidX, hintBar.MidY, small, Pksm.OnDark(ColorTheme.Current.Bright), SKColors.Black, SKTextAlign.Center);
         }
         else _notice = null;
@@ -212,6 +221,6 @@ public sealed class ThemePicker : IPadPagingHandler
     }
 
     /// <summary>What a locked theme asks for, in its name's place: "???" while its achievement is a secret.</summary>
-    private static string Hint(ColorTheme theme) =>
+    internal static string Hint(ColorTheme theme) =>
         AchievementRewards.Find(theme.RewardKey) is { } reward ? reward.Secret ? "???" : reward.Hint : "???";
 }

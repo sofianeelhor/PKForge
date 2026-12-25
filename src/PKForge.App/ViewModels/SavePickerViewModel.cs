@@ -3,6 +3,7 @@ using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using PKForge.Domain;
+using PKForge.Infrastructure;
 
 namespace PKForge.App.ViewModels;
 
@@ -17,7 +18,7 @@ public sealed partial class SaveCard(IReadOnlyList<DetectedSave> saves) : Observ
     public SaveCard(DetectedSave save) : this([save]) { }
 
     /// <summary>The tile's saves, most recently played first.</summary>
-    public IReadOnlyList<DetectedSave> Saves { get; } = saves;
+    public IReadOnlyList<DetectedSave> Saves { get; private set; } = saves;
     /// <summary>The representative save: art, color and name come from it (all saves share them).</summary>
     public DetectedSave Save => Saves[0];
     public int SaveCount => Saves.Count;
@@ -44,9 +45,6 @@ public sealed partial class SaveCard(IReadOnlyList<DetectedSave> saves) : Observ
     /// <summary>The game (chosen or detected), for filters and release order - never the custom name.</summary>
     public string GameLabel => Save.Identity?.GameLabel ?? Save.GameLabel;
     public int Generation => Save.Generation;
-    public string? TrainerName => Save.TrainerName;
-    public string? PlayTime => Save.PlayTime;
-    public string FileName => Save.FileName;
 
     /// <summary>"Ash · 12:34", the file name when the trainer block is unreadable, or the trainers of a shared tile.</summary>
     public string TrainerLine
@@ -74,6 +72,16 @@ public sealed partial class SaveCard(IReadOnlyList<DetectedSave> saves) : Observ
     public string DetailLine => SaveDescriptions.GroupDetail(Saves.Count > 0 ? Saves : [Save]);
 
     public string? ColorKey => Save.Identity?.ColorKey;
+
+    /// <summary>Everything the tile shows, but for a picture of the player's replaced by another one.</summary>
+    private (string, string, string, string?, int, int, string?, string?) Shown =>
+        (ShelfTitle, TrainerLine, DetailLine, ColorKey, Generation, SaveCount, Save.ArtLabel, Save.CustomArtKey);
+
+    /// <summary>Whether the tile would show the same with <paramref name="other"/>'s saves.</summary>
+    internal bool ShowsAs(SaveCard other) => Shown == other.Shown;
+
+    /// <summary>The same files read again, when nothing the tile shows has changed.</summary>
+    internal void Take(IReadOnlyList<DetectedSave> saves) => Saves = saves;
 
     [ObservableProperty] private bool _isSelected;
 }
@@ -159,16 +167,56 @@ public partial class SavePickerViewModel : ObservableObject
     public ObservableCollection<DetectedSave> Saves { get; } = [];
 
     /// <summary>Saves the player hid, for "Show hidden saves".</summary>
-    public IReadOnlyList<DetectedSave> HiddenSaves => [.. _detected.Select(Resolve).Where(s => s.Identity?.IsHidden == true)];
+    public IReadOnlyList<DetectedSave> HiddenSaves => [.. _detected.Select(kept => Resolve(kept.Save)).Where(s => s.Identity?.IsHidden == true)];
 
     /// <summary>The shelf view: one card per game identity (see <see cref="SaveShelf"/>). Rebuilt on every scan.</summary>
-    public ObservableCollection<SaveCard> Groups { get; } = [];
+    public ObservableCollection<SaveCard> Groups => _groups;
+    private readonly Shelf _groups = [];
+
+    /// <summary>
+    /// The cartridges, changed all at once: added one by one, each made Home lay out the whole row
+    /// again and count it again. When the same files stand in the same places, only the tiles that show
+    /// something else are made again.
+    /// </summary>
+    private sealed class Shelf : ObservableCollection<SaveCard>
+    {
+        /// <param name="changed">A save whose tile is made again even when it reads the same: its picture may be another one.</param>
+        public void Fill(IEnumerable<SaveCard> cards, string? changed = null)
+        {
+            var filled = cards.ToList();
+            if (filled.Count == 0 && Count == 0) return;
+            if (SaveShelf.SameTiles([.. Items.Select(card => card.Saves)], [.. filled.Select(card => card.Saves)]))
+            {
+                for (var i = 0; i < filled.Count; i++)
+                {
+                    var (old, card) = (Items[i], filled[i]);
+                    if (old.ShowsAs(card) && card.Saves.All(save => save.DocumentId != changed))
+                    {
+                        old.Take(card.Saves);
+                        continue;
+                    }
+                    card.IsSelected = old.IsSelected;
+                    SetItem(i, card);
+                }
+                return;
+            }
+            Items.Clear();
+            foreach (var card in filled) Items.Add(card);
+            OnPropertyChanged(new System.ComponentModel.PropertyChangedEventArgs(nameof(Count)));
+            OnPropertyChanged(new System.ComponentModel.PropertyChangedEventArgs("Item[]"));
+            OnCollectionChanged(new System.Collections.Specialized.NotifyCollectionChangedEventArgs(System.Collections.Specialized.NotifyCollectionChangedAction.Reset));
+        }
+    }
 
     public ISaveIdentityStore Identities => _identities;
 
-    private readonly HashSet<string> _saveIds = new(StringComparer.Ordinal);
-    /// <summary>Scanner output as detected (no identity applied), in discovery order.</summary>
-    private readonly List<DetectedSave> _detected = [];
+    /// <summary>Scanner output as detected (no identity applied), in discovery order: the last scan's, whole.</summary>
+    private readonly List<ShelvedSave> _detected = [];
+    /// <summary>The saves PKForge wrote since the scan under way began; null when there is none.</summary>
+    private Dictionary<string, DetectedSave>? _writtenMeanwhile;
+    private int _scan;
+    private bool _lastShelfAsked;
+    private Task _lastShelfKept = Task.CompletedTask;
     private readonly List<string> _rejectedCandidates = [];
     private readonly List<string> _scanDiagnostics = [];
 
@@ -191,6 +239,11 @@ public partial class SavePickerViewModel : ObservableObject
     /// <summary>What is running while <see cref="IsBusy"/>, for "still busy" messages.</summary>
     public string BusyWith => _busyWith;
 
+    private const string ScanWork = "a scan";
+
+    /// <summary>The shelf is being read: what it shows is what the scan before found.</summary>
+    public bool IsScanning => IsBusy && _busyWith == ScanWork;
+
     /// <summary>No scan or open takes this long; past it, the busy flag is a leftover.</summary>
     private static readonly TimeSpan StuckAfter = TimeSpan.FromMinutes(2);
 
@@ -205,15 +258,12 @@ public partial class SavePickerViewModel : ObservableObject
         IsBusy = false;
         return true;
     }
-    [ObservableProperty] private bool _showWizard = !Preferences.Default.Get(SetupDoneKey, false);
 
-    /// <summary>First-run setup is done once the user links anything (or skips).</summary>
-    [RelayCommand]
-    public void CompleteSetup()
-    {
-        Preferences.Default.Set(SetupDoneKey, true);
-        ShowWizard = false;
-    }
+    /// <summary>This player already used PKForge before the setup they are shown.</summary>
+    public static bool Returning => Preferences.Default.Get(SetupDoneKey, false);
+
+    /// <summary>First-run setup is done: from then on this is a returning player.</summary>
+    public void CompleteSetup() => Preferences.Default.Set(SetupDoneKey, true);
 
     /// <summary>Set true by the page when a save was opened, so it can pop back.</summary>
     public bool OpenedSave { get; private set; }
@@ -262,87 +312,75 @@ public partial class SavePickerViewModel : ObservableObject
     {
         if (IsBusy && !ReleaseIfStuck()) return;
         var roots = _roots.GetRoots();
+        var first = !_lastShelfAsked;
+        _lastShelfAsked = true;
         if (roots.Count == 0)
         {
             // The last link was just removed: the shelf must not keep its cartridges.
             Saves.Clear();
             Groups.Clear();
-            _saveIds.Clear();
             _detected.Clear();
-            Status = "Nothing linked yet. Link your emulator with Y.";
+            Status = TouchMode.On ? "Nothing linked yet." : "Nothing linked yet. Add games with Y.";
             return;
         }
 
         var scanWatch = System.Diagnostics.Stopwatch.StartNew();
+        var scan = ++_scan;
+        var found = new List<ShelvedSave>();
+        var written = _writtenMeanwhile = new(StringComparer.Ordinal);
+        var ids = new HashSet<string>(StringComparer.Ordinal);
         try
         {
-            _busyWith = "a scan";
+            _busyWith = ScanWork;
             IsBusy = true;
-            Saves.Clear();
-            Groups.Clear();
-            _saveIds.Clear();
-            _detected.Clear();
+            // What is no longer linked leaves at once; the rest stays until it has been read again.
+            if (_detected.Any(kept => !LastShelf.IsLinked(kept, roots))) ShowFound([.. _detected.Where(kept => LastShelf.IsLinked(kept, roots))]);
+            // The setup brings the games in itself, once they are read.
+            var last = first && !Views.SetupWizard.Wanted ? ShowLastShelfAsync(roots) : Task.CompletedTask;
             var filesSeen = 0;
             _rejectedCandidates.Clear();
             _savesPerRoot.Clear();
             _scanDiagnostics.Clear();
             _scanDiagnostics.Add($"PKForge scan report · {DateTimeOffset.Now:O}");
             _scanDiagnostics.Add($"Linked roots: {roots.Count}");
-            foreach (var root in roots)
+            // Off the screen's thread from one folder to the next: the tiles of the last shelf are being made on it.
+            var told = new Progress<string>(text =>
+            {
+                if (scan != _scan || _writtenMeanwhile is null) return;
+                Status = text;
+                // A folder that never answers is named in the report too.
+                _scanDiagnostics.Add(text);
+            });
+            var read = await Task.Run(() => ReadRootsAsync(roots, told));
+            await last;
+            // Given up on for taking too long, and another one has run since.
+            if (scan != _scan) return;
+            foreach (var (root, result, error) in read)
             {
                 _scanDiagnostics.Add(string.Empty);
                 _scanDiagnostics.Add($"ROOT kind={root.Kind} name={root.DisplayName}");
                 _scanDiagnostics.Add($"TREE URI {root.TreeId}");
-                _scanningRoot = root.TreeId;
-                var rootWatch = System.Diagnostics.Stopwatch.StartNew();
-                Status = $"Scanning {SaveDescriptions.EmulatorName(root.Kind)} unit · {root.DisplayName}…";
-                try
-                {
-                    if (_detection is IIncrementalEmulatorDetectionService incremental)
-                    {
-                        await foreach (var update in incremental.ScanIncrementalAsync(root.TreeId, root.Kind))
-                        {
-                            if (!update.IsComplete)
-                            {
-                                if (update.Save is { } save)
-                                    AddSave(save);
-                                continue;
-                            }
-
-                            filesSeen += update.FilesSeen;
-                            if (update.Diagnostics is { } diagnostics)
-                                _scanDiagnostics.AddRange(diagnostics);
-                            if (update.RejectedCandidates is { } rejectedCandidates)
-                            {
-                                foreach (var rejected in rejectedCandidates)
-                                    _rejectedCandidates.Add($"{root.Kind}: {rejected}");
-                            }
-                            _scanDiagnostics.Add($"RESULT files={update.FilesSeen} saves={update.SavesFound} rejected={update.RejectedCandidates?.Count ?? 0}");
-                        }
-                    }
-                    else
-                    {
-                        var result = await _detection.ScanAsync(root.TreeId, root.Kind);
-                        filesSeen += result.FilesSeen;
-                        if (result.Diagnostics is { } diagnostics)
-                            _scanDiagnostics.AddRange(diagnostics);
-                        foreach (var rejected in result.RejectedCandidates)
-                            _rejectedCandidates.Add($"{root.Kind}: {rejected}");
-                        _scanDiagnostics.Add($"RESULT files={result.FilesSeen} saves={result.Saves.Count} rejected={result.RejectedCandidates.Count}");
-                        foreach (var save in result.Saves)
-                            AddSave(save);
-                    }
-                }
-                catch (Exception error)
+                if (result is null)
                 {
                     _scanDiagnostics.Add($"ROOT FAILED {error}");
-                    Status = $"Scan of {SaveDescriptions.EmulatorName(root.Kind)} failed. {Domain.ErrorText.Plain(error)}";
+                    continue;
                 }
-                PerfTrace.Log($"scan.root[{root.Kind}]", rootWatch);
+                filesSeen += result.FilesSeen;
+                if (result.Diagnostics is { } diagnostics)
+                    _scanDiagnostics.AddRange(diagnostics);
+                foreach (var rejected in result.RejectedCandidates)
+                    _rejectedCandidates.Add($"{root.Kind}: {rejected}");
+                _scanDiagnostics.Add($"RESULT files={result.FilesSeen} saves={result.Saves.Count} rejected={result.RejectedCandidates.Count}");
+                foreach (var save in result.Saves)
+                    AddSave(save, root.TreeId);
             }
-            _scanningRoot = null;
+            // A folder unlinked while it was read has nothing on the shelf either.
+            var linked = _roots.GetRoots();
+            found.RemoveAll(kept => !LastShelf.IsLinked(kept, linked));
+            ShowFound(found);
+            _lastShelfKept = _lastShelfKept.ContinueWith(_ => LastShelf.Save(LastShelfPath, AndroidEmulatorScanner.InstallEpoch, found),
+                CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default);
             AppLog.Info("scan", $"{roots.Count} linked folder(s): {Saves.Count} save(s), {filesSeen} file(s) scanned, {_rejectedCandidates.Count} rejected");
-            RebuildGroups();
             // The National Pokédex takes in every game on the shelf: each dex was read by the scan
             // itself (and is cached with it), so this is a merge in the background, nothing reopened.
             IPlatformApplication.Current?.Services.GetService<NationalDexService>()?.ObserveScan([.. Saves]);
@@ -359,25 +397,95 @@ public partial class SavePickerViewModel : ObservableObject
             PerfTrace.Log("scan.total", scanWatch);
             if (!_shelfReadyLogged) { _shelfReadyLogged = true; PerfTrace.SinceProcessStart("start.shelf-ready"); }
             Status = (Saves.Count == 0
-                ? $"No games found. Scanned {filesSeen} file(s), {_rejectedCandidates.Count} looked like saves but did not parse."
-                : $"{Saves.Count} save(s) on the shelf. Scanned {filesSeen} file(s).") + aside;
+                ? (filesSeen == 0 ? "No games found." : $"No games found in {Words.Count(filesSeen, "file")}.") + (_rejectedCandidates.Count == 0 ? ""
+                    : $" {_rejectedCandidates.Count} looked like {(_rejectedCandidates.Count == 1 ? "a save" : "saves")} but couldn't be read.")
+                : $"{Words.Count(Saves.Count, "save")} on the shelf, from {Words.Count(filesSeen, "file")}.") + aside;
         }
         finally
         {
-            IsBusy = false;
+            if (scan == _scan)
+            {
+                _writtenMeanwhile = null;
+                IsBusy = false;
+            }
+        }
+
+        void AddSave(DetectedSave save, string root)
+        {
+            if (!ids.Add(save.DocumentId))
+                return;
+            _savesPerRoot[root] = _savesPerRoot.GetValueOrDefault(root) + 1;
+            // Written by PKForge while the folders were read: the scan may have seen the file as it was before.
+            found.Add(new ShelvedSave(root, written.GetValueOrDefault(save.DocumentId, save)));
         }
     }
 
-    private void AddSave(DetectedSave save)
+    /// <summary>Reads the linked folders one after the other; one that can't be read says so and the others go on.</summary>
+    private async Task<List<(WatchedRoot Root, EmulatorScanResult? Result, Exception? Error)>> ReadRootsAsync(
+        IReadOnlyList<WatchedRoot> roots, IProgress<string> told)
     {
-        if (!_saveIds.Add(save.DocumentId))
-            return;
-        if (_scanningRoot is { } scanning)
-            _savesPerRoot[scanning] = _savesPerRoot.GetValueOrDefault(scanning) + 1;
+        var read = new List<(WatchedRoot, EmulatorScanResult?, Exception?)>(roots.Count);
+        foreach (var root in roots)
+        {
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            told.Report($"Scanning {SaveDescriptions.EmulatorName(root.Kind)} · {root.DisplayName}…");
+            try { read.Add((root, await _detection.ScanAsync(root.TreeId, root.Kind).ConfigureAwait(false), null)); }
+            catch (Exception error)
+            {
+                read.Add((root, null, error));
+                told.Report($"Scan of {SaveDescriptions.EmulatorName(root.Kind)} failed. {Domain.ErrorText.Plain(error)}");
+            }
+            PerfTrace.Log($"scan.root[{root.Kind}]", watch);
+        }
+        return read;
+    }
 
-        _detected.Add(save);
-        var resolved = Resolve(save);
-        if (resolved.Identity?.IsHidden != true) Saves.Add(resolved);
+    private static string LastShelfPath => Path.Combine(FileSystem.AppDataDirectory, "last-shelf.json");
+
+    private static Task<IReadOnlyList<ShelvedSave>>? _lastShelfRead;
+
+    /// <summary>Starts reading what the last scan kept, off the UI thread: at the launch, before Home asks for it.</summary>
+    internal static void ReadLastShelf() =>
+        _lastShelfRead ??= Task.Run(() => LastShelf.Read(LastShelfPath, AndroidEmulatorScanner.InstallEpoch));
+
+    /// <summary>The shelf as it was found the last time, while this launch's scan reads it again.</summary>
+    private async Task ShowLastShelfAsync(IReadOnlyList<WatchedRoot> roots)
+    {
+        try
+        {
+            ReadLastShelf();
+            var last = LastShelf.StillLinked(await _lastShelfRead!, roots);
+            _lastShelfRead = null;
+            if (last.Count == 0) return;
+            PerfTrace.SinceProcessStart("start.last-shelf-read");
+            ShowFound(last);
+            PerfTrace.SinceProcessStart("start.last-shelf");
+        }
+        catch (Exception error) when (error is not OutOfMemoryException) { AppLog.Warn("scan", $"The last shelf could not be shown: {error.Message}"); }
+    }
+
+    /// <summary>Puts what a scan found on the shelf, all at once, with the cursor where it was.</summary>
+    private void ShowFound(IReadOnlyList<ShelvedSave> found)
+    {
+        var at = Groups.ToList().FindIndex(card => card.IsSelected);
+        var selected = at < 0 ? null : Groups[at].Saves.Select(save => save.DocumentId).ToHashSet(StringComparer.Ordinal);
+        _detected.Clear();
+        _detected.AddRange(found);
+        FillSaves();
+        RebuildGroups();
+        if (selected is null || Groups.Count == 0) return;
+        // Its save is gone: the game that took its place.
+        var target = Groups.FirstOrDefault(card => card.Saves.Any(save => selected.Contains(save.DocumentId))) ?? Groups[Math.Min(at, Groups.Count - 1)];
+        foreach (var card in Groups) card.IsSelected = ReferenceEquals(card, target);
+    }
+
+    /// <summary>The visible saves in discovery order, so hiding and showing keep the shelf stable.</summary>
+    private void FillSaves()
+    {
+        var visible = _detected.Select(kept => Resolve(kept.Save)).Where(s => s.Identity?.IsHidden != true).ToList();
+        Saves.Clear();
+        foreach (var save in visible) Saves.Add(save);
+        OnPropertyChanged(nameof(HiddenSaves));
     }
 
     /// <summary>Saves cached by an older build carry no guess: rebuild one from the label.</summary>
@@ -392,24 +500,40 @@ public partial class SavePickerViewModel : ObservableObject
         return detected with { GameLabel = identity.DisplayName, Guess = guess, Identity = identity };
     }
 
-    /// <summary>The save as detected, before the player's identity (for the identity sheet).</summary>
-    public DetectedSave? DetectedFor(string documentId) => _detected.FirstOrDefault(s => s.DocumentId == documentId);
+    /// <summary>The save as detected, before the player's identity (for its card).</summary>
+    public DetectedSave? DetectedFor(string documentId) => _detected.FirstOrDefault(kept => kept.Save.DocumentId == documentId)?.Save;
+
+    /// <summary>
+    /// One save as it is now that PKForge wrote it: the scan's date, team lead and play time would be
+    /// those of before, and a whole new scan takes far longer.
+    /// </summary>
+    public void Refresh(string documentId, SaveDescription read, DateTimeOffset written)
+    {
+        ArgumentNullException.ThrowIfNull(read);
+        var index = _detected.FindIndex(kept => kept.Save.DocumentId == documentId);
+        if (index < 0) return;
+        var old = _detected[index].Save;
+        var guess = SaveIdentityRules.Guess(read.GameName, read.Generation, old.FileName, old.RomFileName, old.GameLabel);
+        var now = old with
+        {
+            GameLabel = guess.Label, Guess = guess, LastModified = written, Generation = read.Generation, TrainerName = read.TrainerName,
+            PlayTime = read.PlayTime, Language = read.Language, TrainerId = read.TrainerId, Dex = read.Dex, Lead = read.Lead,
+        };
+        _detected[index] = _detected[index] with { Save = now };
+        if (_writtenMeanwhile is { } meanwhile) meanwhile[documentId] = now;
+        OnIdentityChanged(documentId);
+    }
 
     private void OnIdentityChanged(string documentId)
     {
         void Apply()
         {
-            var index = _detected.FindIndex(s => s.DocumentId == documentId);
-            if (index < 0) return;
-            // Rebuild the visible list in discovery order so hiding and showing keep the shelf stable.
-            var visible = _detected.Select(Resolve).Where(s => s.Identity?.IsHidden != true).ToList();
-            Saves.Clear();
-            foreach (var save in visible) Saves.Add(save);
-            OnPropertyChanged(nameof(HiddenSaves));
+            if (!_detected.Any(kept => kept.Save.DocumentId == documentId)) return;
+            FillSaves();
             // Keep the highlight on the tile that now holds the edited save (it may have
             // moved to its own tile after a rename), else on whatever was selected.
             var selected = Groups.FirstOrDefault(g => g.IsSelected)?.Saves.Select(s => s.DocumentId).ToHashSet();
-            RebuildGroups();
+            RebuildGroups(documentId);
             var target = Groups.FirstOrDefault(g => selected?.Contains(documentId) == true && g.Saves.Any(s => s.DocumentId == documentId))
                 ?? Groups.FirstOrDefault(g => selected is not null && g.Saves.Any(s => selected.Contains(s.DocumentId)));
             foreach (var card in Groups) card.IsSelected = ReferenceEquals(card, target);
@@ -449,77 +573,25 @@ public partial class SavePickerViewModel : ObservableObject
         RebuildGroups();
     }
 
-    private void RebuildGroups()
+    private void RebuildGroups(string? changed = null)
     {
-        Groups.Clear();
         IEnumerable<SaveCard> groups = SaveShelf.Group(Saves).Select(saves => new SaveCard(saves));
 
         groups = _filterKey switch
         {
-            "release" => groups.OrderBy(ReleaseRank).ThenBy(g => g.DisplayName, StringComparer.OrdinalIgnoreCase),
+            "release" => groups.OrderBy(group => GameOrder.RankOf(group.GameLabel, group.Generation)).ThenBy(g => g.DisplayName, StringComparer.OrdinalIgnoreCase),
             "az" => groups.OrderBy(g => g.DisplayName, StringComparer.OrdinalIgnoreCase),
             _ => groups.Where(g => ShelfFilter.Matches(_filterKey, g.Generation, g.GameLabel,
                 ShelfFilter.IsRomHack(g.Save.Identity, g.Save.Guess))),
         };
-        foreach (var group in groups)
-            Groups.Add(group);
+        _groups.Fill(groups, changed);
     }
-
-    /// <summary>
-    /// Chronological shelf order: Red/Blue (1996) through Legends: Z-A, with the
-    /// GameCube side games and romhacks slotted next to the era they belong to.
-    /// Unknown labels fall back to generation order.
-    /// </summary>
-    private static int ReleaseRank(SaveCard group)
-    {
-        var label = group.GameLabel;
-        return label switch
-        {
-            // Substring traps first: FireRed contains "Red", HeartGold contains "Gold",
-            // Omega Ruby contains "Ruby", Brilliant Diamond contains "Diamond"...
-            _ when label.Contains("FireRed", StringComparison.Ordinal) || label.Contains("LeafGreen", StringComparison.Ordinal) ||
-                    label.Contains("Unbound", StringComparison.Ordinal) || label.Contains("Radical Red", StringComparison.Ordinal) ||
-                    label.Contains("GS Chronicles", StringComparison.Ordinal) || label.Contains("Fire Red Extended", StringComparison.Ordinal) ||
-                    label.Contains("Crystal Advance", StringComparison.Ordinal) => 2004,
-            // Emerald-engine hacks without a retail name in their label sit with Emerald.
-            _ when label.Contains("Quetzal", StringComparison.Ordinal) || label.Contains("Heart and Soul", StringComparison.Ordinal) ||
-                    label.Contains("pokeemerald-expansion", StringComparison.Ordinal) || label.Contains("Team Rocket Edition", StringComparison.Ordinal) ||
-                    label.Contains("R.O.W.E.", StringComparison.Ordinal) || label.Contains("Elite Redux", StringComparison.Ordinal) ||
-                    label.Contains("Lazarus", StringComparison.Ordinal) || label.Contains("Lucid", StringComparison.Ordinal) => 2004,
-            _ when label.Contains("HeartGold", StringComparison.Ordinal) || label.Contains("SoulSilver", StringComparison.Ordinal) => 2009,
-            _ when label.Contains("Black 2", StringComparison.Ordinal) || label.Contains("White 2", StringComparison.Ordinal) => 2012,
-            _ when label.Contains("Omega", StringComparison.Ordinal) || label.Contains("Alpha", StringComparison.Ordinal) => 2014,
-            _ when label.Contains("Ultra", StringComparison.Ordinal) => 2017,
-            _ when label.Contains("Let's Go", StringComparison.Ordinal) => 2018,
-            _ when label.Contains("Brilliant", StringComparison.Ordinal) || label.Contains("Shining", StringComparison.Ordinal) ||
-                    label.Contains("Luminescent", StringComparison.Ordinal) => 2021,
-            _ when label.Contains("Legends: Arceus", StringComparison.Ordinal) => 2022,
-            _ when label.Contains("Legends: Z-A", StringComparison.Ordinal) => 2025,
-            _ when label.Contains("Colosseum", StringComparison.Ordinal) => 2003,
-            _ when label.Contains("XD", StringComparison.Ordinal) => 2005,
-            _ when label.Contains("Box", StringComparison.Ordinal) => 2002,
-            _ when label.Contains("Red", StringComparison.Ordinal) || label.Contains("Blue", StringComparison.Ordinal) ||
-                    label.Contains("Green", StringComparison.Ordinal) => 1996,
-            _ when label.Contains("Yellow", StringComparison.Ordinal) => 1998,
-            _ when label.Contains("Gold", StringComparison.Ordinal) || label.Contains("Silver", StringComparison.Ordinal) => 1999,
-            _ when label.Contains("Crystal", StringComparison.Ordinal) => 2000,
-            _ when label.Contains("Ruby", StringComparison.Ordinal) || label.Contains("Sapphire", StringComparison.Ordinal) => 2002,
-            _ when label.Contains("Emerald", StringComparison.Ordinal) => 2004,
-            _ when label.Contains("Diamond", StringComparison.Ordinal) || label.Contains("Pearl", StringComparison.Ordinal) => 2006,
-            _ when label.Contains("Platinum", StringComparison.Ordinal) => 2008,
-            _ when label.Contains("Black", StringComparison.Ordinal) || label.Contains("White", StringComparison.Ordinal) => 2010,
-            _ when label.Contains("X", StringComparison.Ordinal) || label.Contains("Y", StringComparison.Ordinal) => 2013,
-            _ when label.Contains("Sun", StringComparison.Ordinal) || label.Contains("Moon", StringComparison.Ordinal) => 2016,
-            _ when label.Contains("Scarlet", StringComparison.Ordinal) || label.Contains("Violet", StringComparison.Ordinal) ||
-                    label.Contains("Compass", StringComparison.Ordinal) => 2022,
-            _ => group.Generation * 1000,
-        };
-    }
-
 
     /// <summary>Direct link to a single save file (the escape hatch when detection can't find it).</summary>
+    /// <param name="whichTrainer">Asks whose boxes to open in a file several trainers share (Battle Revolution), by its
+    /// document id: no trainer when there is nothing to choose, no go when the player backed out.</param>
     [RelayCommand]
-    private async Task LinkFileAsync()
+    private async Task LinkFileAsync(Func<string, Task<(bool Go, int? Trainer)>> whichTrainer)
     {
         // Reset before the busy check: a call that opens nothing never reports the last save as opened.
         OpenedSave = false;
@@ -530,15 +602,18 @@ public partial class SavePickerViewModel : ObservableObject
             IsBusy = true;
             Status = "Select the save file to link…";
             var document = await _filePicker.PickSaveAsync();
-            if (document is null) { Status = "Cancelled."; return; }
+            if (document is null) { Status = "Canceled."; return; }
+            var (go, trainer) = await whichTrainer(document.DocumentId);
+            if (!go) { Status = "Canceled."; return; }
             Status = $"Linking {document.DisplayName}…";
-            await _sessions.OpenAsync(document);
+            await WritesDoneAsync();
+            var chosen = trainer is { } number ? document with { DisplayName = SaveIdentityRules.TrainerChoice(number).Label } : document;
+            await Task.Run(async () => await _sessions.OpenAsync(chosen));
             _boxBrowser.RefreshFromCurrentSession();
             OpenedSave = true;
             // The picker took a persistable grant: keep the file on the shelf across launches,
             // like a linked folder (#37). Unlink it from Manage linked storage.
             _roots.AddRoot(new WatchedRoot(EmulatorKind.LinkedFile, document.DocumentId, document.DisplayName));
-            CompleteSetup();
             Status = "Linked.";
         }
         catch (Exception error)
@@ -547,7 +622,7 @@ public partial class SavePickerViewModel : ObservableObject
             // to the copyable scan report so a player can send it.
             _scanDiagnostics.Add($"OPEN FAILED (single file) {error}");
             AppLog.Error("open", "Linking a single save file failed", error);
-            Status = $"Could not link save. {Domain.ErrorText.Plain(error)}";
+            Status = $"Could not link this save. {Domain.ErrorText.Plain(error)}";
         }
         finally
         {
@@ -555,7 +630,6 @@ public partial class SavePickerViewModel : ObservableObject
         }
     }
 
-    private string? _scanningRoot;
     private readonly Dictionary<string, int> _savesPerRoot = new(StringComparer.Ordinal);
 
     /// <summary>Raised after a folder is linked: a title and what the scan found there, for the UI to show.</summary>
@@ -566,13 +640,67 @@ public partial class SavePickerViewModel : ObservableObject
 
     private const string CopiesNoticedKey = "backup_copies_noticed";
 
+    /// <summary>Whether something is linked, a folder or a file.</summary>
+    public bool HasLinks => _roots.GetRoots().Count > 0;
+
+    /// <summary>What an emulator's links hold: its games on the shelf, or how many saves were found when they are all set aside.</summary>
+    public (bool Linked, int Games, IReadOnlyList<SaveCard> Cards) LinkedTo(EmulatorKind kind)
+    {
+        var roots = _roots.GetRoots().Where(root => root.Kind == kind).ToList();
+        if (roots.Count == 0) return (false, 0, []);
+        var cards = Groups.Where(card => card.Saves.Any(save => save.Emulator == kind)).ToList();
+        return (true, cards.Count > 0 ? cards.Count : roots.Sum(root => _savesPerRoot.GetValueOrDefault(root.TreeId)), cards);
+    }
+
+    /// <summary>Asks for an emulator's folder and reads it, for a screen that says itself what was found. False when none was chosen.</summary>
+    public async Task<bool> LinkQuietlyAsync(EmulatorKind kind)
+    {
+        await FreeAsync();
+        if (await PickRootAsync(kind) is null) return false;
+        await RescanAsync();
+        return true;
+    }
+
+    /// <summary>Asks for one save file and puts it on the shelf without opening it. Null when none was chosen; false when it is no save.</summary>
+    public async Task<bool?> LinkFileQuietlyAsync()
+    {
+        await FreeAsync();
+        if (await _filePicker.PickSaveAsync() is not { } document) return null;
+        var root = new WatchedRoot(EmulatorKind.LinkedFile, document.DocumentId, document.DisplayName);
+        var known = _roots.GetRoots().Any(r => r.TreeId == root.TreeId);
+        _roots.AddRoot(root);
+        await RescanAsync();
+        if (_savesPerRoot.GetValueOrDefault(root.TreeId) > 0) return true;
+        // Nothing readable in it: it doesn't stay among the links.
+        if (!known) _roots.RemoveRoot(root);
+        return false;
+    }
+
+    /// <summary>The first scan of a launch may still run: a link waits for it instead of being lost.</summary>
+    private async Task FreeAsync()
+    {
+        while (IsBusy && !ReleaseIfStuck()) await Task.Delay(50);
+    }
+
+    private async Task<PickedFolder?> PickRootAsync(EmulatorKind kind)
+    {
+        var folder = await _folderPicker.PickFolderAsync();
+        if (folder is not null) _roots.AddRoot(new WatchedRoot(kind, folder.TreeId, folder.DisplayName));
+        return folder;
+    }
+
     private async Task AddRootAndScanAsync(EmulatorKind kind)
     {
         if (IsBusy) return;
-        var folder = await _folderPicker.PickFolderAsync();
+        PickedFolder? folder;
+        try { folder = await PickRootAsync(kind); }
+        catch (InvalidOperationException error)
+        {
+            AppLog.Error("link", $"The folder of {kind} could not be asked for", error);
+            NoticeRaised?.Invoke(Domain.ErrorText.Plain(error));
+            return;
+        }
         if (folder is null) return;
-        _roots.AddRoot(new WatchedRoot(kind, folder.TreeId, folder.DisplayName));
-        CompleteSetup();
         await RescanAsync();
 
         // Always say what the link found: "linked" with an empty shelf reads as broken.
@@ -581,7 +709,7 @@ public partial class SavePickerViewModel : ObservableObject
         if (found > 0)
         {
             // Copies among them are said here too: the shelf shows fewer cartridges than "found".
-            var copies = _detected.Count(save => save.IsCopy && save.DocumentId.StartsWith(folder.TreeId, StringComparison.Ordinal));
+            var copies = _detected.Count(kept => kept.Save.IsCopy && kept.Save.DocumentId.StartsWith(folder.TreeId, StringComparison.Ordinal));
             // How many of those the shelf set aside, said as a number: the shelf shows fewer cartridges than "found".
             var aside = HiddenSaves.Count(save => save.IsCopy && save.DocumentId.StartsWith(folder.TreeId, StringComparison.Ordinal));
             LinkReported?.Invoke($"{emulator} linked",
@@ -593,21 +721,18 @@ public partial class SavePickerViewModel : ObservableObject
         }
         var rejected = _rejectedCandidates.Count(r => r.StartsWith($"{kind}:", StringComparison.Ordinal));
         LinkReported?.Invoke($"No saves found in {folder.DisplayName}",
-            (rejected > 0 ? $"{rejected} file(s) looked like saves but could not be read. " : "")
+            (rejected > 0 ? $"{Words.Count(rejected, "file")} looked like {(rejected == 1 ? "a save" : "saves")} but couldn't be read. " : "")
             + WhereToPoint(kind));
     }
 
     /// <summary>Which folder to pick, per emulator, for the "nothing found" message.</summary>
-    private static string WhereToPoint(EmulatorKind kind) => kind switch
-    {
-        EmulatorKind.Azahar or EmulatorKind.CitraMmj =>
-            "Pick the emulator's user folder, the one that contains sdmc (sdmc or Nintendo 3DS work too). Saves live in sdmc/Nintendo 3DS/…/title/00040000/<game>/data/00000001/main.",
-        EmulatorKind.MelonDS =>
-            "Pick the folder that holds your .sav files: next to your ROMs by default, or the save folder set in melonDS's settings.",
-        EmulatorKind.DraStic => "Pick DraStic's backup folder (its .dsv battery saves) or the DraStic data folder.",
-        EmulatorKind.Eden => "Pick Eden's files root, the folder that contains its emulated storage.",
-        _ => "Pick the folder that holds your save files.",
-    };
+    private static string WhereToPoint(EmulatorKind kind) => $"Folder to choose: {Views.AddGamesPage.FolderOf(kind)}";
+
+    /// <summary>
+    /// The last edit of the open save is written before its file is read again or another save takes its place.
+    /// One that takes too long doesn't keep the player out: the box screen notices a save opened under its write.
+    /// </summary>
+    private Task WritesDoneAsync() => Task.WhenAny(_boxBrowser.SettledAsync(), Task.Delay(TimeSpan.FromSeconds(10)));
 
     public async Task OpenAsync(DetectedSave save)
     {
@@ -618,11 +743,14 @@ public partial class SavePickerViewModel : ObservableObject
         {
             _busyWith = $"opening {save.GameLabel}";
             IsBusy = true;
-            Status = $"Connecting to {save.GameLabel}…";
+            Status = $"Opening {save.GameLabel}…";
             // EngineHint carries the chosen game (FireRed vs LeafGreen), never the custom
             // name; the session service reads the chosen engine route from the store.
+            await WritesDoneAsync();
             var syncWatch = System.Diagnostics.Stopwatch.StartNew();
-            var opening = _sessions.OpenAsync(new PickedDocument(save.DocumentId, save.EngineHint));
+            // Off the screen's thread from the start: Android opens the file before the first await,
+            // which held back the page Home shows meanwhile.
+            var opening = Task.Run(async () => await _sessions.OpenAsync(new PickedDocument(save.DocumentId, save.EngineHint)));
             PerfTrace.Log("open.ui-thread-blocked", syncWatch);
             await opening;
             syncWatch.Restart();
@@ -630,13 +758,13 @@ public partial class SavePickerViewModel : ObservableObject
             PerfTrace.Log("open.refresh-snapshot", syncWatch);
             OpenedSave = true;
             AppLog.Info("open", $"Opened {save.GameLabel} ({save.Emulator}, gen {save.Generation})");
-            Status = "Connected.";
+            Status = "Opened.";
         }
         catch (Exception error)
         {
             _scanDiagnostics.Add($"OPEN FAILED {save.FileName} {error}");
             AppLog.Error("open", $"Opening {save.GameLabel} ({save.Emulator}, {save.FileName}) failed", error);
-            Status = $"Could not connect. {Domain.ErrorText.Plain(error)}";
+            Status = $"Could not open this save. {Domain.ErrorText.Plain(error)}";
         }
         finally
         {

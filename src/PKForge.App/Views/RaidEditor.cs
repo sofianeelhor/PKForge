@@ -127,7 +127,7 @@ public static class RaidEditor
             if (await BlockedAsync(host, SevenStar)) continue;
             if (choice == ResetAll)
             {
-                if (!await WriteAsync(viewModel, slot, s => $"{RaidService.ResetAllSevenStar(s)} 7-star raid(s) reset.")) return false;
+                if (!await WriteAsync(viewModel, slot, s => $"{Words.Count(RaidService.ResetAllSevenStar(s), "7-star raid")} reset.")) return false;
                 continue;
             }
             var raid = raids.FirstOrDefault(r => SevenStarLabel(r) == choice);

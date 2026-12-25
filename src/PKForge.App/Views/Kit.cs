@@ -1,4 +1,5 @@
 using Microsoft.Maui.Controls.Shapes;
+using PKForge.App.Services;
 using PKForge.App.Theme;
 using PKForge.Chrome;
 using SkiaSharp;
@@ -72,6 +73,10 @@ public static class Kit
     private static Color WellBody => StoragePaint.Well.ToMauiColor();
     private static Color WellRim => StoragePaint.FrameEdge.ToMauiColor();
 
+    /// <summary>What a panel is painted with, for a page that paints one itself: its top light, its body, its bezel.</summary>
+    internal static (SKColor Top, SKColor Body, SKColor Rim) PanelColors =>
+        (PksmPaint.Mix(StoragePaint.Well, StoragePaint.FrameEdge, 0.25f), StoragePaint.Well, StoragePaint.FrameEdge);
+
     private static Brush PanelBrush() => new LinearGradientBrush(
         [new GradientStop(WellTop, 0f), new GradientStop(WellBody, 0.12f)],
         new Point(0, 0), new Point(0, 1));
@@ -85,7 +90,7 @@ public static class Kit
         Background = PanelBrush(),
         Stroke = WellRim,
         StrokeThickness = UiTokens.PanelEdge,
-        StrokeShape = new RoundRectangle { CornerRadius = 12 },
+        StrokeShape = new PixelRoundRectangle { CornerRadius = 12 },
         Shadow = FloatShadow,
         Padding = padding,
         Content = content,
@@ -93,46 +98,6 @@ public static class Kit
 
     /// <summary>A layered navy device window (alias of <see cref="Panel"/>).</summary>
     public static Border DevicePanel(View content, double padding = 12) => Panel(content, padding);
-
-    /// <summary>Alias kept for views: the panel is the plate now.</summary>
-    public static Border TopPlate(View content) => Panel(content);
-
-    /// <summary>The framed screen surface (box grid, summaries): the panel with a tighter inset.</summary>
-    public static Border LcdPanel(View content, double padding = 6) => Panel(content, padding);
-
-    /// <summary>
-    /// A flat recessed well inside a panel (a preview, a field group): darker navy, no
-    /// border, small corners. The one legal way to group inside a panel besides rows.
-    /// </summary>
-    public static Border Well(View content, double padding = 8) => new()
-    {
-        BackgroundColor = UiTokens.Well,
-        StrokeThickness = 0,
-        StrokeShape = new RoundRectangle { CornerRadius = UiTokens.ControlRadius },
-        Padding = padding,
-        Content = content,
-    };
-
-    /// <summary>
-    /// A list/attribute row inside a panel: no border of its own, a soft stripe on
-    /// alternate rows. Focus uses <see cref="SetRowFocus"/> (the selected-button look).
-    /// </summary>
-    public static Border Row(View content, bool shaded = false, Thickness? padding = null) => new()
-    {
-        BackgroundColor = shaded ? UiTokens.RowStripe : Colors.Transparent,
-        Stroke = Colors.Transparent,
-        StrokeThickness = 1.2,
-        StrokeShape = new RoundRectangle { CornerRadius = UiTokens.ControlRadius },
-        Padding = padding ?? new Thickness(10, 6),
-        Content = content,
-    };
-
-    /// <summary>Paints a row focused (cobalt body + pale rim) or back to its resting stripe.</summary>
-    public static void SetRowFocus(Border row, bool focused, bool shaded = false)
-    {
-        row.BackgroundColor = focused ? UiTokens.SelectFill : shaded ? UiTokens.RowStripe : Colors.Transparent;
-        row.Stroke = focused ? UiTokens.Rim : Colors.Transparent;
-    }
 
     /// <summary>A 1 dp cobalt hairline between groups inside a panel.</summary>
     public static BoxView Divider(double verticalMargin = 4) => new()
@@ -206,239 +171,6 @@ public static class Kit
         return sb.ToString();
     }
 
-    /// <summary>Binding converter: shows a bound status line in normal case (see <see cref="Tidy"/>).</summary>
-    public static readonly IValueConverter TidyText = new TidyConverter();
-
-    private sealed class TidyConverter : IValueConverter
-    {
-        public object? Convert(object? value, Type targetType, object? parameter, System.Globalization.CultureInfo culture) =>
-            value is string text ? Tidy(text) : value;
-
-        public object? ConvertBack(object? value, Type targetType, object? parameter, System.Globalization.CultureInfo culture) =>
-            throw new NotSupportedException();
-    }
-
-    /// <summary>Caption / secondary text: 12.5 dp soft ink, normal case.</summary>
-    public static Label Caption(string? text = null, Color? color = null) => new()
-    {
-        Text = text,
-        FontSize = UiTokens.TextSmall,
-        TextColor = color ?? UiTokens.InkSoft,
-        LineBreakMode = LineBreakMode.TailTruncation,
-        VerticalTextAlignment = TextAlignment.Center,
-    };
-
-    /// <summary>Body text: 13.5 dp pale ink, wraps.</summary>
-    public static Label BodyText(string? text = null, Color? color = null) => new()
-    {
-        Text = text,
-        FontSize = UiTokens.TextBody,
-        TextColor = color ?? UiTokens.Ink0,
-        LineBreakMode = LineBreakMode.WordWrap,
-    };
-
-    /// <summary>A section title inside a panel (pixel voice, 15 dp): hierarchy without another box.</summary>
-    public static Label SectionTitle(string text, Color? color = null) => new()
-    {
-        Text = Tidy(text),
-        FontFamily = DsChrome.PixelFont,
-        FontSize = UiTokens.TextTitle,
-        TextColor = color ?? UiTokens.Ink0,
-        VerticalTextAlignment = TextAlignment.Center,
-        LineBreakMode = LineBreakMode.TailTruncation,
-    };
-
-    /// <summary>
-    /// What used to be a badge/chip: plain coloured text (the colour carries the meaning),
-    /// bold, 12.5 dp, no outline, no pill.
-    /// </summary>
-    public static Label Emphasis(string? text, Color color, double size = UiTokens.TextSmall) => new()
-    {
-        Text = text,
-        FontFamily = DsChrome.PixelFont,
-        FontSize = Math.Max(size, UiTokens.TextSmall),
-        TextColor = UiTokens.TextTone(color),
-        LineBreakMode = LineBreakMode.NoWrap,
-        VerticalTextAlignment = TextAlignment.Center,
-    };
-
-    /// <summary>Readout text on a panel.</summary>
-    public static Label LcdLabel(double size = 13) => new()
-    {
-        TextColor = UiTokens.Ink0,
-        FontSize = size,
-        FontAttributes = FontAttributes.Bold,
-        LineBreakMode = LineBreakMode.TailTruncation,
-        VerticalTextAlignment = TextAlignment.Center,
-    };
-
-    /// <summary>Small friendly species that wander across the status bar.</summary>
-    private static readonly int[] TickerWalkers = [25, 133, 175, 39, 52, 54, 7, 4, 1, 152, 158, 255];
-    private static readonly Random TickerRandom = new();
-
-    /// <summary>
-    /// The strolling-Pokémon easter egg on its own transparent strip: a little mon walks
-    /// the width, bobbing; a different one starts each lap. Place anywhere.
-    /// </summary>
-    public static View WalkerStrip(double height = 24)
-    {
-        var walker = new SKCanvasView { InputTransparent = true, HeightRequest = height };
-        var species = TickerWalkers[TickerRandom.Next(TickerWalkers.Length)];
-        var x = -40f;
-        var tick = 0;
-        Services.ISpriteService? sprites = null;
-        // Cached bitmap wrapper per species — never decode or re-wrap per frame.
-        SKImage? image = null;
-        var imageSpecies = -1;
-
-        void DropImage()
-        {
-            image?.Dispose();
-            image = null;
-            imageSpecies = -1;
-        }
-
-        walker.PaintSurface += PaintGuard.Wrap("Kit walker", (_, args) =>
-        {
-            var canvas = args.Surface.Canvas;
-            canvas.Clear(SKColors.Transparent);
-            sprites ??= IPlatformApplication.Current?.Services.GetService<Services.ISpriteService>();
-            if (imageSpecies != species)
-            {
-                DropImage();
-                var bitmap = sprites?.GetSprite(species, 0, false);
-                if (bitmap is null)
-                {
-                    sprites?.Warm(species, 0, false,
-                        () => MainThread.BeginInvokeOnMainThread(walker.InvalidateSurface));
-                    return;
-                }
-                image = SKImage.FromBitmap(bitmap);
-                imageSpecies = species;
-            }
-            if (image is null) return;
-            var size = args.Info.Height * 0.94f;
-            var scale = Math.Min(size / image.Width, size / image.Height);
-            var w = image.Width * scale;
-            var h = image.Height * scale;
-            var bob = (float)Math.Abs(Math.Sin(tick / 3.0)) * args.Info.Height * 0.08f;
-            var y = (args.Info.Height - h) / 2f - bob;
-            // Sprites face left; the stroll goes right, so mirror around the sprite center.
-            canvas.Save();
-            canvas.Scale(-1, 1, x + w / 2, 0);
-            canvas.DrawImage(image, new SKRect(x, y, x + w, y + h),
-                new SKSamplingOptions(SKFilterMode.Nearest, SKMipmapMode.None));
-            canvas.Restore();
-        });
-
-        // The stroll timer only runs while the strip is actually on screen.
-        IDispatcherTimer? timer = null;
-        walker.Loaded += (_, _) =>
-        {
-            if (timer is not null) return;
-            timer = walker.Dispatcher.CreateTimer();
-            timer.Interval = TimeSpan.FromMilliseconds(90);
-            timer.Tick += (_, _) =>
-            {
-                tick++;
-                x += 2.2f;
-                if (x > (float)walker.CanvasSize.Width + 40f)
-                {
-                    x = -40f;
-                    species = TickerWalkers[TickerRandom.Next(TickerWalkers.Length)];
-                }
-                walker.InvalidateSurface();
-            };
-            timer.Start();
-        };
-        walker.Unloaded += (_, _) =>
-        {
-            timer?.Stop();
-            timer = null;
-            DropImage();
-        };
-        return walker;
-    }
-
-    /// <summary>Status readout with the walker strolling a lane beneath the text.</summary>
-    public static View Ticker(string textBindingPath)
-    {
-        var text = LcdLabel();
-        text.SetBinding(Label.TextProperty, new Binding(textBindingPath, converter: TidyText));
-        text.Margin = new Thickness(6, 0);
-
-        var walker = WalkerStrip(20);
-        var rows = new Grid
-        {
-            RowDefinitions = [new(GridLength.Auto), new(new GridLength(20))],
-            Children = { text, walker },
-        };
-        Grid.SetRow(walker, 1);
-        return LcdPanel(rows, padding: 4);
-    }
-
-    /// <summary>Neutral/info accents give a resting menu button; signal accents a toned fill.</summary>
-    private static Color? ButtonTone(Color accent)
-    {
-        if (Same(accent, UiTokens.Green) || Same(accent, UiTokens.Ok)) return UiTokens.AccentLegal;
-        if (Same(accent, UiTokens.Bad) || Same(accent, UiTokens.RedOrange) || Same(accent, UiTokens.GiftRed)) return UiTokens.AccentDanger;
-        if (Same(accent, UiTokens.Gold) || Same(accent, UiTokens.Yellow) || Same(accent, UiTokens.RibbonGold)) return UiTokens.AccentMoves;
-        return null;
-    }
-
-    private static bool Same(Color a, Color b) =>
-        Math.Abs(a.Red - b.Red) < 0.01f && Math.Abs(a.Green - b.Green) < 0.01f && Math.Abs(a.Blue - b.Blue) < 0.01f;
-
-    /// <summary>
-    /// The one button: the summary's menu tab / PadMenu button, skinned natively by
-    /// <see cref="CapsuleSkin"/> (gradient body, 1 px top light, hard drop, sinks when pressed).
-    /// Resting = navy body with the cobalt edge; a signal accent (confirm green, danger red,
-    /// gold) becomes a toned fill; <paramref name="primary"/> = the screen's one main action:
-    /// its tone (cobalt when neutral) with the pale rim, a brighter light and a taller body.
-    /// <paramref name="icon"/> is a semantic <see cref="PksmIconCatalog"/> name shown before the label.
-    /// </summary>
-    public static Button Capsule(string text, Color accent, bool primary = false, string? icon = null)
-    {
-        // Only the primary wears a toned fill; secondary signal buttons stay navy and carry
-        // their meaning as a slim accent strip on the leading edge (+ icon).
-        var signal = ButtonTone(accent);
-        var tone = primary ? signal ?? UiTokens.AccentNeutral : null;
-        var button = new Button
-        {
-            Text = Tidy(text),
-            FontFamily = DsChrome.PixelFont,
-            BackgroundColor = tone ?? UiTokens.ButtonTop,
-            BorderColor = primary ? UiTokens.Ink0.WithAlpha(0.7f) : tone is null ? UiTokens.ButtonEdge : UiTokens.Rim,
-            BorderWidth = tone is null ? UiTokens.ControlEdge : 1.2,
-            TextColor = UiTokens.Ink0,
-            FontSize = UiTokens.TextLabel,
-            CornerRadius = (int)UiTokens.ControlRadius,
-            Padding = new Thickness(14, 7),
-            MinimumHeightRequest = primary ? 40 : 34,
-        };
-        CapsuleSkin.Attach(button, icon, primary, primary ? null : signal is null ? null : accent);
-        return button;
-    }
-
-    /// <summary>Paints a Capsule as focused (the selected-button look) - gamepad focus, never a glow.</summary>
-    public static void SetButtonFocus(Button button, bool focused, Color? restingBackground = null, Color? restingText = null)
-    {
-        if (focused)
-        {
-            button.BackgroundColor = UiTokens.SelectFill;
-            button.BorderColor = UiTokens.Ink0;
-            button.TextColor = UiTokens.SelectInk;
-        }
-        else
-        {
-            if (restingBackground is not null) button.BackgroundColor = restingBackground;
-            if (restingText is not null) button.TextColor = restingText;
-            var toned = restingBackground is not null && !Same(restingBackground, UiTokens.ButtonTop);
-            button.BorderColor = CapsuleSkin.IsPrimary(button) ? UiTokens.Ink0.WithAlpha(0.7f) : toned ? UiTokens.Rim : UiTokens.ButtonEdge;
-        }
-        CapsuleSkin.SetFocused(button, focused);
-    }
-
     /// <summary>
     /// The ‹ L / R › pager button (the summary's corner buttons): void body, pale 1.5 dp
     /// edge, pixel glyph. Bare "&lt;" / "&gt;" become the typographic chevrons.
@@ -459,15 +191,40 @@ public static class Kit
         Padding = 0,
     };
 
-    // The designer's drawn keys, by footer glyph; the others keep the drawn disc.
+    // The pixel-drawn keys, by footer glyph; the others keep the drawn disc.
     private static readonly Dictionary<string, string> KeyArt = new()
     {
         ["A"] = "key_a", ["B"] = "key_b", ["X"] = "key_x", ["Y"] = "key_y",
         ["L"] = "key_l", ["R"] = "key_r", ["LR"] = "key_lr",
         ["+"] = "key_plus", ["-"] = "key_minus", ["−"] = "key_minus",
+        ["▲"] = "key_up", ["▼"] = "key_down", ["◀"] = "key_left", ["▶"] = "key_right",
+        ["↑"] = "key_up", ["↓"] = "key_down",
     };
 
-    private static readonly Dictionary<string, SKImage?> KeyImages = new();
+    /// <summary>The drawn keys of a footer glyph, side by side for a pair ("◀▶", "▲▼"); empty when one has no art.</summary>
+    private static SKImage[] KeysOf(string glyph)
+    {
+        if (KeyArt.TryGetValue(glyph, out var art)) return KeyImage(art) is { } image ? [image] : [];
+        var keys = glyph.Select(ch => ch is '▲' or '▼' or '◀' or '▶' or '↑' or '↓' ? KeyImage(KeyArt[ch.ToString()]) : null).ToArray();
+        return keys.Any(k => k is null) ? [] : [.. keys.OfType<SKImage>()];
+    }
+
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, SKImage?> KeyImages = new(StringComparer.Ordinal);
+
+    /// <summary>A pad key's art in a canvas, tinted like the footer keys, for keys shown in a painted panel.</summary>
+    internal static void PaintKey(SKCanvas c, string glyph, SKRect dest, SKColor? color = null)
+    {
+        if (!KeyArt.TryGetValue(glyph, out var art) || KeyImage(art) is not { } image) return;
+        using var tint = new SKPaint { ColorFilter = SKColorFilter.CreateBlendMode(color ?? UiTokens.BagCyanEdge.ToSKColor(), SKBlendMode.SrcIn) };
+        c.DrawImage(image, dest, new SKSamplingOptions(SKFilterMode.Nearest, SKMipmapMode.None), tint);
+    }
+
+    /// <summary>Loads the art of these keys ahead of the drawing that shows them. Any thread.</summary>
+    internal static void WarmKeys(params ReadOnlySpan<string> glyphs)
+    {
+        foreach (var glyph in glyphs)
+            if (KeyArt.TryGetValue(glyph, out var art)) KeyImage(art);
+    }
 
     private static SKImage? KeyImage(string name)
     {
@@ -479,18 +236,18 @@ public static class Kit
             image = bitmap is null ? null : SKImage.FromBitmap(bitmap);
         }
         catch (Exception error) when (error is IOException or FileNotFoundException) { image = null; }
-        KeyImages[name] = image;
-        return image;
+        return KeyImages.GetOrAdd(name, image);
     }
 
     /// <summary>
-    /// A footer key: the designer's pixel button tinted cyan for the console's buttons, and a
-    /// round cyan disc with the glyph for the rest (TAP, ↑↓ ...).
+    /// A footer key: the pixel button tinted cyan for the console's buttons, and a
+    /// round cyan disc with the glyph for the rest (TAP, R3 ...).
     /// </summary>
     public static Border GlyphKey(string glyph, Action? onTap = null)
     {
         View face;
-        if (KeyArt.TryGetValue(glyph, out var art) && KeyImage(art) is { } image)
+        var images = KeysOf(glyph);
+        if (images.Length > 0)
         {
             var canvas = new SKCanvasView { InputTransparent = true };
             canvas.PaintSurface += PaintGuard.Wrap("Kit canvas", (_, args) =>
@@ -498,9 +255,13 @@ public static class Kit
                 var c = args.Surface.Canvas;
                 c.Clear(SKColors.Transparent);
                 using var tint = new SKPaint { ColorFilter = SKColorFilter.CreateBlendMode(UiTokens.BagCyanEdge.ToSKColor(), SKBlendMode.SrcIn) };
-                var side = Math.Min(args.Info.Width, args.Info.Height);
-                var dest = SKRect.Create((args.Info.Width - side) / 2f, (args.Info.Height - side) / 2f, side, side);
-                c.DrawImage(image, dest, new SKSamplingOptions(SKFilterMode.Nearest, SKMipmapMode.None), tint);
+                // A pair stands apart by the 6 of its width request, so the two crosses never touch.
+                var gap = args.Info.Width * 6f / (22 * images.Length + 6 * (images.Length - 1)) * (images.Length > 1 ? 1 : 0);
+                var room = (args.Info.Width - gap * (images.Length - 1)) / images.Length;
+                var side = Math.Min(room, args.Info.Height);
+                for (var i = 0; i < images.Length; i++)
+                    c.DrawImage(images[i], SKRect.Create((room + gap) * i + (room - side) / 2f, (args.Info.Height - side) / 2f, side, side),
+                        new SKSamplingOptions(SKFilterMode.Nearest, SKMipmapMode.None), tint);
             });
             face = canvas;
         }
@@ -513,11 +274,12 @@ public static class Kit
         var key = new Border
         {
             StrokeThickness = 0,
-            StrokeShape = new RoundRectangle { CornerRadius = 11 },
+            // The key art is pixel art already: a stepped clip on top of it would chip its edge.
+            StrokeShape = drawn ? new Microsoft.Maui.Controls.Shapes.Rectangle() : new PixelRoundRectangle { CornerRadius = 11 },
             BackgroundColor = drawn ? Colors.Transparent : UiTokens.BagCyanEdge,
             Padding = new Thickness(!drawn && glyph.Length > 1 ? 7 : 0, 0),
             MinimumWidthRequest = 22,
-            WidthRequest = drawn ? 22 : -1,
+            WidthRequest = drawn ? 22 * images.Length + 6 * (images.Length - 1) : -1,
             HeightRequest = 22,
             VerticalOptions = LayoutOptions.Center,
             Content = face,
@@ -525,7 +287,7 @@ public static class Kit
         if (onTap is not null)
         {
             var tap = new TapGestureRecognizer();
-            tap.Tapped += (_, _) => onTap();
+            tap.Tapped += (_, _) => TouchGuard.Run("Kit.Key", onTap);
             key.GestureRecognizers.Add(tap);
         }
         return key;
@@ -537,10 +299,10 @@ public static class Kit
     /// </summary>
     public static Border Tab(string text, bool active = false, Color? accent = null)
     {
+        // The Bank's slanted tab, one at a time: a parallelogram in the theme's tab colours.
         var tab = new Border
         {
-            StrokeShape = new RoundRectangle { CornerRadius = UiTokens.ControlRadius },
-            Padding = new Thickness(12, 5),
+            Padding = new Thickness(14, 5),
             Content = new Label
             {
                 Text = Tidy(text), FontFamily = DsChrome.PixelFont, FontSize = UiTokens.TextLabel,
@@ -548,41 +310,87 @@ public static class Kit
                 LineBreakMode = LineBreakMode.NoWrap,
             },
         };
+        tab.SizeChanged += (_, _) => Slant(tab);
         SetTab(tab, active, accent);
         return tab;
     }
 
-    public static void SetTab(Border tab, bool active, Color? accent = null)
+    private static void Slant(Border tab)
     {
-        var body = accent ?? UiTokens.AccentNeutral;
-        tab.Background = active
-            ? new LinearGradientBrush([new GradientStop(body.WithLuminosity(Math.Min(1, body.GetLuminosity() + 0.08f)), 0), new GradientStop(body, 1)], new Point(0, 0), new Point(0, 1))
-            : new LinearGradientBrush([new GradientStop(UiTokens.ButtonTop, 0), new GradientStop(UiTokens.ButtonBottom, 1)], new Point(0, 0), new Point(0, 1));
-        tab.Stroke = active ? UiTokens.Rim : UiTokens.ButtonEdge;
-        tab.StrokeThickness = active ? 1.2 : UiTokens.ControlEdge;
-        if (tab.Content is Label label) label.TextColor = active ? UiTokens.Bright : UiTokens.InkSoft;
+        var w = tab.Width;
+        var h = tab.Height;
+        if (w <= 0 || h <= 0) return;
+        var slant = Math.Min(h * 0.25, w / 5);
+        // Inset by half the rim, so the sharp corners aren't cut at the edge of the view.
+        var e = tab.StrokeThickness;
+        var figure = new PathFigure { StartPoint = new Point(slant + e, e), IsClosed = true };
+        figure.Segments.Add(new LineSegment(new Point(w - e, e)));
+        if (PixelArt.On)
+        {
+            // The slanted sides step by whole art pixels, as the painted strips draw them.
+            var density = DeviceDisplay.MainDisplayInfo.Density * UiScaleSetting.AppliedLayoutFactor;
+            var cell = PixelArt.Grid / (density > 0 ? density : 1);
+            var rows = Math.Max(1, (int)Math.Round((h - 2 * e) / cell));
+            double Run(int row) => Math.Round(slant * row / rows / cell) * cell;
+            for (var row = 1; row <= rows; row++)
+            {
+                var y = e + (h - 2 * e) * row / rows;
+                figure.Segments.Add(new LineSegment(new Point(w - e - Run(row - 1), y)));
+                figure.Segments.Add(new LineSegment(new Point(w - e - Run(row), y)));
+            }
+            for (var row = rows - 1; row >= 0; row--)
+            {
+                var y = e + (h - 2 * e) * (row + 1) / rows;
+                figure.Segments.Add(new LineSegment(new Point(e + slant - Run(row + 1), y)));
+                figure.Segments.Add(new LineSegment(new Point(e + slant - Run(row + 1), e + (h - 2 * e) * row / rows)));
+            }
+        }
+        else
+        {
+            figure.Segments.Add(new LineSegment(new Point(w - slant - e, h - e)));
+            figure.Segments.Add(new LineSegment(new Point(e, h - e)));
+        }
+        tab.StrokeShape = new Microsoft.Maui.Controls.Shapes.Path { Data = new PathGeometry { Figures = { figure } } };
     }
 
-    /// <summary>A blinky device indicator light (static).</summary>
-    public static Ellipse StatusLight(Color color, double size = 12) => new()
-    {
-        Fill = new SolidColorBrush(color),
-        Stroke = new SolidColorBrush(UiTokens.Bright.WithAlpha(0.55f)),
-        StrokeThickness = 1.5,
-        WidthRequest = size,
-        HeightRequest = size,
-        VerticalOptions = LayoutOptions.Center,
-    };
+    /// <summary>A tab at rest, for a page that paints one itself.</summary>
+    internal static (SKColor Top, SKColor Bottom, SKColor Rim) RestingTab =>
+        (ColorTheme.Current.TabTop, ColorTheme.Current.TabBottom, ColorTheme.Current.Rim);
 
-    /// <summary>Screen title on the dark field: pixel voice, 15 dp, normal case.</summary>
-    public static Label HousingTitle(string text) => new()
+    /// <summary>Lit (the open tab, an active filter) or resting, in the current theme. The
+    /// accent is kept for callers; the theme decides the colours, as on the painted strips.</summary>
+    public static void SetTab(Border tab, bool active, Color? accent = null)
     {
-        Text = Tidy(text),
-        TextColor = UiTokens.Ink0,
-        FontFamily = DsChrome.PixelFont,
-        FontSize = UiTokens.TextTitle,
-        VerticalTextAlignment = TextAlignment.Center,
-    };
+        var t = ColorTheme.Current;
+        static Color C(SkiaSharp.SKColor c) => Color.FromRgba(c.Red, c.Green, c.Blue, c.Alpha);
+        var top = active ? t.TabActiveTop : t.TabTop;
+        var bottom = active ? t.TabActiveBottom : t.TabBottom;
+        var stops = new GradientStopCollection();
+        if (PixelArt.On)
+        {
+            // Flat bands instead of a smooth ramp, like PixelArt.LinearGradient.
+            const int bands = 4;
+            for (var b = 0; b < bands; b++)
+            {
+                var color = C(Lerp(top, bottom, b / (float)(bands - 1)));
+                stops.Add(new GradientStop(color, b / (float)bands));
+                stops.Add(new GradientStop(color, (b + 1) / (float)bands));
+            }
+        }
+        else
+        {
+            stops.Add(new GradientStop(C(top), 0));
+            stops.Add(new GradientStop(C(bottom), 1));
+        }
+        tab.Background = new LinearGradientBrush(stops, new Point(0, 0), new Point(0, 1));
+        tab.Stroke = C(active ? Pksm.Ink : t.Rim);
+        tab.StrokeThickness = 2;
+        tab.Shadow = null!;
+        if (tab.Content is Label label) label.TextColor = C(t.TabIcon);
+    }
+
+    private static SkiaSharp.SKColor Lerp(SkiaSharp.SKColor a, SkiaSharp.SKColor b, float k) => new(
+        (byte)(a.Red + (b.Red - a.Red) * k), (byte)(a.Green + (b.Green - a.Green) * k), (byte)(a.Blue + (b.Blue - a.Blue) * k), (byte)(a.Alpha + (b.Alpha - a.Alpha) * k));
 
     /// <summary>
     /// The header strip (the summary's): accent body (cobalt by default) with a soft top
@@ -590,7 +398,7 @@ public static class Kit
     /// </summary>
     public static View HeaderBar(string title, Color? accent = null)
     {
-        // The banner of the art direction (the box name, the editor's name tab): a blue
+        // The app's banner (the box name, the editor's name tab): a blue
         // gradient under a white rim. An accent tints it instead.
         var top = accent is { } tint ? tint.WithLuminosity(Math.Min(1, tint.GetLuminosity() + 0.12f)) : StoragePaint.BannerTop.ToMauiColor();
         var bottom = accent is { } shade ? shade.WithLuminosity(Math.Max(0, shade.GetLuminosity() - 0.08f)) : StoragePaint.BannerBottom.ToMauiColor();
@@ -599,7 +407,7 @@ public static class Kit
             Background = new LinearGradientBrush([new GradientStop(top, 0f), new GradientStop(bottom, 1f)], new Point(0, 0), new Point(0, 1)),
             Stroke = Pksm.Ink.ToMauiColor(),
             StrokeThickness = 1.5,
-            StrokeShape = new RoundRectangle { CornerRadius = new CornerRadius(10, 3, 10, 3) },
+            StrokeShape = new PixelRoundRectangle { CornerRadius = new CornerRadius(10, 3, 10, 3) },
             Padding = new Thickness(10, 5),
             HorizontalOptions = LayoutOptions.Fill,
             Content = new Label
@@ -624,9 +432,9 @@ public static class Kit
         Background = PanelBrush(),
         Stroke = UiTokens.ShellEdge,
         StrokeThickness = UiTokens.PanelEdge,
-        StrokeShape = new RoundRectangle { CornerRadius = UiTokens.PanelRadius },
-        Padding = new Thickness(16, 7),
-        Content = HintRow(hints),
+        StrokeShape = new PixelRoundRectangle { CornerRadius = UiTokens.PanelRadius },
+        Padding = new Thickness(5, 0),
+        Content = HintRow(hints, 7),
     };
 
     /// <summary>
@@ -637,18 +445,26 @@ public static class Kit
     {
         BackgroundColor = Colors.Transparent,
         StrokeThickness = 0,
-        Padding = new Thickness(0, 0, 0, 2),
-        Content = new VerticalStackLayout { Spacing = 7, Children = { Divider(0), HintRow(hints) } },
+        Content = new VerticalStackLayout { Children = { Divider(0), HintRow(hints, 2) } },
     };
 
-    private static HorizontalStackLayout HintRow((string Glyph, string Label, Action? OnTap)[] hints)
+    /// <summary>The keys touch each other and fill the bar's height: a finger beside the words still presses its key.</summary>
+    private static HorizontalStackLayout HintRow((string Glyph, string Label, Action? OnTap)[] hints, double below)
     {
-        var row = new HorizontalStackLayout { Spacing = 22, HorizontalOptions = LayoutOptions.Center };
+        var row = new HorizontalStackLayout { HorizontalOptions = LayoutOptions.Center };
+        if (Services.TouchMode.On)
+        {
+            // Under a finger a key is only its word, on a plate of its own.
+            foreach (var (_, label, onTap) in hints)
+                if (onTap is not null) row.Children.Add(TouchPlate(Tidy(label), onTap));
+            return row;
+        }
         foreach (var (glyph, label, onTap) in hints)
         {
             var item = new HorizontalStackLayout
             {
                 Spacing = 7,
+                Padding = new Thickness(11, 7, 11, below),
                 Children =
                 {
                     GlyphKey(glyph),
@@ -658,7 +474,7 @@ public static class Kit
             if (onTap is not null)
             {
                 var tap = new TapGestureRecognizer();
-                tap.Tapped += (_, _) => onTap();
+                tap.Tapped += (_, _) => TouchGuard.Run("Kit.Key", onTap);
                 item.GestureRecognizers.Add(tap);
             }
             row.Children.Add(item);
@@ -666,27 +482,26 @@ public static class Kit
         return row;
     }
 
-    /// <summary>
-    /// A labelled fact (was a bordered chip): 12.5 dp caption over the value, no box.
-    /// Facts get one each - never merged into a status blob.
-    /// </summary>
-    public static Border BlueprintChip(string caption, View value) => new()
+    /// <summary>What a key bar holds when the app is held as a phone: a word on a plate wide enough for a finger.</summary>
+    private static Border TouchPlate(string word, Action act)
     {
-        BackgroundColor = Colors.Transparent,
-        StrokeThickness = 0,
-        Padding = new Thickness(0, 2),
-        Content = new VerticalStackLayout { Spacing = 1, Children = { Caption(Tidy(caption)), value } },
-    };
-
-    /// <summary>Value text for a fact: pixel voice, matches the entries line-for-line.</summary>
-    public static Label BlueprintValue(double size = 13.5) => new()
-    {
-        TextColor = UiTokens.Ink0,
-        FontFamily = DsChrome.PixelFont,
-        FontSize = Math.Max(size, UiTokens.TextBody),
-        LineBreakMode = LineBreakMode.TailTruncation,
-        VerticalTextAlignment = TextAlignment.Center,
-    };
+        var plate = new Border
+        {
+            BackgroundColor = UiTokens.MenuBlueDeep,
+            Stroke = UiTokens.BagCyanEdge,
+            StrokeThickness = UiTokens.ControlEdge,
+            StrokeShape = new PixelRoundRectangle { CornerRadius = UiTokens.PanelRadius },
+            Padding = new Thickness(18, 0),
+            Margin = new Thickness(3, 4),
+            MinimumWidthRequest = 84,
+            HeightRequest = 44,
+            Content = new Label { Text = word, FontFamily = DsChrome.PixelFont, TextColor = UiTokens.OnVoid, FontSize = UiTokens.TextTitle, HorizontalTextAlignment = TextAlignment.Center, VerticalTextAlignment = TextAlignment.Center },
+        };
+        var tap = new TapGestureRecognizer();
+        tap.Tapped += (_, _) => TouchGuard.Run("Kit.Plate", act);
+        plate.GestureRecognizers.Add(tap);
+        return plate;
+    }
 
     /// <summary>Era color per generation (Game Boy gray through Paldea purple).</summary>
     public static Color EraColor(int generation) => generation switch
@@ -701,48 +516,6 @@ public static class Kit
         9 => Color.FromArgb("#9A6AD8"),
         _ => UiTokens.Ink1,
     };
-
-    /// <summary>Console family code per generation — the "icon" on the GEN chip.</summary>
-    public static string ConsoleCode(int generation) => generation switch
-    {
-        1 or 2 => "GB",
-        3 => "GBA",
-        4 or 5 => "DS",
-        6 or 7 => "3DS",
-        8 or 9 => "NS",
-        _ => "?",
-    };
-
-    /// <summary>The generation mark: the console code as era-coloured text (no badge).</summary>
-    public static Border GenBadge(int generation) => new()
-    {
-        BackgroundColor = Colors.Transparent,
-        StrokeThickness = 0,
-        Padding = 0,
-        VerticalOptions = LayoutOptions.Center,
-        Content = Emphasis(ConsoleCode(generation), EraColor(generation)),
-    };
-
-    /// <summary>
-    /// Keeps Android's own focus off <paramref name="view"/>. A screen driven by the pad
-    /// draws its own cursor; a focusable button would take the first d-pad press after a
-    /// touch for itself (Android leaving touch mode) and the screen never saw it.
-    /// </summary>
-    public static void NoNativeFocus(View view)
-    {
-        void Apply()
-        {
-#if ANDROID
-            if (view.Handler?.PlatformView is Android.Views.View platform)
-            {
-                platform.Focusable = false;
-                platform.FocusableInTouchMode = false;
-            }
-#endif
-        }
-        view.HandlerChanged += (_, _) => Apply();
-        Apply();
-    }
 
     /// <summary>Pop-in entrance for floating windows: quick fade + settle.</summary>
     public static void AnimateIn(View window)
@@ -759,7 +532,7 @@ public static class Kit
 
     /// <summary>
     /// The shared fit-to-host rule for every overlay window (the Thor logical screen is
-    /// about 640x360 dp, so fixed pixel requests overflowed). The window is a device panel
+    /// about 640x360 dp, so fixed pixel requests overflow). The window is a device panel
     /// capped at host size minus margins, centered; content scrolls when it cannot shrink.
     /// </summary>
     public static Border OverlayWindow(Grid host, View content, double preferredMaxWidth = 520, double padding = 14, bool scroll = true)
@@ -780,8 +553,8 @@ public static class Kit
     /// A crop of <paramref name="whole"/> that stays valid once <paramref name="whole"/> is
     /// disposed. Skia answers a crop covering the whole image with the image itself, and
     /// SkiaSharp hands back the same managed object: <c>using var whole … whole.Subset(…)</c>
-    /// then disposed the result and the next paint crashed natively in sk_image_get_width
-    /// (an icon with no transparent border).
+    /// would dispose the result too, and the next paint would crash natively in
+    /// sk_image_get_width (an icon with no transparent border).
     /// </summary>
     public static SKImage SubsetOf(SKImage whole, SKRectI rect)
     {
@@ -794,14 +567,14 @@ public static class Kit
     /// <summary>
     /// The dimmed layer under a modal window. It always carries a tap recognizer, even when a
     /// tap does nothing: on Android a view without one lets the touch fall through to the page
-    /// underneath (an empty spot of the Tools hub's footer opened the box page's
-    /// slot menu, another left the save).
+    /// underneath (an empty spot of the Tools hub's footer would open the box page's
+    /// slot menu).
     /// </summary>
     public static BoxView Scrim(Action? onTap = null, Color? color = null)
     {
         var scrim = new BoxView { Color = color ?? UiTokens.Scrim };
         var tap = new TapGestureRecognizer();
-        tap.Tapped += (_, _) => onTap?.Invoke();
+        tap.Tapped += (_, _) => { if (onTap is not null) TouchGuard.Run("Kit.Scrim", onTap); };
         scrim.GestureRecognizers.Add(tap);
         return scrim;
     }
@@ -820,71 +593,6 @@ public static class Kit
         StatusToast.RaiseIn(host); // a notice stays readable over the menu it announces
         AnimateIn(window);
         return overlay;
-    }
-
-    /// <summary>
-    /// The text field: a recessed well (no underline glow), 13.5 dp pale ink, no
-    /// autocorrect. Style any Entry made elsewhere with <see cref="StyleEntry"/>.
-    /// </summary>
-    public static Entry TextField(string? bindingPath = null, Keyboard? keyboard = null)
-    {
-        var entry = new Entry { Keyboard = keyboard ?? Keyboard.Default };
-        StyleEntry(entry);
-        if (bindingPath is not null) entry.SetBinding(Entry.TextProperty, bindingPath);
-        return entry;
-    }
-
-    public static void StyleEntry(Entry entry)
-    {
-        entry.FontSize = UiTokens.TextBody;
-        entry.FontFamily = DsChrome.PixelFont;
-        entry.TextColor = UiTokens.Ink0;
-        entry.PlaceholderColor = UiTokens.InkSoft;
-        entry.BackgroundColor = UiTokens.Well;
-        if (entry.HeightRequest < 0) entry.HeightRequest = 36;
-        // Nicknames and trainer names are proper nouns: no red squiggles, no autocorrect.
-        entry.IsSpellCheckEnabled = false;
-        entry.IsTextPredictionEnabled = false;
-    }
-
-    /// <summary>
-    /// A form row: normal-case caption in a fixed column, the control beside it. Forms are
-    /// rows on the window's own panel - no per-field cards.
-    /// </summary>
-    public static Grid FormRow(string caption, View value, double captionWidth = 90)
-    {
-        var grid = new Grid
-        {
-            ColumnSpacing = UiTokens.Space3,
-            MinimumHeightRequest = 38,
-            ColumnDefinitions = [new(new GridLength(captionWidth)), new(GridLength.Star)],
-            Children =
-            {
-                new Label
-                {
-                    Text = Tidy(caption), FontSize = UiTokens.TextLabel, FontFamily = DsChrome.PixelFont,
-                    TextColor = UiTokens.InkSoft, VerticalTextAlignment = TextAlignment.Center,
-                },
-                value,
-            },
-        };
-        Grid.SetColumn(value, 1);
-        return grid;
-    }
-
-    /// <summary>Labeled entry row on a panel: 12.5 dp normal-case caption, well field.</summary>
-    public static View Field(string caption, string bindingPath)
-    {
-        var entry = TextField(bindingPath);
-        var label = Caption(Tidy(caption));
-        var grid = new Grid
-        {
-            ColumnSpacing = UiTokens.Space2,
-            ColumnDefinitions = [new(new GridLength(84)), new(GridLength.Star)],
-            Children = { label, entry },
-        };
-        Grid.SetColumn(entry, 1);
-        return grid;
     }
 
 }

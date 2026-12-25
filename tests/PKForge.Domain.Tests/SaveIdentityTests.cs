@@ -6,8 +6,7 @@ namespace PKForge.Domain.Tests;
 
 /// <summary>
 /// The shelf identity is what the engine read from the bytes. File names are user-controlled
-/// and only prefill Rename. Regression: "Pokémon version Or HeartGold" (a French dump) sat
-/// beside "Pokémon HeartGold" on Home as a logo-less "ROM hack".
+/// and only prefill Rename: "Pokémon version Or HeartGold" (a French dump) is not a ROM hack.
 /// </summary>
 public sealed class SaveIdentityRulesTests
 {
@@ -179,12 +178,29 @@ public sealed class SaveShelfGroupingTests
     }
 
     [Fact]
+    public void TheSameFilesInTheSameTilesAreTheSameShelf()
+    {
+        var emerald = Scan("a", "Emerald", 3, "a.sav");
+        var ruby = Scan("b", "Ruby", 3, "b.sav");
+        var other = Scan("c", "Emerald", 3, "c.sav");
+
+        Assert.True(SaveShelf.SameTiles([[emerald, other], [ruby]], [[other, emerald with { PlayTime = "1:00" }], [ruby]]));
+        Assert.True(SaveShelf.SameTiles([], []));
+        Assert.False(SaveShelf.SameTiles([[emerald], [ruby]], [[ruby], [emerald]]));
+        Assert.False(SaveShelf.SameTiles([[emerald, other], [ruby]], [[emerald], [other, ruby]]));
+        Assert.False(SaveShelf.SameTiles([[emerald], [ruby]], [[emerald]]));
+        Assert.False(SaveShelf.SameTiles([[emerald]], [[other]]));
+    }
+
+    [Fact]
     public void CustomizedSavesGetTheirOwnTile()
     {
         var plain = SaveShelf.GroupKey(Scan("1", "Emerald", 3, "Pokemon Emerald.sav"));
         Assert.NotEqual(plain, SaveShelf.GroupKey(Scan("2", "Emerald", 3, "e.sav", new SaveIdentity("2", ColorKey: "coral"))));
         Assert.NotEqual(plain, SaveShelf.GroupKey(Scan("3", "Emerald", 3, "e.sav", new SaveIdentity("3", DisplayName: "Pokémon Emerald"))));
-        Assert.NotEqual(plain, SaveShelf.GroupKey(Scan("4", "Emerald", 3, "e.sav", new SaveIdentity("4", GameChoiceId: "emerald"))));
+        Assert.NotEqual(plain, SaveShelf.GroupKey(Scan("4", "Emerald", 3, "e.sav", new SaveIdentity("4", GameChoiceId: "hack-emerald"))));
+        // Saying the game that was read already is no change.
+        Assert.Equal(plain, SaveShelf.GroupKey(Scan("4", "Emerald", 3, "e.sav", new SaveIdentity("4", GameChoiceId: "emerald"))));
         Assert.NotEqual(plain, SaveShelf.GroupKey(Scan("5", "Emerald", 3, "e.sav", new SaveIdentity("5", DisplayName: "Rogue", GameChoiceId: "hack-emerald"))));
         // The file name alone never splits a tile.
         Assert.Equal(plain, SaveShelf.GroupKey(Scan("6", "Emerald", 3, "Pokemon Emerald Rogue.sav")));
@@ -241,7 +257,7 @@ public sealed class JsonSaveIdentityStoreTests : IDisposable
         string? changed = null;
         store.Changed += id => changed = id;
 
-        store.Reset("doc");
+        store.Set(new SaveIdentity("doc"));
 
         Assert.Equal("doc", changed);
         Assert.Null(store.Get("doc"));
@@ -344,6 +360,19 @@ public sealed class EmulatorSaveHintTests
     }
 
     [Theory]
+    [InlineData("Emerald", false, false)]
+    [InlineData("Emerald", true, true)]
+    [InlineData("FireRed / LeafGreen", false, false)]
+    [InlineData("Radical Red", false, true)]
+    [InlineData("Quetzal", false, true)]
+    public void AHackIsToldByThePlayer_ElseByALayoutOnlyHacksWrite(string engineGame, bool said, bool hack)
+    {
+        var guess = SaveIdentityRules.Guess(engineGame, 3, "main.sav", null, "main.sav");
+        var choice = said ? SaveIdentityRules.ChoicesFor(guess.Family, guess.Label).First(offered => offered.IsHack).Id : null;
+        Assert.Equal(hack, SaveIdentityRules.IsHack(guess, choice));
+    }
+
+    [Theory]
     [InlineData("LeafGreen")]
     [InlineData("Sapphire")]
     [InlineData("Pearl")]
@@ -353,5 +382,38 @@ public sealed class EmulatorSaveHintTests
     {
         var guess = SaveIdentityRules.Guess(engineGame, 3, "main.sav", null, "main.sav");
         Assert.False(SaveIdentityRules.NeedsEditionChoice(guess, null));
+    }
+
+    [Fact]
+    public void ABattleRevolutionSaveOpensTheTrainerChosenAndStaysOneGame()
+    {
+        var guess = SaveIdentityRules.Guess("Battle Revolution", 4, "PbrSaveData", null, "PbrSaveData");
+        Assert.Equal((SaveLayoutFamily.BattleRevolution, "Pokémon Battle Revolution"), (guess.Family, guess.Label));
+        Assert.False(SaveIdentityRules.NeedsEditionChoice(guess, null));
+        Assert.False(SaveIdentityRules.IsHack(guess, null));
+
+        var third = SaveIdentityRules.TrainerChoice(3);
+        var resolved = SaveIdentityResolver.Resolve(guess, new SaveIdentity("a", GameChoiceId: third.Id));
+        // The game is named as it was before the choice: where the two names differ, a screen takes one for the player's own.
+        var unchosen = SaveIdentityResolver.Resolve(guess, null);
+        Assert.Equal((unchosen.DisplayName, unchosen.GameLabel, unchosen.ArtLabel, unchosen.Format, unchosen.GameChoiceId),
+            (resolved.DisplayName, resolved.GameLabel, resolved.ArtLabel, resolved.Format, resolved.GameChoiceId));
+        Assert.Equal(resolved.DisplayName, resolved.GameLabel);
+        Assert.Equal((null, 3), (unchosen.Trainer, resolved.Trainer));
+        Assert.Equal("Arena", SaveIdentityResolver.Resolve(guess, new SaveIdentity("a", "Arena", GameChoiceId: third.Id)).DisplayName);
+        // The same id on another game's save, a file replaced since, names nobody.
+        Assert.Null(SaveIdentityResolver.Resolve(SaveIdentityRules.Guess("Platinum", 4, "a.sav", null, "a.sav"), new SaveIdentity("a", GameChoiceId: third.Id)).Trainer);
+
+        DetectedSave Save(string id, SaveIdentity? said)
+        {
+            var identity = SaveIdentityResolver.Resolve(guess, said);
+            return new(id, "PbrSaveData", identity.DisplayName, EmulatorKind.Dolphin, false, null, 4) { Guess = guess, Identity = identity };
+        }
+        // The engine is told whose boxes to open.
+        Assert.Equal(3, SaveIdentityRules.TrainerNumberOf(Save("a", new SaveIdentity("a", GameChoiceId: third.Id)).EngineHint));
+        Assert.Null(SaveIdentityRules.TrainerNumberOf(Save("a", null).EngineHint));
+        Assert.Equal(SaveShelf.GroupKey(Save("a", null)), SaveShelf.GroupKey(Save("b", new SaveIdentity("b", GameChoiceId: third.Id))));
+        Assert.Equal(2006, GameOrder.RankOf(resolved.GameLabel, 4));
+        Assert.Equal("Poketopia", GameRegions.Of(resolved.GameLabel));
     }
 }

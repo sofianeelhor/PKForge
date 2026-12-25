@@ -7,7 +7,7 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
   <ItemGroup>
-    <ProjectReference Include="..\..\src\PKForge.Engine\PKForge.Engine.csproj" />
+    <ProjectReference Include="..\..\src\PKForge.Domain\PKForge.Domain.csproj" />
     <PackageReference Include="SkiaSharp" Version="3.116.1" />
   </ItemGroup>
 </Project>

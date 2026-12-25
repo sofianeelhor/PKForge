@@ -143,7 +143,7 @@ public static class AchievementCatalog
         A("park-weather-watcher", Park, S, Act, "Weather Watcher", "See real sun, rain, snow and a storm over the Poképark.", 4, f => f.RealSkies.Count, "scope-lens", since: V3),
 
         // ── Explorer ──
-        A("explore-gens-3", Explorer, B, C, "Time Traveller", "Have saves from 3 generations on the shelf.", 3, f => f.ShelfGenerations.Count, "town-map"),
+        A("explore-gens-3", Explorer, B, C, "Time Traveler", "Have saves from 3 generations on the shelf.", 3, f => f.ShelfGenerations.Count, "town-map"),
         A("explore-gens-9", Explorer, G, C, "Every Era", "Have saves from all 9 generations on the shelf.", 9, f => Within(f.ShelfGenerations, 1, 9), "town-map"),
         A("explore-platforms-5", Explorer, S, C, "Handheld History", "Have saves from 5 consoles on the shelf.", 5, f => f.ShelfPlatforms.Count, "town-map"),
         A("explore-romhack", Explorer, B, C, "Off the Beaten Path", "Have a ROM hack save on the shelf.", 1, f => f.ShelfRomHack ? 1 : 0, "explorer-kit"),

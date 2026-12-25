@@ -15,7 +15,7 @@ public sealed class AndroidDocumentPicker : Java.Lang.Object, IDocumentPicker
         if (_pending is not null)
             throw new InvalidOperationException("A save picker is already open.");
 
-        var activity = Platform.CurrentActivity ?? throw new InvalidOperationException("No foreground Android activity is available.");
+        var activity = Platform.CurrentActivity ?? throw new InvalidOperationException("PKForge has to be on screen to pick a file.");
         _pending = new TaskCompletionSource<PickedDocument?>(TaskCreationOptions.RunContinuationsAsynchronously);
         _cancellationRegistration = cancellationToken.Register(() =>
         {
@@ -27,7 +27,15 @@ public sealed class AndroidDocumentPicker : Java.Lang.Object, IDocumentPicker
         intent.AddCategory(Intent.CategoryOpenable);
         intent.SetType("*/*");
         intent.AddFlags(ActivityFlags.GrantReadUriPermission | ActivityFlags.GrantWriteUriPermission | ActivityFlags.GrantPersistableUriPermission);
-        activity.StartActivityForResult(intent, RequestCode);
+        try { activity.StartActivityForResult(intent, RequestCode); }
+        catch (Exception error)
+        {
+            // Nothing will answer: left waiting, it would refuse every later pick.
+            _pending = null;
+            _cancellationRegistration.Dispose();
+            if (error is ActivityNotFoundException or Java.Lang.SecurityException) throw new NoPickerException(error);
+            throw;
+        }
         return new ValueTask<PickedDocument?>(_pending.Task);
     }
 
@@ -39,14 +47,21 @@ public sealed class AndroidDocumentPicker : Java.Lang.Object, IDocumentPicker
         if (_pendingMany is not null)
             throw new InvalidOperationException("A file picker is already open.");
 
-        var activity = Platform.CurrentActivity ?? throw new InvalidOperationException("No foreground Android activity is available.");
+        var activity = Platform.CurrentActivity ?? throw new InvalidOperationException("PKForge has to be on screen to pick a file.");
         _pendingMany = new TaskCompletionSource<IReadOnlyList<PickedDocument>>(TaskCreationOptions.RunContinuationsAsynchronously);
         var intent = new Intent(Intent.ActionOpenDocument);
         intent.AddCategory(Intent.CategoryOpenable);
         intent.SetType("*/*");
         intent.PutExtra(Intent.ExtraAllowMultiple, true);
         intent.AddFlags(ActivityFlags.GrantReadUriPermission | ActivityFlags.GrantPersistableUriPermission);
-        activity.StartActivityForResult(intent, MultiRequestCode);
+        try { activity.StartActivityForResult(intent, MultiRequestCode); }
+        catch (Exception error)
+        {
+            // Nothing will answer: left waiting, it would refuse every later pick.
+            _pendingMany = null;
+            if (error is ActivityNotFoundException or Java.Lang.SecurityException) throw new NoPickerException(error);
+            throw;
+        }
         return new ValueTask<IReadOnlyList<PickedDocument>>(_pendingMany.Task);
     }
 
@@ -64,7 +79,10 @@ public sealed class AndroidDocumentPicker : Java.Lang.Object, IDocumentPicker
             {
                 try { AndroidSafFileAccess.PersistPermission(uri, data); }
                 catch { /* read-once is fine for imports */ }
-                documents.Add(new PickedDocument(uri.ToString()!, QueryDisplayName(uri) ?? "file"));
+                string? name = null;
+                try { name = QueryDisplayName(uri); }
+                catch (Exception error) when (error is not OutOfMemoryException) { /* it can be read without its name */ }
+                documents.Add(new PickedDocument(uri.ToString()!, name ?? "file"));
             }
             if (data.ClipData is { } clip)
             {
@@ -101,7 +119,7 @@ public sealed class AndroidDocumentPicker : Java.Lang.Object, IDocumentPicker
         try
         {
             AndroidSafFileAccess.PersistPermission(uri, data);
-            var documentId = uri.ToString() ?? throw new InvalidOperationException("The picked document URI could not be serialized.");
+            var documentId = uri.ToString() ?? throw new InvalidOperationException("Android didn't give PKForge this file. Choose it again.");
             pending.TrySetResult(new PickedDocument(documentId, QueryDisplayName(uri) ?? "Pokémon save"));
         }
         catch (Exception error)

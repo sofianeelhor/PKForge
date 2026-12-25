@@ -1,6 +1,5 @@
 using System.Buffers.Binary;
 using System.Diagnostics.CodeAnalysis;
-using System.Numerics;
 using PKForge.Domain;
 using PKHeX.Core;
 using static PKForge.Engine.BoundlessBlack2.BoundlessBlack2Format;
@@ -28,7 +27,6 @@ internal sealed partial class BoundlessBlack2EngineSession : ISaveEngineSession
     private const int SlotsPerBox = 30;
     private const int PartyCountOffset = 4;
     private const int PartySlotsOffset = 8;
-    private const int CurrentBoxOffset = 0x3DC;
     private const int UnlockedBoxesOffset = 0x3DD;
     private const int BoxNameStride = 0x28;
     private const int BoxNameSize = 0x14;
@@ -428,7 +426,7 @@ internal sealed partial class BoundlessBlack2EngineSession : ISaveEngineSession
         new($"{what} cannot be changed in a Pokémon {GameName} save: {why}.");
 
     private static NotSupportedException NotYet(string what) =>
-        new($"{what} is not available for Pokémon {GameName}.");
+        HackRefusal.NotYet($"{what} is not available for Pokémon {GameName}.");
 
     // ── Moving Pokémon ──
 
@@ -1049,6 +1047,12 @@ internal sealed partial class BoundlessBlack2EngineSession : ISaveEngineSession
 
     public TrainingCaps GetTrainingCaps() => new(31, 255);
 
+    public TuneLimits GetTuneLimits(int box, int slot) =>
+        TuneLimits.For(Generation, GetTrainingCaps()).Locked(_layout.ReadOnly is null ? null : TuneLimits.NotHere);
+
+    public BaseStats GetBaseStatsAt(int box, int slot) =>
+        TryMon(box, slot) is { LooksValid: true } mon ? BaseStats.Of(_tables.BaseStats(mon.Species, mon.Form)) : BaseStats.None;
+
     public string GetShowdownText(int box, int slot)
     {
         if (TryMon(box, slot) is not { LooksValid: true } mon) return string.Empty;
@@ -1661,8 +1665,6 @@ internal sealed partial class BoundlessBlack2EngineSession : ISaveEngineSession
     // ── What this game does not have, or PKForge does not do for it yet ──
 
     public bool SupportsLegalityAnalysis => false;
-    public bool SupportsRTCRepair => false;
-    public void RepairRTC() { }
 
     /// <summary>The first catch on each route, from the met data Black 2 keeps, as for an official save.</summary>
     public IReadOnlyList<NuzlockeCatch> GetNuzlockeReport()
@@ -1860,7 +1862,6 @@ internal sealed partial class BoundlessBlack2EngineSession : ISaveEngineSession
 
     public AffixedRibbonInfo GetAffixedRibbon(int box, int slot) => new(false, -1, string.Empty, []);
     public void SetAffixedRibbon(int box, int slot, int ribbonIndex) { }
-    public IReadOnlyDictionary<string, int> GetObtainableRibbonMaxima(int box, int slot) => new Dictionary<string, int>();
     public int AwardAllObtainableRibbons(int box, int slot) => 0;
 
     public bool SupportsCompassSettings => false;

@@ -23,8 +23,8 @@ Postcard scenes.
 Pokémon and Pokémon character names are trademarks of Nintendo, Creatures Inc., and GAME FREAK Inc.
 PKForge is not affiliated with Nintendo, Creatures Inc., GAME FREAK Inc., or The Pokémon Company.
 
-The encounter kind icons in `tools/` are from the duotone set of [Phosphor Icons](https://github.com/phosphor-icons/core),
-MIT License (© 2023 Phosphor Icons), rasterized white at 96 px.
+The encounter kind icons in `kinds/` are PKForge's own 16 px pixel art.
+The `pksm/art_*` icons and the pad keys in `design/` were drawn for PKForge by its artist.
 
 The Save data tools are shown by game item sprites in `items/`, from the
 [PokeAPI sprites](https://github.com/PokeAPI/sprites) collection, the same source the bag
@@ -32,9 +32,7 @@ fetches item art from at runtime. The door standing for Close and the Pokédex a
 
 Additional icons from [game-icons.net](https://game-icons.net) (CC-BY 3.0,
 © Lorc, Delapouite, Guard13007, Carl Olsen and other contributing artists):
-music, play, pause, skip, shuffle, autostart, quit, restore, release,
-male, female, genderless and pokedex symbols.
-padlock (lorc), dice (delapouite), skull (lorc), gears (lorc) and heart (lorc) symbols.
+play, pause, skip, shuffle, autostart and pokedex symbols.
 
 Emulator-link menu illustrations by Delapouite from game-icons.net, CC-BY 3.0:
 [dolphin](https://game-icons.net/1x1/delapouite/dolphin.html),
@@ -43,6 +41,8 @@ Emulator-link menu illustrations by Delapouite from game-icons.net, CC-BY 3.0:
 [cube](https://game-icons.net/1x1/delapouite/cube.html).
 Adapted as transparent white silhouettes for PKForge's tint system. These are
 illustrations identifying the emulator/platform, not official emulator logos.
+Eden's and Azahar's pictures (`pksm/emu_eden.png`, `pksm/emu_azahar.png`) are the logos of those
+projects: they belong to them and are shown only to name the emulator.
 
 Pokémon XD: Gale of Darkness bundled game artwork from SteamGridDB:
 - [Icon 23992](https://www.steamgriddb.com/icon/23992) by Sho.
@@ -84,6 +84,12 @@ under the MIT License:
 
 Pokémon © Nintendo / Game Freak / The Pokémon Company.
 
+## Music and menu sounds (Resources/Music, Resources/Sounds)
+
+The four music files were made for PKForge by [Anti](https://tristan-serva-com.l.ink/), and the menu
+sounds (`menu-*.flac`, `open-game.flac`, `talk.flac`) by [Leaf](https://www.instagram.com/leaf.bro/).
+They belong to them.
+
 ## Achievement and evolution sounds (Resources/Sounds)
 
 `gym-badge.m4a` is the gym badge fanfare of Pokémon Crystal, and `evolution.m4a` its evolution
@@ -97,3 +103,8 @@ The About screen's hidden easter egg plays "Bad Apple!!" feat. nomico by Alstroe
 (arrangement of ZUN's Touhou 4 theme), with frames traced from the shadow-art PV by Anira.
 Both remain their authors' work, included as a non-commercial fan tribute; they are removed
 on request.
+
+## Mystery Gift (Resources/UI/gift)
+
+`ribbon.png` was drawn for PKForge by its artist. The language flags are pixel drawings made for
+PKForge.

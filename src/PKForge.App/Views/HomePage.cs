@@ -1,22 +1,28 @@
-using Microsoft.Maui.Controls.Shapes;
 using PKForge.App.Services;
 using PKForge.App.Theme;
 using PKForge.App.ViewModels;
 using PKForge.Domain;
+using SkiaSharp;
+using SkiaSharp.Views.Maui.Controls;
 
 namespace PKForge.App.Views;
 
 /// <summary>
-/// The console home: a horizontal shelf of game cartridges, a first-run wizard when
-/// nothing is linked, and a bottom hint bar. Landscape composition for the AYN Thor.
+/// Home: the shelf of games and the buttons to every place. This file is the handheld's page;
+/// HomePage.Touch.cs is the one for fingers.
 /// </summary>
-public sealed partial class HomePage : ContentPage, IPadHandler
+public sealed partial class HomePage : ContentPage, ISystemBackHandler
 {
     private readonly SavePickerViewModel _viewModel;
     private ScrollView _shelf = null!;
     private HorizontalStackLayout _shelfItems = null!;
     private int _shelfIndex = -1;
+    private Label _shelfCount = null!;
+    private ShelfArrow _shelfLeft = null!;
+    private ShelfArrow _shelfRight = null!;
     private DsCard[] _cards = [];
+    /// <summary>What the lower screen shows for each card.</summary>
+    private static readonly string[] CardTitles = [HomeTitleView.Bank, HomeTitleView.Saves, HomeTitleView.Dex, HomeTitleView.Park, HomeTitleView.Events, HomeTitleView.Settings];
     private readonly StatusToast _toast = new();
     private int _zone;       // 0 = game shelf, 1 = the destination cards, 2 = the Achievements button above the shelf
     private int _cardIndex;
@@ -52,22 +58,47 @@ public sealed partial class HomePage : ContentPage, IPadHandler
         filterChip.Padding = new Thickness(12, 4);
         filterChip.HorizontalOptions = LayoutOptions.End;
         var filterTap = new TapGestureRecognizer();
-        filterTap.Tapped += (_, _) => _ = ShowFilterMenuAsync();
+        filterTap.Tapped += (_, _) => ShowFilterMenuAsync().Observe("home", ReportError);
         filterChip.GestureRecognizers.Add(filterTap);
+        // Where the cursor is among the games, and how many there are.
+        _shelfCount = new Label
+        {
+            FontFamily = DsChrome.PixelFont, FontSize = UiTokens.TextTitle,
+            TextColor = UiTokens.InkSoft, VerticalOptions = LayoutOptions.Center,
+        };
+        var gamesTitle = new HorizontalStackLayout { Spacing = 12, VerticalOptions = LayoutOptions.Center, Children = { gamesLabel, _shelfCount } };
+        // − opens the filter: its key sits on the button instead of in the legend.
+        var filterKey = Kit.GlyphKey("-", () => ShowFilterMenuAsync().Observe("home", ReportError));
+        var pointsKey = Kit.GlyphKey("R", () => PushRestorePointsAsync().Observe("home", ReportError));
+        var pointsChip = Kit.Tab("Restore points");
+        pointsChip.Content = new Label
+        {
+            Text = "Restore points", FontFamily = DsChrome.PixelFont, FontSize = filterCaption.FontSize,
+            TextColor = UiTokens.Ink0, VerticalOptions = LayoutOptions.Center,
+        };
+        Kit.SetTab(pointsChip, false);
+        pointsChip.Padding = new Thickness(12, 4);
+        var pointsTap = new TapGestureRecognizer();
+        pointsTap.Tapped += (_, _) => PushRestorePointsAsync().Observe("home", ReportError);
+        pointsChip.GestureRecognizers.Add(pointsTap);
         var headerRow = new Grid
         {
             ColumnSpacing = 10,
-            ColumnDefinitions = [new(GridLength.Star), new(GridLength.Auto), new(GridLength.Auto)],
-            Children = { gamesLabel, BuildAchievementsButton(), filterChip },
+            ColumnDefinitions = [new(GridLength.Star), new(GridLength.Auto), new(GridLength.Auto), new(GridLength.Auto), new(GridLength.Auto), new(GridLength.Auto)],
+            Children = { gamesTitle, BuildAchievementsButton(), _achievementsNews, filterKey, filterChip, pointsKey, pointsChip },
         };
+        Grid.SetColumn(pointsKey, 4);
+        Grid.SetColumn(pointsChip, 5);
         Grid.SetColumn(_achievementsButton, 1);
-        Grid.SetColumn(filterChip, 2);
+        Grid.SetColumn(_achievementsNews, 1);
+        Grid.SetColumn(filterKey, 2);
+        Grid.SetColumn(filterChip, 3);
         _shelfItems = new HorizontalStackLayout
         {
             Spacing = 12,
             VerticalOptions = LayoutOptions.Center,
         };
-        BindableLayout.SetItemsSource(_shelfItems, _viewModel.Groups);
+        if (!TouchMode.On) BindableLayout.SetItemsSource(_shelfItems, _viewModel.Groups);
         BindableLayout.SetItemTemplate(_shelfItems, new DataTemplate(BuildCartridgeTile));
         _shelf = new ScrollView
         {
@@ -77,25 +108,45 @@ public sealed partial class HomePage : ContentPage, IPadHandler
             VerticalOptions = LayoutOptions.Center,
             Content = _shelfItems,
         };
+        // More games past an edge: an arrow there, a tap on it scrolls that way.
+        // They sit in the screen's side margins, so the area reaches into them: a touch outside
+        // its parent never arrives.
+        _shelfLeft = new ShelfArrow(-1) { HorizontalOptions = LayoutOptions.Start, VerticalOptions = LayoutOptions.Center, Margin = new Thickness(1, 0, 0, 0) };
+        _shelfRight = new ShelfArrow(1) { HorizontalOptions = LayoutOptions.End, VerticalOptions = LayoutOptions.Center, Margin = new Thickness(0, 0, 2, 0) };
+        headerRow.Margin = new Thickness(14, 0);
+        _shelf.Margin = new Thickness(14, 0);
+        _shelfLeft.GestureRecognizers.Add(new TapGestureRecognizer { Command = new Command(() => PageShelf(-1)) });
+        _shelfRight.GestureRecognizers.Add(new TapGestureRecognizer { Command = new Command(() => PageShelf(1)) });
         var shelfArea = new Grid
         {
             RowSpacing = 6,
+            Margin = new Thickness(-14, 0),
             RowDefinitions = [new(GridLength.Auto), new(GridLength.Star)],
-            Children = { headerRow, _shelf },
+            Children = { headerRow, _shelf, _shelfLeft, _shelfRight },
         };
+        (_shelfArea, _headerRow) = (shelfArea, headerRow);
         Grid.SetRow(_shelf, 1);
+        Grid.SetRow(_shelfLeft, 1);
+        Grid.SetRow(_shelfRight, 1);
+        _shelf.Scrolled += (_, _) => { _lastPressMs = Environment.TickCount64; UpdateShelfEdges(); };
         BlockNativeFocus(_shelf);
         // A short screen (a 20:9 phone in landscape) leaves the shelf less height than a
         // cartridge: the cartridges get shorter (their third line goes) instead of losing
         // their top and bottom. The Thor has the room, so nothing changes there.
-        _shelf.SizeChanged += (_, _) => FitShelfTiles(_shelf.Height);
+        // Measured on the area, not on the shelf: the shelf is as tall as its tiles, so once shortened they never grew back.
+        void FitTiles() => FitShelfTiles(shelfArea.Height - headerRow.Height - shelfArea.RowSpacing);
+        shelfArea.SizeChanged += (_, _) => FitTiles();
+        headerRow.SizeChanged += (_, _) => FitTiles();
+        _shelf.SizeChanged += (_, _) => CenterShelf();
+        _viewModel.Groups.CollectionChanged += OnShelfChanged;
         // The destinations as PKSM tiles with bundled pixel icons.
-        var bank = new DsCard("bank", "Bank") { Tapped = () => _ = PushAsync<BankPage>() };
-        var saves = new DsCard("sdcard", "Saves") { Tapped = () => _ = PushSavesAsync() };
-        var autopilot = new DsCard("pokedex", "Dex Autopilot") { Tapped = () => _ = OpenAutopilotAsync() };
-        var park = new DsCard("park", "Poképark") { Tapped = () => _ = PushParkAsync() };
-        var events = new DsCard("events", "Events") { Tapped = () => _ = ShowEventsMenuAsync() };
-        var settings = new DsCard("settings", "Settings") { Tapped = () => _ = ShowSettingsAsync() };
+        var bank = new DsCard("bank", "Bank") { Tapped = () => PushAsync<BankPage>().Observe("home", ReportError) };
+        var saves = new DsCard("sdcard", "Saves") { Tapped = () => PushSavesAsync().Observe("home", ReportError) };
+        var autopilot = new DsCard("pokedex", "Dex Autopilot") { Tapped = () => OpenAutopilotAsync().Observe("home", ReportError) };
+        var park = new DsCard("park", "Poképark") { Tapped = () => PushParkAsync().Observe("home", ReportError) };
+        var events = new DsCard("events", "Mystery Gift") { Tapped = () => OpenGiftsAsync().Observe("home", ReportError) };
+        var settings = new DsCard("settings", "Settings") { Tapped = () => ShowSettingsAsync().Observe("home", ReportError) };
+        settings.ShowKey("+");
         _cards = [bank, saves, autopilot, park, events, settings];
         foreach (var card in _cards) BlockNativeFocus(card);
         var cards = new Grid
@@ -116,33 +167,34 @@ public sealed partial class HomePage : ContentPage, IPadHandler
             Children = { shelfArea, cards },
         };
         Grid.SetRow(cards, 1);
+        _placesRow = cards;
         var bodyHost = new Grid { Children = { DsChrome.GridBackground(scene: true), body } };
 
         var footer = DsChrome.Footer(
             ("A", "Open", () => OnPadButton(PadButton.A)),
-            // The cartridge identity menu (rename, color, which game): B on the pad, a hold by touch.
-            ("B", "Edit game · hold", () =>
+            // The cartridge's card: X on the pad, a hold by touch.
+            ("X", "Card", () =>
             {
-                if ((uint)_shelfIndex < (uint)_viewModel.Groups.Count) _ = ShowSaveMenuAsync(_viewModel.Groups[_shelfIndex]);
+                if ((uint)_shelfIndex < (uint)_viewModel.Groups.Count) ShowGameCardAsync(_viewModel.Groups[_shelfIndex]).Observe("home", ReportError);
             }),
-            ("L", "Filter", () => _ = ShowFilterMenuAsync()),
-            ("Y", "Link", () => _ = ShowLinkMenuAsync()),
-            ("X", "File", () => _ = LinkFileAsync()),
-            ("+", "Settings", () => _ = ShowSettingsAsync()));
+            // − (Filter), R (Restore points) and + (Settings) show their key on the button they open.
+            ("Y", "Add games", () => ShowLinkMenuAsync().Observe("home", ReportError)));
 
 
         var root = new Grid
         {
             RowDefinitions = [new(GridLength.Auto), new(GridLength.Auto), new(GridLength.Star), new(GridLength.Auto)],
-            Children = { DsChrome.TitleBar(), DsChrome.StatusStrip("PKForge", "Offline"), bodyHost, footer },
+            Children = { DsChrome.TitleBar(), DsChrome.StatusStripWithClock("PKForge"), bodyHost, footer },
         };
         Grid.SetRow((View)root.Children[1], 1);
         Grid.SetRow(bodyHost, 2);
         Grid.SetRow(footer, 3);
 
+        _padHome = root;
         _hostGrid = new Grid { Children = { root } };
         _hostGrid.Add(_toast);
         Content = _hostGrid;
+        Dress();
     }
 
     // Home's own messages ("HaX mode is ON.", "Archive saved…") pass by as a notice, like on the other pages.
@@ -153,16 +205,25 @@ public sealed partial class HomePage : ContentPage, IPadHandler
         // The scan's own report ("5 saves on the shelf…") is not news at every launch: only what
         // the player did is said.
         if (e.PropertyName == nameof(SavePickerViewModel.Status) && !_viewModel.IsBusy) _toast.Show(_viewModel.Status);
+        if (e.PropertyName == nameof(SavePickerViewModel.IsBusy)) RedrawTouch();
     }
 
-    /// <summary>"Could not connect. The file is gone…" under a "Save could not open" title: the reason alone.</summary>
+    private void OnShelfChanged(object? sender, System.Collections.Specialized.NotifyCollectionChangedEventArgs args)
+    {
+        CenterShelf();
+        UpdateShelfCount();
+        FollowSelection();
+        RedrawTouch();
+    }
+
+    /// <summary>What a button asked for stopped on an error: said at once, not left to look like a dead button.</summary>
+    private void ReportError(Exception error) => _toast.Show(Domain.ErrorText.Plain(error), NoticeTone.Problem);
+
+    /// <summary>"Could not open this save. The file is gone…" under a "This save won't open" title: the reason alone.</summary>
     private static string AfterFirstSentence(string text) =>
         text.IndexOf(". ", StringComparison.Ordinal) is var cut and > 0 && cut + 2 < text.Length ? text[(cut + 2)..] : text;
 
     private Grid _hostGrid = null!;
-
-    // Static: a color scheme change builds a new Home, and that is not a new launch.
-    private static bool _folderSyncedThisLaunch;
 
     /// <summary>
     /// The shelf's selection is drawn by PKForge (the cyan frame); Android's own focused
@@ -187,7 +248,8 @@ public sealed partial class HomePage : ContentPage, IPadHandler
     /// listener a MAUI tap recognizer relies on, so a recognizer on the same view never fires.
     /// A drag that scrolls the shelf cancels the press.
     /// </summary>
-    private static void AttachPress(View view, Action onTap, Action onLongPress)
+    /// <param name="onPress">The finger is on it (true), or not any more: what answers before the tap does.</param>
+    private static void AttachPress(View view, Action<bool> onPress, Action onTap, Action onLongPress)
     {
         view.HandlerChanged += (_, _) =>
         {
@@ -196,7 +258,21 @@ public sealed partial class HomePage : ContentPage, IPadHandler
             var timeout = Android.Views.ViewConfiguration.LongPressTimeout;
             var token = 0;
             var pressing = false;
+            var finger = -1;
             float downX = 0, downY = 0;
+            void LetGo()
+            {
+                if (pressing) onPress(false);
+                pressing = false;
+            }
+            void Lift()
+            {
+                token++;
+                finger = -1;
+                var tapped = pressing;
+                LetGo();
+                if (tapped) TouchGuard.Run("HomePage.Tap", onTap);
+            }
             platform.Touch += (_, e) =>
             {
                 var motion = e.Event!;
@@ -205,28 +281,32 @@ public sealed partial class HomePage : ContentPage, IPadHandler
                     case Android.Views.MotionEventActions.Down:
                         var pressed = ++token;
                         pressing = true;
+                        finger = motion.GetPointerId(0);
                         downX = motion.GetX();
                         downY = motion.GetY();
+                        onPress(true);
                         view.Dispatcher.DispatchDelayed(TimeSpan.FromMilliseconds(timeout), () =>
                         {
                             if (pressed != token || !pressing) return;
-                            pressing = false;
+                            LetGo();
                             platform.PerformHapticFeedback(Android.Views.FeedbackConstants.LongPress);
-                            onLongPress();
+                            TouchGuard.Run("HomePage.Hold", onLongPress);
                         });
                         break;
                     case Android.Views.MotionEventActions.Move:
-                        if (Math.Abs(motion.GetX() - downX) > slop || Math.Abs(motion.GetY() - downY) > slop)
-                            pressing = false;
+                        if (motion.FindPointerIndex(finger) is >= 0 and var at
+                            && (Math.Abs(motion.GetX(at) - downX) > slop || Math.Abs(motion.GetY(at) - downY) > slop))
+                            LetGo();
                         break;
-                    case Android.Views.MotionEventActions.Up:
-                        token++;
-                        if (pressing) onTap();
-                        pressing = false;
+                    // The first finger's touch ends with it, whatever a second one does.
+                    case Android.Views.MotionEventActions.PointerUp when motion.GetPointerId(motion.ActionIndex) == finger:
+                    case Android.Views.MotionEventActions.Up when motion.GetPointerId(0) == finger:
+                        Lift();
                         break;
                     case Android.Views.MotionEventActions.Cancel:
                         token++;
-                        pressing = false;
+                        finger = -1;
+                        LetGo();
                         break;
                 }
                 e.Handled = true;
@@ -236,7 +316,6 @@ public sealed partial class HomePage : ContentPage, IPadHandler
 
     // Once per launch, not per page: a color scheme change rebuilds Home, and the new page
     // must not scan, welcome or check for updates again.
-    private static bool _welcomeShown;
     private static bool _appearedOnce;
     private static bool _scannedOnce;
     private static bool _updateCheckQueued;
@@ -244,7 +323,7 @@ public sealed partial class HomePage : ContentPage, IPadHandler
     private bool _eventsSubscribed;
     private AvailableAppUpdate? _pendingAuthorizedUpdate;
 
-    /// <summary>The Thor's lower screen is on from launch - the app *is* dual-screen.</summary>
+    /// <summary>The lower screen is on from launch.</summary>
     private SecondScreenClaim? _secondClaim;
 
     private readonly TaskCompletionSource _appeared = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -259,9 +338,11 @@ public sealed partial class HomePage : ContentPage, IPadHandler
     /// </summary>
     internal void Retire()
     {
+        _viewModel.Groups.CollectionChanged -= OnShelfChanged;
         try { BindableLayout.SetItemsSource(_shelfItems, null); }
         catch (Exception error) { AppLog.Error("home", "The closed Home's shelf did not clear", error); }
         _shelfTileFits.Clear();
+        FreeTouch();
     }
 
     /// <summary>A short line in Home's toast (a widget's target that is gone, say).</summary>
@@ -277,11 +358,8 @@ public sealed partial class HomePage : ContentPage, IPadHandler
         _appeared.TrySetResult();
         MusicMenu.Enter(MusicPlace.Home);
         _isAppearing = true;
-        if (!_crashOffered)
-        {
-            _crashOffered = true;
-            _ = OfferCrashReportAsync();
-        }
+        var setup = SetupWizard.Wanted;
+        if (!setup) _crashOffer = OfferCrashOnceAsync();
         _ = IPlatformApplication.Current?.Services.GetService<SpritePackDownloader>()?.FetchAddOnsQuietlyAsync();
         // The lower screen shows the shelf's highlighted game while Home is in front.
         _secondClaim ??= IPlatformApplication.Current?.Services.GetService<SecondScreenState>()?.Routes.CreateClaim(SecondScreenOwner.Home);
@@ -293,10 +371,9 @@ public sealed partial class HomePage : ContentPage, IPadHandler
             _viewModel.NoticeRaised += _toast.Show;
             _viewModel.PropertyChanged += OnViewModelChanged;
             _eventsSubscribed = true;
-            // The PKForge folder syncs once per launch, then on resume and after data writes:
-            // coming back to Home (from the boxes, the Bank, the park) is neither.
-            IPlatformApplication.Current?.Services.GetService<PkforgeFolder>()?.Start(syncNow: !_folderSyncedThisLaunch);
-            _folderSyncedThisLaunch = true;
+            // The PKForge folder syncs once per launch (after the first scan, below), then on resume and
+            // after data writes: coming back to Home (from the boxes, the Bank, the park) is neither.
+            IPlatformApplication.Current?.Services.GetService<PkforgeFolder>()?.Start();
             // The achievements wake 5 s later, in the background: Home's first frame never waits for them.
             if (AchievementService.Current is { } achievements)
             {
@@ -304,8 +381,11 @@ public sealed partial class HomePage : ContentPage, IPadHandler
                 achievements.Store.Changed += CountAchievements;
                 achievements.Start();
             }
+            HomeNews.Changed += OnNewsChanged;
+            WakeTouch();
             CountAchievements();
         }
+        else RefreshNews();
         FocusAchievements(false);
         ClearCardFocus();
         IPlatformApplication.Current?.Services.GetService<GamepadRouter>()?.Push(this);
@@ -321,23 +401,27 @@ public sealed partial class HomePage : ContentPage, IPadHandler
             var scan = _viewModel.RescanCommand.ExecuteAsync(null);
             if (services is not null)
             {
+                // The folder's sync reads the Bank and asks the same storage as the scan: after it too,
+                // unless a linked folder doesn't answer.
+                _ = Task.WhenAny(scan, Task.Delay(TimeSpan.FromSeconds(30))).ContinueWith(_ => services.GetService<PkforgeFolder>()?.RequestSync(TimeSpan.Zero),
+                    CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default);
                 _parkWarm = scan.ContinueWith(_ =>
                 {
+                    WarmFirstSave();
                     var parkWatch = System.Diagnostics.Stopwatch.StartNew();
                     if (services.GetService<PokeparkService>() is not { } park) return;
                     PerfTrace.Log("start.park-service-resolve", parkWatch);
                     park.EnsureInitialized();
                     HabitatCatalog.Warm(park.LoadRoster().Select(mon => (mon.Species, mon.Form)));
                     PerfTrace.Log("start.park-warm", parkWatch);
+                    GameArt.SweepOldCopies();
                 }, CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default);
             }
         }
+        // Until the setup is over nothing else asks anything.
+        if (setup) setup = SetupWizard.Meet(this);
         var host = IPlatformApplication.Current?.Services.GetService<ISecondaryDisplayHost>();
-        if (host?.IsAvailable == true)
-        {
-            try { _ = host.ShowAsync(); }
-            catch { }
-        }
+        if (host is AndroidSecondaryDisplayHost { IsAvailable: true } lower) lower.ShowSoon();
         if (_parkPage is null) _ = PrebuildParkAsync();
 
         // Returning from Android's install-unknown-apps screen finishes an update the
@@ -349,43 +433,34 @@ public sealed partial class HomePage : ContentPage, IPadHandler
             return;
         }
 
-        // First run: welcome as the same in-world menu everything else uses, no special panel.
-        if (_viewModel.ShowWizard && !_welcomeShown)
-        {
-            _welcomeShown = true;
-            Dispatcher.Dispatch(async () =>
-            {
-                // First run plays like a Pokémon intro: a professor-style dialogue, then the choices.
-                await DialogueBox.ShowSequenceAsync(_hostGrid,
-                    "Hello! Welcome to PKForge!",
-                    "Here, your Pokémon from every game live together.",
-                    "I can edit them, keep them in the Bank, and make sure each one is legal.",
-                    "And every change is backed up before it is written.",
-                    "Now then... let's find your games!");
-
-                var choice = await PadMenu.ShowAsync(_hostGrid, "Get started", null,
-                    new PadOption("Link an emulator", IconPath: "link"),
-                    new PadOption("Open a single save file", IconPath: "file"),
-                    new PadOption($"Download the sprite pack ({SpritePackDownloader.SizeHint})", IconPath: "download"),
-                    new PadOption("Maybe later", IconPath: "close"));
-                switch (choice)
-                {
-                    case "Link an emulator": await ShowLinkMenuAsync(); break;
-                    case "Open a single save file": await LinkFileAsync(); break;
-                    case var pack when pack?.StartsWith("Download the sprite pack", StringComparison.Ordinal) == true:
-                        await DownloadSpritePackAsync();
-                        break;
-                }
-                _viewModel.CompleteSetup();
-                await CheckForUpdateAsync(automatic: true);
-            });
-        }
-        else if (!_updateCheckQueued)
+        if (!setup && !_updateCheckQueued)
         {
             _updateCheckQueued = true;
-            Dispatcher.Dispatch(async () => await CheckForUpdateAsync(automatic: true));
+            Dispatcher.Dispatch(async () =>
+            {
+                // Nobody awaits this: an escaping exception would close the app.
+                try
+                {
+                    await CheckForUpdateAsync(automatic: true);
+                }
+                catch (Exception error) when (error is not OutOfMemoryException) { AppLog.Error("update", "The update could not be offered", error); }
+            });
         }
         PerfTrace.Log("home.onappearing", appearingWatch);
+    }
+
+    // ── With buttons or by touch ────────────────────────────────────────────
+
+    private static string PlayStyleName => TouchMode.On ? "Phone or tablet" : "Handheld";
+
+    /// <summary>"How do you play?", on today's answer, or on what this device looks made for. B changes nothing.</summary>
+    private async Task AskPlayStyleAsync()
+    {
+        if (IPlatformApplication.Current?.Services.GetService<ISpriteService>() is not { } sprites) return;
+        var lit = !TouchMode.Asked ? TouchMode.Guess() : TouchMode.On ? PlayStyle.Touch : PlayStyle.Handheld;
+        if (await PlayStyleScreen.ShowAsync(_hostGrid, sprites, lit) is not { } style) return;
+        AppLog.Info("touch", $"Player set how they play to {style}");
+        TouchMode.Choose(style);
     }
 
     protected override void OnDisappearing()
@@ -398,6 +473,8 @@ public sealed partial class HomePage : ContentPage, IPadHandler
         {
             App.Resumed -= OnAppResumed;
             if (AchievementService.Current is { } achievements) achievements.Store.Changed -= CountAchievements;
+            HomeNews.Changed -= OnNewsChanged;
+            RestTouch();
             _viewModel.LinkReported -= OnLinkReported;
             _viewModel.NoticeRaised -= _toast.Show;
             _viewModel.PropertyChanged -= OnViewModelChanged;
@@ -422,6 +499,32 @@ public sealed partial class HomePage : ContentPage, IPadHandler
     /// <summary>Every button on the home screen, in one place.</summary>
     public bool OnPadButton(PadButton button)
     {
+        _lastPressMs = Environment.TickCount64;
+        var was = (_zone, _cardIndex, _shelfIndex);
+        _padded = true;
+        _touchBoard?.Drop();
+        var taken = Press(button);
+        RedrawTouch();
+        // The cursor is where it was: no tick.
+        if ((_zone, _cardIndex, _shelfIndex) == was) IPlatformApplication.Current?.Services.GetService<GamepadRouter>()?.Still();
+        return taken;
+    }
+
+    /// <summary>
+    /// The phone's own Back, in the touch mode: to the shelf first, then out of PKForge, which stays
+    /// open behind (an older Android would close Home and build it again).
+    /// </summary>
+    public bool OnSystemBack()
+    {
+        if (_zone != 0) return OnPadButton(PadButton.B);
+        Platform.CurrentActivity?.MoveTaskToBack(true);
+        return true;
+    }
+
+    private bool Press(PadButton button)
+    {
+        // The save under way is the page on screen.
+        if (_opening is not null) return true;
         switch (button)
         {
             case PadButton.Down when _zone == 0: _zone = 1; return FocusCard(0);
@@ -429,22 +532,25 @@ public sealed partial class HomePage : ContentPage, IPadHandler
             case PadButton.Up when _zone == 0: FocusAchievements(true); return true;
             case PadButton.Down when _zone == 2: FocusAchievements(false); return true;
             case PadButton.Left or PadButton.Right or PadButton.Up when _zone == 2: return true;
-            case PadButton.A when _zone == 2: _ = ShowAchievementsAsync(); return true;
+            case PadButton.A when _zone == 2: ShowAchievementsAsync().Observe("home", ReportError); return true;
             // Below the cards: the status line's facts, each leading to its place.
-            case PadButton.Left: return _zone == 0 ? MoveShelf(-1) : FocusCard(_cardIndex - 1);
-            case PadButton.Right: return _zone == 0 ? MoveShelf(1) : FocusCard(_cardIndex + 1);
+            case PadButton.Left: return _zone == 0 ? MoveShelf(-1) : FocusCard(TouchMode.On ? BesideCard(-1) : _cardIndex - 1);
+            case PadButton.Right: return _zone == 0 ? MoveShelf(1) : FocusCard(TouchMode.On ? BesideCard(1) : _cardIndex + 1);
             case PadButton.A:
                 if (_zone == 1) { _cards[_cardIndex].Tapped?.Invoke(); return true; }
                 return OpenShelfSelection();
-            case PadButton.L: _ = ShowFilterMenuAsync(); return true;
-            // B on a highlighted cartridge: its identity menu (rename, color, set game).
-            case PadButton.B when _zone == 0 && _shelfIndex >= 0 && _shelfIndex < _viewModel.Groups.Count:
-                _ = ShowSaveMenuAsync(_viewModel.Groups[_shelfIndex]);
+            case PadButton.Select: ShowFilterMenuAsync().Observe("home", ReportError); return true;
+            // B only ever goes back: to the shelf from the cards or the achievements.
+            case PadButton.B when _zone == 1: _zone = 0; ClearCardFocus(); return true;
+            case PadButton.B when _zone == 2: FocusAchievements(false); return true;
+            // Coming back with a few B too many must not close the app.
+            case PadButton.B: return true;
+            case PadButton.X when _zone == 0 && _shelfIndex >= 0 && _shelfIndex < _viewModel.Groups.Count:
+                ShowGameCardAsync(_viewModel.Groups[_shelfIndex]).Observe("home", ReportError);
                 return true;
-            case PadButton.X: _ = LinkFileAsync(); return true;
-            case PadButton.Y: _ = ShowLinkMenuAsync(); return true;
-            case PadButton.R: _ = PushAsync<BackupHistoryPage>(); return true;
-            case PadButton.Start: _ = ShowSettingsAsync(); return true;
+            case PadButton.Y: ShowLinkMenuAsync().Observe("home", ReportError); return true;
+            case PadButton.R: PushRestorePointsAsync().Observe("home", ReportError); return true;
+            case PadButton.Start: ShowSettingsAsync().Observe("home", ReportError); return true;
             default: return false;
         }
     }
@@ -455,12 +561,84 @@ public sealed partial class HomePage : ContentPage, IPadHandler
         if (_cards.Length == 0) return false;
         _cardIndex = Math.Clamp(index, 0, _cards.Length - 1);
         for (var i = 0; i < _cards.Length; i++) _cards[i].Selected = i == _cardIndex;
+        ShowTitle(CardTitles[_cardIndex]);
         return true;
     }
 
     private void ClearCardFocus()
     {
         foreach (var card in _cards) card.Selected = false;
+        ShowTitle(_settingsOpen ? HomeTitleView.Settings : null);
+    }
+
+    /// <summary>The lower screen's title for the card under the cursor; null: back to the game's.</summary>
+    private static void ShowTitle(string? title)
+    {
+        if (IPlatformApplication.Current?.Services.GetService<SecondScreenState>() is { } state) state.PreviewTitle = title;
+    }
+
+    /// <summary>
+    /// A shelf narrower than the screen (a filter left few games) sits in its middle. The
+    /// scroller stretches the row to its own width, so the games' room is counted from the cards.
+    /// </summary>
+    private void CenterShelf()
+    {
+        if (_shelf.Width <= 0) return;
+        _shelfItems.TranslationX = Math.Max(0, Math.Floor((_shelf.Width - ShelfRowWidth()) / 2));
+        UpdateShelfEdges();
+    }
+
+    /// <summary>The games' own width: the scroller stretches the row, so it's counted from the cards.</summary>
+    private double ShelfRowWidth()
+    {
+        var count = _viewModel.Groups.Count;
+        return count * (TileInnerWidth + 2 * TilePadding) + Math.Max(0, count - 1) * _shelfItems.Spacing;
+    }
+
+    private void UpdateShelfEdges()
+    {
+        var room = _shelf.Width;
+        var x = _shelf.ScrollX;
+        _shelfLeft.IsVisible = room > 0 && x > 2;
+        _shelfRight.IsVisible = room > 0 && ShelfRowWidth() - x > room + 2;
+    }
+
+    /// <summary>A tap on an edge arrow: most of a screen of games that way.</summary>
+    private void PageShelf(int direction)
+    {
+        var max = Math.Max(0, ShelfRowWidth() - _shelf.Width);
+        _ = _shelf.ScrollToAsync(Math.Clamp(_shelf.ScrollX + direction * _shelf.Width * 0.8, 0, max), 0, true);
+    }
+
+    private void UpdateShelfCount()
+    {
+        var count = _viewModel.Groups.Count;
+        _shelfCount.Text = count == 0 ? "" : (uint)_shelfIndex < (uint)count ? $"{_shelfIndex + 1} / {count}" : $"{count}";
+    }
+
+    private bool _following;
+
+    /// <summary>
+    /// The shelf was built again after a rename, a color or a choice of game, and its lit cartridge
+    /// may stand elsewhere: the keys act on that one. It is lit once the whole shelf is there.
+    /// </summary>
+    private void FollowSelection()
+    {
+        if (_following) return;
+        _following = true;
+        Dispatcher.Dispatch(() =>
+        {
+            _following = false;
+            var at = _viewModel.Groups.ToList().FindIndex(group => group.IsSelected);
+            if (at < 0) return;
+            // A scan may have found another game there: the lower screen says the lit one.
+            var lit = _viewModel.Groups[at].Save;
+            if (IPlatformApplication.Current?.Services.GetService<SecondScreenState>() is { PreviewGame: { } shown } state
+                && (shown.GameLabel, shown.ArtLabel, shown.CustomArtKey) != (lit.GameLabel, lit.ArtLabel, lit.CustomArtKey)) state.PreviewGame = lit;
+            if (at == _shelfIndex) return;
+            _shelfIndex = at;
+            UpdateShelfCount();
+        });
     }
 
     private bool MoveShelf(int delta)
@@ -470,15 +648,17 @@ public sealed partial class HomePage : ContentPage, IPadHandler
         var selected = _viewModel.Groups[_shelfIndex];
         for (var i = 0; i < _viewModel.Groups.Count; i++)
             _viewModel.Groups[i].IsSelected = i == _shelfIndex;
+        UpdateShelfCount();
         if (_shelfIndex < _shelfItems.Children.Count && _shelfItems.Children[_shelfIndex] is View selectedView)
         {
             var centeredX = Math.Max(0, selectedView.X - Math.Max(0, (_shelf.Width - selectedView.Width) / 2));
             // Smooth scroll for single steps; snap while the pad repeats fast. Overlapping
-            // animated scrolls during held navigation made the shelf teleport.
+            // animated scrolls during held navigation would make the shelf teleport.
             var snap = Environment.TickCount64 - _lastShelfMoveMs < 200;
             _ = _shelf.ScrollToAsync(centeredX, 0, !snap);
         }
         _lastShelfMoveMs = Environment.TickCount64;
+        RevealGame();
         // The lower screen previews the highlighted game's hero art.
         var state = IPlatformApplication.Current?.Services.GetService<SecondScreenState>();
         if (state is not null) state.PreviewGame = selected.Save;
@@ -486,11 +666,13 @@ public sealed partial class HomePage : ContentPage, IPadHandler
     }
 
     private long _lastShelfMoveMs;
+    /// <summary>The last time the player did something here, by the pad or by touch.</summary>
+    private long _lastPressMs;
 
     private bool OpenShelfSelection()
     {
         if (_shelfIndex < 0 || _shelfIndex >= _viewModel.Groups.Count) return MoveShelf(0);
-        _ = OpenCardAsync(_viewModel.Groups[_shelfIndex]);
+        OpenCardAsync(_viewModel.Groups[_shelfIndex]).Observe("home", ReportError);
         return true;
     }
 
@@ -528,7 +710,7 @@ public sealed partial class HomePage : ContentPage, IPadHandler
         var key = filters.FirstOrDefault(f => f.Option.Label == choice).Key ?? ShelfFilter.Default;
         _viewModel.ApplyFilter(key);
         // Groups were replaced wholesale: re-run selection so a cartridge is highlighted.
-        MoveShelf(_shelfIndex);
+        MoveShelf(0);
     }
 
     /// <summary>A cartridge with one save opens it; a shared cartridge asks which save first.</summary>
@@ -538,13 +720,30 @@ public sealed partial class HomePage : ContentPage, IPadHandler
         if (save is not null) await OpenSaveAsync(save);
     }
 
-    /// <summary>Long-press / B: the save's identity menu ("Open save" first); a shared cartridge picks the save first.</summary>
-    private async Task ShowSaveMenuAsync(SaveCard card)
+    /// <summary>The cartridge's card, on its save played last; L and R turn the shelf's cartridges.</summary>
+    private async Task ShowGameCardAsync(SaveCard card)
     {
-        var save = await ChooseSaveAsync(card, "");
-        if (save is null) return;
-        if (await SaveIdentitySheet.ShowAsync(_hostGrid, _viewModel, save))
-            await OpenSaveAsync(save);
+        var services = IPlatformApplication.Current?.Services;
+        if (_cardOpen || services?.GetService<GameCardModel>() is not { } model || services.GetService<ISpriteService>() is not { } sprites) return;
+        _cardOpen = true;
+        try
+        {
+            var end = await GameCard.ShowAsync(_hostGrid, sprites, model, card.Save.DocumentId, () => [.. _viewModel.Groups.Select(group => group.Save)]);
+            HighlightSave(end.LastSeen);
+            if (end.Open is { } save) await OpenSaveAsync(save);
+        }
+        catch (Exception error) when (error is not OutOfMemoryException) { AppLog.Error("home", "The card could not be shown", error); }
+        finally { _cardOpen = false; }
+    }
+
+    private bool _cardOpen;
+
+    /// <summary>Puts the shelf's cursor on a save's cartridge; where it was when that one has left Home.</summary>
+    private void HighlightSave(string documentId)
+    {
+        var at = _viewModel.Groups.ToList().FindIndex(group => group.Saves.Any(save => save.DocumentId == documentId));
+        if (at >= 0) _shelfIndex = at;
+        MoveShelf(0);
     }
 
     private Task<DetectedSave?> ChooseSaveAsync(SaveCard card, string message) =>
@@ -554,7 +753,7 @@ public sealed partial class HomePage : ContentPage, IPadHandler
     /// <summary>
     /// First open of a save whose editions share one format (FireRed/LeafGreen, Ruby/Sapphire,
     /// Diamond/Pearl): the bytes cannot say which cartridge it is, so the player picks once and
-    /// the choice sticks (it stays editable from the save's menu). False when they backed out.
+    /// the choice sticks (its card can change it). False when they backed out.
     /// </summary>
     private async Task<bool> ChooseEditionOnceAsync(DetectedSave save)
     {
@@ -566,12 +765,13 @@ public sealed partial class HomePage : ContentPage, IPadHandler
 
         const string later = "Decide later";
         var editions = SaveIdentityRules.ChoicesFor(guess.Family, guess.Label).Where(c => !c.IsHack).ToArray();
-        var options = editions.Select(c => new PadOption(c.Label, IconPath: "game"))
+        var games = await Services.GameIcons.OfAllAsync(editions.Select(c => c.ArtLabel));
+        var options = editions.Select((c, i) => new PadOption(c.Label, IconPath: "game", Game: games[i]))
             .Append(new PadOption(later, IconPath: "close")).ToArray();
         // The file's own name ("… Blue Version (USA).sav") puts the cursor on its edition.
         var named = SaveIdentityRules.EditionFromFileName(editions, save.FileName);
         var message = "These versions write the same save file. " +
-            "You can change it later by holding the save.";
+            "You can change it later on its card.";
         if (named >= 0)
             message = $"The file name says {editions[named].Label}. " + message;
         else if (guess.Family == SaveLayoutFamily.RedBlue && SaveIdentityRules.FileNameSaysYellow(save.FileName))
@@ -590,19 +790,57 @@ public sealed partial class HomePage : ContentPage, IPadHandler
         return true;
     }
 
+    /// <summary>
+    /// A Battle Revolution file holds up to four trainers, each with boxes of their own. With
+    /// several, opening it asks whose, on the one opened last. No go when they backed out.
+    /// </summary>
+    private async Task<(bool Go, int? Trainer)> ChooseTrainerAsync(string documentId)
+    {
+        if (IPlatformApplication.Current?.Services is not { } services
+            || services.GetService<ISaveFileAccess>() is not { } files
+            || services.GetService<ISaveEngine>() is not { } engine)
+            return (true, null);
+        IReadOnlyList<SaveTrainer> trainers;
+        try { trainers = await Task.Run(async () => engine.TrainersIn(await files.ReadAsync(documentId))); }
+        catch (Exception error) when (error is not OutOfMemoryException) { return (true, null); } // opening it says what's wrong
+
+        if (trainers.Count == 0) return (true, null);
+        var store = _viewModel.Identities;
+        var current = store.Get(documentId) ?? new SaveIdentity(documentId);
+        int? number = null;
+        if (trainers.Count > 1)
+        {
+            var last = trainers.ToList().FindIndex(trainer => trainer.Number == SaveIdentityRules.TrainerOfChoice(current.GameChoiceId));
+            // Two trainers may have the same name: their place tells them apart.
+            var options = trainers.Select(trainer => new PadOption($"{trainer.Number}. {trainer.Name}")).ToArray();
+            var choice = await PadMenu.ShowAtAsync(_hostGrid, "Which trainer?", "Each one has their own party and boxes.", Math.Max(0, last), options);
+            if (choice is null) return (false, null);
+            number = trainers[Array.FindIndex(options, option => option.Label == choice)].Number;
+        }
+        // One trainer needs no choice; a choice whose trainer was erased in the game is dropped.
+        var id = number is { } chosen ? SaveIdentityRules.TrainerChoice(chosen).Id : null;
+        if (current.GameChoiceId != id) store.Set(current with { GameChoiceId = id });
+        return (true, number);
+    }
+
     /// <summary>Saves whose edition the player chose to decide later: not asked again this session.</summary>
     private readonly HashSet<string> _editionDeferred = new(StringComparer.Ordinal);
 
     /// <summary>Platform folders keep emulator choices together for touch and controller use.</summary>
     private async Task ShowLinkMenuAsync()
     {
+        if (TouchMode.On)
+        {
+            await ShowLinkTouchAsync();
+            return;
+        }
         while (true)
         {
-            var platform = await PadMenu.ShowAsync(_hostGrid, "Link a storage unit", null,
+            var platform = await PadMenu.ShowAsync(_hostGrid, "Add games", null,
                 new PadOption("Game Boy / Game Boy Color", IconPath: "platform-gb"),
                 new PadOption("Game Boy Advance", IconPath: "platform-gba"),
                 new PadOption("Nintendo DS", IconPath: "platform-ds"),
-                new PadOption("GameCube", IconPath: "platform-gc"),
+                new PadOption("GameCube / Wii", IconPath: "platform-gc"),
                 new PadOption("Nintendo 3DS", IconPath: "azahar"),
                 new PadOption("Nintendo Switch", IconPath: "eden"),
                 new PadOption("Single save file", IconPath: "file"));
@@ -636,7 +874,7 @@ public sealed partial class HomePage : ContentPage, IPadHandler
                     new PadOption("PokeDaisy", IconPath: "storage"),
                     new PadOption("Afterplay", IconPath: "file"),
                 },
-                "GameCube" => new[] { new PadOption("Dolphin", IconPath: "dolphin") },
+                "GameCube / Wii" => new[] { new PadOption("Dolphin", IconPath: "dolphin") },
                 "Nintendo 3DS" => new[]
                 {
                     new PadOption("Azahar / Lime3DS", IconPath: "azahar"),
@@ -646,27 +884,16 @@ public sealed partial class HomePage : ContentPage, IPadHandler
             };
             var choice = await PadMenu.ShowAsync(_hostGrid, platform, null, options);
             if (choice is null) continue;
-            var guidance = choice switch
-            {
-                "Dolphin" => "Save in game and stop emulation before editing Colosseum or XD. Select Dolphin's GC folder, a region folder, or Card A / Card B containing .gci saves. For .raw memory cards, export the game as GCI with Dolphin's Memory Card Manager, or configure that card slot as GCI Folder. After editing, start the game normally; loading an old save state can undo your edits.",
-                "DraStic" => "Save in game and close DraStic. Select its backup folder containing .dsv battery saves, or the DraStic data folder. Save states are not supported. Restart the game normally after editing.",
-                "Pizza Boy A (GBA)" or "Pizza Boy C (GB/GBC)" => "Save in game and close Pizza Boy. Select the folder containing its battery saves (.sav), not save states. If Android hides the folder, export the battery save in Pizza Boy and link that export. Import the edited export back into Pizza Boy, then restart the game normally.",
-                "My Boy!" => "Save in game and close My Boy!. Select its MyBoy folder on internal storage, or its save folder (MyBoy/save by default, or the save path set in My Boy!'s settings) containing .sav battery saves. Save states (.sgm) are not supported. Restart the game normally after editing.",
-                "My OldBoy!" => "Save in game and close My OldBoy!. Select its MyOldBoy folder on internal storage, or its save folder (MyOldBoy/save by default, or the save path set in My OldBoy!'s settings) containing .sav battery saves. Save states are not supported. Restart the game normally after editing.",
-                "PokeDaisy" => "Save in game and close PokeDaisy. Select the save folder you chose in its setup (its own folder, or the RetroArch or mGBA folder it shares) containing .sav or .srm saves. Restart the game normally after editing.",
-                "Afterplay" => "In Afterplay, export the game's in-game save (not a save state) to your storage, then pick that file here. After editing, import it back into Afterplay and restart the game normally.",
-                "Azahar / Lime3DS" => "Save in game and close the emulator. Select the user folder you chose in its setup (the one containing sdmc); sdmc, Nintendo 3DS or a folder above the user folder also work. Restart the game normally after editing.",
-                "Citra MMJ" => "Save in game and close Citra MMJ. In the file picker open the Citra MMJ entry (or Android/data/org.citra.emu/files) and select citra-emu, or /citra-emu on older Android. Restart the game normally after editing.",
-                "Eden" => "Save in game and close the emulator. Select its files root containing the emulated storage. Restart the game normally after editing.",
-                "melonDS" => "Save in game and close melonDS. Select the folder containing your .sav battery saves: next to your ROMs by default, or the save folder set in melonDS's settings. Save states are not supported. Restart the game normally after editing.",
-                _ => "Save in game and close the emulator. Select its saves folder (or the folder containing your battery saves). Save states are not supported. Restart the game normally after editing.",
-            };
+            var guidance = choice == "Afterplay"
+                ? "Export the game's own save from Afterplay, not a save state, then choose it. After editing, import it back."
+                : $"Save in the game and close it first.\n\nFolder: {AddGamesPage.FolderOf(choice)}\n\nAfter editing, start the game normally: loading an old save state would undo your edits.";
             var proceed = await PadMenu.ShowAsync(_hostGrid, $"Link {choice}",
-                guidance + " If Android hides the folder, export the save and use Open a save file.",
+                guidance + (choice == "Afterplay" ? "" : " If Android hides the folder, export the save and pick it with Single save file."),
                 choice == "Afterplay" ? new PadOption("Choose file", IconPath: "file") : new PadOption("Choose folder", IconPath: "folder"),
                 new PadOption("Back", IconPath: "back"));
             if (proceed == "Choose file") { await LinkFileAsync(); return; }
             if (proceed != "Choose folder") continue;
+            if (SaidBusy()) return;
             switch (choice)
             {
                 case "RetroArch": await _viewModel.AddRetroArchCommand.ExecuteAsync(null); break;
@@ -688,10 +915,9 @@ public sealed partial class HomePage : ContentPage, IPadHandler
     }
 
     // ── Settings ────────────────────────────────────────────────────────────
-    // Five sections instead of one long list with a "Misc" drawer. A section stays open
-    // while the player flips its switches (each row shows its state), B goes back up to the
-    // sections, and only a row that leaves this screen (a folder picker, another page)
-    // closes the menus behind it.
+    // A section stays open while the player flips its switches (each row shows its state), B
+    // goes back up to the sections, and only a row that leaves this screen (a folder picker,
+    // another page) closes the menus behind it.
 
     private const string GamesSection = "Games and folders";
     private const string LookSection = "Look and feel";
@@ -701,6 +927,24 @@ public sealed partial class HomePage : ContentPage, IPadHandler
 
     private async Task ShowSettingsAsync()
     {
+        // + opens it from anywhere on Home: the lower screen says where the player is all the same.
+        ShowTitle(HomeTitleView.Settings);
+        _settingsOpen = true;
+        try { await SettingsAsync(); }
+        finally
+        {
+            _settingsOpen = false;
+            // A new color scheme builds another Home while this one's menus close: the title is its own by then.
+            if (_isAppearing) ShowTitle(_zone == 1 ? CardTitles[_cardIndex] : null);
+        }
+    }
+
+    private bool _settingsOpen;
+
+    private async Task SettingsAsync()
+    {
+        // The fingers' settings give way to the pad's only when the player goes back to buttons.
+        if (TouchMode.On && !await ShowSettingsTouchAsync()) return;
         var at = 0;
         while (true)
         {
@@ -713,7 +957,7 @@ public sealed partial class HomePage : ContentPage, IPadHandler
                     : "Emulators, files, rescan"),
                 new(LookSection, IconPath: "palette", Detail: "Colors, animations, music, cries"),
                 // Its own row, one press from Home: the widgets live outside PKForge, so nothing inside points at them.
-                new(WidgetsSection, IconPath: "park", Detail: "Living park, Pokéwalker, partner, egg"),
+                new(WidgetsSection, IconPath: "park", Detail: "Park, Pokéwalker, partner, egg"),
                 new(EditingSection, IconPath: "history", Detail: "Restore points and modes"),
                 new(HelpSection, IconPath: "info", Detail: "About, updates, logs"),
                 new("Quit PKForge", IconPath: "quit"),
@@ -725,7 +969,7 @@ public sealed partial class HomePage : ContentPage, IPadHandler
             {
                 GamesSection => await ShowGamesSettingsAsync(),
                 LookSection => await ShowLookSettingsAsync(),
-                WidgetsSection => await StayAsync(() => WidgetMenu.ShowAsync(_hostGrid, HomeWidgetTab.Pokepark)),
+                WidgetsSection => await WidgetMenu.ShowAsync(_hostGrid, HomeWidgetTab.Pokepark),
                 EditingSection => await ShowEditingSettingsAsync(),
                 HelpSection => await ShowHelpSettingsAsync(),
                 _ => await QuitAsync(),
@@ -756,9 +1000,9 @@ public sealed partial class HomePage : ContentPage, IPadHandler
         }
     }
 
-    private static async Task<bool> StayAsync(Func<Task> action) { await action(); return true; }
     private static Func<Task<bool>> Stay(Func<Task> action) => async () => { await action(); return true; };
-    private static Func<Task<bool>> Leave(Func<Task> action) => async () => { await action(); return false; };
+    // The menus close at once: a scan or a download goes on without them.
+    private Func<Task<bool>> Leave(Func<Task> action) => () => { action().Observe("home", ReportError); return Task.FromResult(false); };
 
     private Task<bool> ShowGamesSettingsAsync() => ShowSectionAsync(GamesSection, () =>
     {
@@ -784,42 +1028,55 @@ public sealed partial class HomePage : ContentPage, IPadHandler
     [
         (new($"Color scheme: {PKForge.Chrome.ColorTheme.Current.Name}", IconPath: "palette"), ShowColorSchemeAsync),
         (new($"Box background: {BoxBackground.Name(BoxBackground.Style)}", IconPath: "box"), Stay(ShowBoxBackgroundAsync)),
+        (new($"Style: {(PixelLookSetting.On ? "Pixel" : "Smooth")}", IconPath: "blocks"), Stay(TogglePixelLookAsync)),
         (new($"Animations: {MotionSetting.Name(MotionSetting.Level)}", IconPath: "gears", Detail: MotionSetting.Describe(MotionSetting.Level)), Stay(CycleMotionAsync)),
         (new($"UI scale: {UiScaleSetting.Name(UiScaleSetting.Percent)}", IconPath: "compact", Detail: UiScaleSetting.Describe(UiScaleSetting.Percent)), Stay(CycleUiScaleAsync)),
+        (new("How do you play?", IconPath: "platform-gba", Detail: PlayStyleName), Stay(AskPlayStyleAsync)),
         (new(SecondScreenMode.UserOff ? "Second screen: OFF" : "Second screen: ON", IconPath: "compact", Detail: "OFF leaves it free for an emulator."), Stay(ToggleSecondScreenAsync)),
-        (new($"Sprite packs (full pack {SpritePackDownloader.SizeHint})", IconPath: "download"), Leave(() => DownloadSpritePackAsync(start: false))),
-        (new("Music", IconPath: "music", Detail: "From your own audio files."), Stay(ShowMusicAsync)),
+        (new("Sprite packs", IconPath: "download"), Leave(ShowSpritePacksAsync)),
+        (new("Music", IconPath: "music", Detail: "PKForge's, or your own files."), Stay(ShowMusicAsync)),
         (new($"Pokémon cries: {CryMenu.Describe(IPlatformApplication.Current!.Services.GetRequiredService<CryService>())}", IconPath: "pokedex"), Stay(() => CryMenu.ShowAsync(_hostGrid, text => _viewModel.Status = text))),
+        (new($"Menu sounds: {(MenuSounds.IsOn ? "ON" : "OFF")}", IconPath: "music"), Stay(ToggleMenuSoundsAsync)),
         (new($"Achievement sound: {(GameSound.Achievement.IsOn ? "ON" : "OFF")}", IconPath: "achievements"), Stay(() => ToggleSoundAsync(GameSound.Achievement))),
         (new($"Evolution sound: {(GameSound.Evolution.IsOn ? "ON" : "OFF")}", IconPath: "evolve"), Stay(() => ToggleSoundAsync(GameSound.Evolution))),
-        (new("Home-screen widgets", IconPath: "park"), Stay(() => WidgetMenu.ShowAsync(_hostGrid, HomeWidgetTab.Pokepark))),
+        (new("Home-screen widgets", IconPath: "park"), () => WidgetMenu.ShowAsync(_hostGrid, HomeWidgetTab.Pokepark)),
     ]);
 
     /// <summary>
     /// A widget or a shortcut asked for a save ("Open last save", the egg widget): Home first, then the
-    /// save in the boxes, as a tap on its cartridge does. True once the box page shows it. Saves are
-    /// found after the first scan, so a cold start waits for it a few seconds.
+    /// save in the boxes, as a tap on its cartridge does. True once the box page shows it. A cold
+    /// start waits for the first scan: until then the save is not found, or not to be opened yet.
     /// </summary>
     public async Task<bool> OpenDocumentFromLinkAsync(string documentId)
     {
         if (Navigation.NavigationStack.Count > 1) await Navigation.PopToRootAsync(false);
+        for (var waited = 0; _viewModel.IsBusy && !_viewModel.ReleaseIfStuck() && waited < 60_000; waited += 100)
+        {
+            if (waited == 1000) _toast.Show("Reading your games…", NoticeTone.Info);
+            await Task.Delay(100);
+        }
+        // The player went elsewhere meanwhile.
+        if (Navigation.NavigationStack.Count > 1) return false;
         DetectedSave? save = null;
         for (var i = 0; i < 20 && (save = _viewModel.Saves.FirstOrDefault(s => s.DocumentId == documentId)) is null; i++)
             await Task.Delay(300);
         if (save is null)
         {
-            await PadMenu.ShowAsync(_hostGrid, "Save not found", "PKForge can't see this save right now. Is its folder still linked?", "OK");
+            await TellNotFoundAsync();
             return false;
         }
         return await OpenSaveAsync(save);
     }
+
+    private Task TellNotFoundAsync() =>
+        PadMenu.ShowAsync(_hostGrid, "Save not found", "PKForge can't see this save right now. Is its folder still linked?", "OK");
 
     private Task<bool> ShowEditingSettingsAsync() => ShowSectionAsync(EditingSection, () =>
     {
         var trainerProfiles = IPlatformApplication.Current!.Services.GetRequiredService<TrainerProfileStore>();
         return
         [
-            (new("Restore points", IconPath: "history", Detail: "Undo a change to a save."), Leave(() => PushAsync<BackupHistoryPage>())),
+            (new("Restore points", IconPath: "history", Detail: "Undo a change to a save."), Leave(PushRestorePointsAsync)),
             (new(Services.HardcoreMode.IsOn ? "Hardcore mode: ON" : "Hardcore mode: OFF", IconPath: "hardcore", Detail: "No edits, new Pokémon or copies."), Stay(ToggleHardcoreAsync)),
             (new(Services.HaXMode.IsOn ? "HaX mode: ON" : "HaX mode: OFF", IconPath: "hax", Detail: "Allows illegal options."), Stay(ToggleHaXAsync)),
             (new(Services.PokemonHistorySetting.IsOn ? "Pokémon History: ON" : "Pokémon History: OFF", IconPath: "history",
@@ -871,7 +1128,7 @@ public sealed partial class HomePage : ContentPage, IPadHandler
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException)
         {
             AppLog.Error("transfer", "Exporting PKForge data failed", error);
-            await PadMenu.ShowAsync(_hostGrid, "Export all PKForge data", $"The data could not be packed. {Domain.ErrorText.Plain(error)}", "OK");
+            await PadMenu.ShowAsync(_hostGrid, "Export all PKForge data", $"The data couldn't be packed. {Domain.ErrorText.Plain(error)}", "OK");
         }
     }
 
@@ -922,9 +1179,19 @@ public sealed partial class HomePage : ContentPage, IPadHandler
                 return restored;
             });
             AppLog.Info("transfer", $"Player imported PKForge data: {result}");
+            (int Count, string Said)[] came =
+            [
+                (result.BankImported, $"{result.BankImported} Pokémon added to the Bank"), (result.RestorePoints, Words.Count(result.RestorePoints, "restore point")),
+                (result.AlbumPhotos, Words.Count(result.AlbumPhotos, "photo")), (result.ItemPresets, Words.Count(result.ItemPresets, "item preset")),
+                (result.MonPresets, Words.Count(result.MonPresets, "Pokémon preset")), (result.ItemBankItems, Words.Count(result.ItemBankItems, "Item Bank item")),
+            ];
+            var told = string.Join(", ", came.Where(part => part.Count > 0).Select(part => part.Said));
+            // Those that aren't counted there are new all the same.
+            var others = result.SaveIdentities + result.Gifts + result.History > 0 || result.NationalDexGrew || result.AchievementsGrew;
             await PadMenu.ShowAsync(_hostGrid, "PKForge data imported",
-                $"{result.BankImported} Pokémon added to the Bank, {result.RestorePoints} restore points, {result.AlbumPhotos} photos, {result.ItemPresets} item presets, {result.MonPresets} Pokémon presets, {result.ItemBankItems} Item Bank items.\n\n"
-                + (preview.ToRelink.Count > 0 ? "Link your emulator folders again from Settings › Games and folders.\n\n" : "")
+                (told.Length > 0 ? $"{told}.\n\n" : others ? "" : "Nothing new to add.\n\n")
+                + (result.BankUnreadable > 0 ? $"{result.BankUnreadable} Pokémon in the archive couldn't be read, so they weren't added.\n\n" : "")
+                + (preview.ToRelink.Count > 0 ? $"Link your emulator folders again from Settings, under {(TouchMode.On ? "Games" : "Games and folders")}.\n\n" : "")
                 + "Close and reopen PKForge so every setting takes effect.", "OK");
         }
         catch (DataArchiveException refused)
@@ -939,6 +1206,7 @@ public sealed partial class HomePage : ContentPage, IPadHandler
         }
         finally
         {
+            BankSpriteChoices.Reload();
             reader?.Dispose();
             file?.Dispose();
         }
@@ -986,6 +1254,18 @@ public sealed partial class HomePage : ContentPage, IPadHandler
         return Task.CompletedTask;
     }
 
+    /// <summary>
+    /// Pixel and smooth in turn. The painted screens follow at once; the borders and buttons of
+    /// the menus are built when PKForge starts.
+    /// </summary>
+    private Task TogglePixelLookAsync()
+    {
+        PixelLookSetting.On = !PixelLookSetting.On;
+        AppLog.Info("look", $"Player set the style to {(PixelLookSetting.On ? "pixel" : "smooth")}");
+        _viewModel.Status = "Menus change when PKForge starts again.";
+        return Task.CompletedTask;
+    }
+
     private async Task RescanFromSettingsAsync()
     {
         if (_viewModel.IsBusy && !_viewModel.ReleaseIfStuck())
@@ -994,6 +1274,8 @@ public sealed partial class HomePage : ContentPage, IPadHandler
                 $"PKForge is busy with {_viewModel.BusyWith}. If it stays stuck, close and reopen PKForge.", "OK");
             return;
         }
+        // The shelf stays up meanwhile: what runs is said.
+        _toast.Show("Reading your games…", NoticeTone.Info);
         // Called directly: the command refuses to start while an older run it owns is still pending.
         await _viewModel.RescanAsync();
     }
@@ -1004,6 +1286,12 @@ public sealed partial class HomePage : ContentPage, IPadHandler
         if (action != "Copy report") return;
         await Clipboard.Default.SetTextAsync(_viewModel.ScanReport);
         _viewModel.Status = "Scan report copied.";
+    }
+
+    private static Task ToggleMenuSoundsAsync()
+    {
+        MenuSounds.IsOn = !MenuSounds.IsOn;
+        return Task.CompletedTask;
     }
 
     /// <summary>Turning it on plays it once: the player hears what they chose.</summary>
@@ -1112,7 +1400,7 @@ public sealed partial class HomePage : ContentPage, IPadHandler
         var roots = IPlatformApplication.Current!.Services.GetRequiredService<IWatchedRootStore>().GetRoots();
         if (roots.Count == 0)
         {
-            _viewModel.Status = "No linked storage units.";
+            _viewModel.Status = "No linked folders.";
             return;
         }
 
@@ -1120,29 +1408,30 @@ public sealed partial class HomePage : ContentPage, IPadHandler
             .Select(root => new PadOption(root.Kind == EmulatorKind.LinkedFile
                 ? $"Forget linked file · {root.DisplayName}"
                 : $"Unlink {SaveDescriptions.EmulatorName(root.Kind)} · {root.DisplayName}", IconPath: IconFor(root.Kind)))
-            .Append(new PadOption("Unlink all storage units", IconPath: "unlink"))
+            .Append(new PadOption("Unlink all folders", IconPath: "unlink"))
             .Append(new PadOption("Cancel", IconPath: "close"))
             .ToArray();
         var choice = await PadMenu.ShowAsync(_hostGrid, "Linked storage", "Your files stay on the device.", options);
         if (choice is null or "Cancel") return;
 
         var store = IPlatformApplication.Current!.Services.GetRequiredService<IWatchedRootStore>();
-        if (choice == "Unlink all storage units")
+        if (choice == "Unlink all folders")
         {
-            var confirmedAll = await PadMenu.ConfirmAsync(_hostGrid, "Unlink all storage?",
+            var confirmedAll = await PadMenu.ConfirmAsync(_hostGrid, "Unlink all folders?",
                 "Your files stay on the device.", "Unlink all");
             if (!confirmedAll) return;
             foreach (var root in roots)
                 store.RemoveRoot(root);
-            _viewModel.Status = "All storage unlinked.";
+            _viewModel.Status = "All folders unlinked.";
         }
         else
         {
             var index = Array.FindIndex(options, option => option.Label == choice);
             if (index < 0 || index >= roots.Count) return;
             var root = roots[index];
-            var confirmed = await PadMenu.ConfirmAsync(_hostGrid, "Unlink storage?",
-                $"{SaveDescriptions.EmulatorName(root.Kind)} · {root.DisplayName}. Your files stay on the device.", "Unlink");
+            var file = root.Kind == EmulatorKind.LinkedFile;
+            var confirmed = await PadMenu.ConfirmAsync(_hostGrid, file ? "Forget this file?" : "Unlink this folder?",
+                $"{SaveDescriptions.EmulatorName(root.Kind)} · {root.DisplayName}. Your files stay on the device.", file ? "Forget" : "Unlink");
             if (!confirmed) return;
             store.RemoveRoot(root);
             _viewModel.Status = $"{SaveDescriptions.EmulatorName(root.Kind)} unlinked.";
@@ -1164,7 +1453,7 @@ public sealed partial class HomePage : ContentPage, IPadHandler
         }
         catch (Exception error)
         {
-            Android.Util.Log.Warn("PKForgeUpdate", $"Automatic update check failed: {error}");
+            AppLog.Error("update", "Update check failed", error);
             if (!automatic)
                 _viewModel.Status = $"Update check failed. {Domain.ErrorText.Plain(error)}";
             return;
@@ -1191,6 +1480,9 @@ public sealed partial class HomePage : ContentPage, IPadHandler
                 break;
             case "NO":
                 _viewModel.Status = $"Version {update.Version} will be offered again next launch.";
+                // Put off: the Settings tile keeps saying so until the next launch asks again.
+                _updateWaiting = true;
+                RefreshNews();
                 break;
             case "DON'T REMIND ME":
                 service.DontRemindMe(update);
@@ -1202,8 +1494,8 @@ public sealed partial class HomePage : ContentPage, IPadHandler
     private async Task InstallUpdateAsync(AvailableAppUpdate update)
     {
         var service = IPlatformApplication.Current!.Services.GetRequiredService<AppUpdateService>();
-        var overlay = LoadingOverlay.Show(_hostGrid, "Downloading the update!",
-            $"Downloading PKForge {update.Version}. Android will ask you to confirm.");
+        var overlay = LoadingOverlay.Show(_hostGrid, $"Downloading PKForge {update.Version}…",
+            "Android will ask you to confirm.");
         AppUpdateInstallResult result;
         try
         {
@@ -1220,12 +1512,12 @@ public sealed partial class HomePage : ContentPage, IPadHandler
         }
         catch (Exception error)
         {
-            Android.Util.Log.Error("PKForgeUpdate", $"Download/install failed: {error}");
+            AppLog.Error("update", "Download or install failed", error);
             _viewModel.Status = $"Update failed. {Domain.ErrorText.Plain(error)}";
             var openRelease = await PadMenu.ConfirmAsync(_hostGrid, "Open the release page?",
-                "The update could not be installed. You can get it from the GitHub release page.", "Open");
+                "The update couldn't be installed. You can get it from the GitHub release page.", "Open");
             if (openRelease)
-                await Launcher.OpenAsync(update.ReleaseUrl);
+                await OpenReleaseAsync(update.ReleaseUrl);
             return;
         }
         finally
@@ -1242,9 +1534,11 @@ public sealed partial class HomePage : ContentPage, IPadHandler
                 void OnFailed(string reason)
                 {
                     UpdateInstallReceiver.Failed -= OnFailed;
-                    _ = ReportInstallFailureAsync(update, reason);
+                    _installFailed = null;
+                    ReportInstallFailureAsync(update, reason).Observe("home", ReportError);
                 }
-                UpdateInstallReceiver.Failed += OnFailed;
+                if (_installFailed is { } old) UpdateInstallReceiver.Failed -= old;
+                UpdateInstallReceiver.Failed += _installFailed = OnFailed;
 #endif
                 break;
             case AppUpdateInstallResult.ReleasePageOpened:
@@ -1254,9 +1548,9 @@ public sealed partial class HomePage : ContentPage, IPadHandler
                 _pendingAuthorizedUpdate = update;
                 var permissionChoice = await DialogueChoiceBox.ShowAsync(_hostGrid,
                     "Allow PKForge to install unknown apps in Android's settings, then check again.",
-                    "OPEN SETTINGS", "NOT NOW");
-                if (permissionChoice == "OPEN SETTINGS")
-                    AppUpdateService.OpenInstallPermissionSettings();
+                    "Open settings", "Not now");
+                if (permissionChoice == "Open settings" && !AppUpdateService.OpenInstallPermissionSettings())
+                    _viewModel.Status = "That screen couldn't open. Look for \"Install unknown apps\" in Android's settings.";
                 break;
         }
     }
@@ -1264,11 +1558,33 @@ public sealed partial class HomePage : ContentPage, IPadHandler
     private async Task ReportInstallFailureAsync(AvailableAppUpdate update, string reason)
     {
         _viewModel.Status = $"Update failed: {reason}";
+        if (!_isAppearing)
+        {
+            // Another page is in front: a question asked under it would hold the buttons unseen.
+            AppLog.Warn("update", $"Android did not install the update: {reason}");
+            // The Settings tile says an update waits.
+            _updateWaiting = true;
+            return;
+        }
         var openRelease = await PadMenu.ConfirmAsync(_hostGrid, "Open the release page?",
-            $"Android did not install the update ({reason}). You can get it from the GitHub release page.", "Open");
+            $"Android didn't install the update ({reason}). You can get it from the GitHub release page.", "Open");
         if (openRelease)
-            await Launcher.OpenAsync(update.ReleaseUrl);
+            await OpenReleaseAsync(update.ReleaseUrl);
     }
+
+    /// <summary>The release page in the browser; its address when there is none.</summary>
+    private async Task OpenReleaseAsync(string url)
+    {
+        try { await Launcher.OpenAsync(url); }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            AppLog.Warn("update", $"The release page did not open: {error.Message}");
+            _viewModel.Status = $"No browser here. The page is {url.Replace("https://", "", StringComparison.Ordinal)}";
+        }
+    }
+
+    // One at a time, whichever Home asked: a prompt the player turned down leaves its handler behind.
+    private static Action<string>? _installFailed;
 
     private Task ShowMusicAsync() => MusicMenu.ShowAsync(_hostGrid, text => _viewModel.Status = text);
 
@@ -1278,6 +1594,7 @@ public sealed partial class HomePage : ContentPage, IPadHandler
         var styles = Enum.GetValues<PKForge.Chrome.StoragePaint.WallpaperStyle>();
         var picked = await PadMenu.ShowAsync(_hostGrid, "Box background", null,
             [
+                new PadOption(BoxBackground.Name(PKForge.Chrome.StoragePaint.WallpaperStyle.Original), Detail: "The wallpaper as the game shows it."),
                 new PadOption(BoxBackground.Name(PKForge.Chrome.StoragePaint.WallpaperStyle.Blue), Detail: "The wallpaper in the color scheme's tones."),
                 new PadOption(BoxBackground.Name(PKForge.Chrome.StoragePaint.WallpaperStyle.Veiled), Detail: "The wallpaper, tinted."),
                 new PadOption(BoxBackground.Name(PKForge.Chrome.StoragePaint.WallpaperStyle.Duotone), Detail: "The wallpaper in two tones."),
@@ -1302,7 +1619,6 @@ public sealed partial class HomePage : ContentPage, IPadHandler
         return false;
     }
 
-    /// <summary>Maintenance actions: the sprite pack, the rescan, and the scan report.</summary>
     /// <summary>
     /// Zips the logs, crash reports, device details and scan report, then opens the share
     /// sheet. Nothing is sent anywhere unless the player picks where it goes.
@@ -1321,11 +1637,12 @@ public sealed partial class HomePage : ContentPage, IPadHandler
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException)
         {
             AppLog.Error("logs", "Sharing the logs failed", error);
-            await PadMenu.ShowAsync(_hostGrid, "Share logs", $"The logs could not be packed. {Domain.ErrorText.Plain(error)}", "OK");
+            await PadMenu.ShowAsync(_hostGrid, "Share logs", $"The logs couldn't be packed. {Domain.ErrorText.Plain(error)}", "OK");
         }
     }
 
     private static bool _crashOffered;
+    private static Task _crashOffer = Task.CompletedTask;
 
     /// <summary>After a crash, offers the report once on the next launch.</summary>
     private async Task OfferCrashReportAsync()
@@ -1338,29 +1655,34 @@ public sealed partial class HomePage : ContentPage, IPadHandler
         if (choice == "Share report") await ShareLogsAsync();
     }
 
-    /// <summary>
-    /// The sprite packs screen: every pack with its own sprites, size and state. From the welcome
-    /// (the player already said "download") the main pack starts at once; from Settings the
-    /// screen opens first and A starts the pack under the cursor.
-    /// </summary>
-    private async Task DownloadSpritePackAsync(bool start = true)
+    private async Task ShowSpritePacksAsync()
     {
         var downloader = IPlatformApplication.Current?.Services.GetService<SpritePackDownloader>();
         if (downloader is null) return;
-        await SpritePackScreen.ShowAsync(_hostGrid, downloader, text => _viewModel.Status = text, download: start);
+        await SpritePackScreen.ShowAsync(_hostGrid, downloader, text => _viewModel.Status = text);
+    }
+
+    /// <summary>True when something else runs, which is then said: a link or an opening would do nothing.</summary>
+    private bool SaidBusy()
+    {
+        if (!_viewModel.IsBusy || _viewModel.ReleaseIfStuck()) return false;
+        _toast.Show($"PKForge is busy with {_viewModel.BusyWith}.");
+        return true;
     }
 
     private async Task LinkFileAsync()
     {
-        await _viewModel.LinkFileCommand.ExecuteAsync(null);
+        if (SaidBusy()) return;
+        await _viewModel.LinkFileCommand.ExecuteAsync(ChooseTrainerAsync);
         if (_viewModel.OpenedSave)
         {
+            MenuSounds.Play(MenuSound.OpenGame);
             await PushAsync<BoxBrowserPage>();
             // The file is now linked: put its cartridge on the shelf for the way back.
             _ = _viewModel.RescanCommand.ExecuteAsync(null);
         }
         else if (_viewModel.Status.StartsWith("Could not", StringComparison.Ordinal))
-            await PadMenu.ShowAsync(_hostGrid, "Save could not open", AfterFirstSentence(_viewModel.Status), "OK");
+            await PadMenu.ShowAsync(_hostGrid, "This save won't open", AfterFirstSentence(_viewModel.Status), "OK");
     }
 
     /// <summary>
@@ -1398,8 +1720,8 @@ public sealed partial class HomePage : ContentPage, IPadHandler
         var gameMark = new GameCartridgeMark();
         gameMark.SetBinding(GameCartridgeMark.GenerationProperty, nameof(DetectedSave.Generation));
 
-        // Use the real game label art whenever we bundle it. The identity mark remains a
-        // deliberate, consistent fallback for homebrew, hacks, and unknown saves.
+        // The game's label art when it is bundled; the identity mark stands in for homebrew,
+        // hacks and unknown saves.
         var gameArt = new Image
         {
             Aspect = Aspect.AspectFit,
@@ -1424,7 +1746,7 @@ public sealed partial class HomePage : ContentPage, IPadHandler
             BackgroundColor = UiTokens.ShellPress,
             Stroke = UiTokens.Outline,
             StrokeThickness = 1,
-            StrokeShape = new RoundRectangle { CornerRadius = 4 },
+            StrokeShape = new PixelRoundRectangle { CornerRadius = 4 },
             Margin = new Thickness(7, 5, 7, 7),
             Content = new Grid { Children = { gameMark, gameArt } },
         };
@@ -1441,7 +1763,7 @@ public sealed partial class HomePage : ContentPage, IPadHandler
             WidthRequest = cartWidth,
             HeightRequest = cartHeight,
             StrokeThickness = 1.5,
-            StrokeShape = new RoundRectangle { CornerRadius = 7 },
+            StrokeShape = new PixelRoundRectangle { CornerRadius = 7 },
             HorizontalOptions = LayoutOptions.Center,
             Padding = 0,
             Content = cartLayout,
@@ -1459,7 +1781,7 @@ public sealed partial class HomePage : ContentPage, IPadHandler
                 WidthRequest = cartWidth,
                 HeightRequest = cartHeight,
                 StrokeThickness = 1.5,
-                StrokeShape = new RoundRectangle { CornerRadius = 7 },
+                StrokeShape = new PixelRoundRectangle { CornerRadius = 7 },
                 HorizontalOptions = LayoutOptions.Center,
                 Padding = 0,
                 Rotation = rotation,
@@ -1532,7 +1854,7 @@ public sealed partial class HomePage : ContentPage, IPadHandler
             BackgroundColor = UiTokens.MaroonDeep,
             Stroke = UiTokens.Outline,
             StrokeThickness = 1.5,
-            StrokeShape = new RoundRectangle { CornerRadius = 3 },
+            StrokeShape = new PixelRoundRectangle { CornerRadius = 3 },
             HeightRequest = 22,
             MinimumWidthRequest = 30,
             Padding = new Thickness(5, 0),
@@ -1584,24 +1906,32 @@ public sealed partial class HomePage : ContentPage, IPadHandler
         });
         void Select(SaveCard group)
         {
+            _lastPressMs = Environment.TickCount64;
+            // A touch takes the cursor to the games.
+            if (_zone != 0) { FocusAchievements(false); ClearCardFocus(); }
             _shelfIndex = _viewModel.Groups.IndexOf(group);
             for (var i = 0; i < _viewModel.Groups.Count; i++)
                 _viewModel.Groups[i].IsSelected = i == _shelfIndex;
+            UpdateShelfCount();
+            // The lower screen follows a touch as it does the pad.
+            if (IPlatformApplication.Current?.Services.GetService<SecondScreenState>() is { } state) state.PreviewGame = group.Save;
         }
 
-        // A tap opens the save; a long press (held ~0.5 s) opens its identity menu instead.
+        // A tap opens the save; a long press (held ~0.5 s) opens its card instead.
         AttachPress(card,
+            // At once, and by its size alone: its colors belong to the cursor.
+            pressed => card.Scale = pressed ? 0.95 : 1,
             () =>
             {
                 if (card.BindingContext is not SaveCard group) return;
                 Select(group);
-                _ = OpenCardAsync(group);
+                OpenCardAsync(group).Observe("home", ReportError);
             },
             () =>
             {
                 if (card.BindingContext is not SaveCard group) return;
                 Select(group);
-                _ = ShowSaveMenuAsync(group);
+                ShowGameCardAsync(group).Observe("home", ReportError);
             });
         BlockNativeFocus(card);
         return card;
@@ -1615,28 +1945,19 @@ public sealed partial class HomePage : ContentPage, IPadHandler
         var data = services?.GetService<IGameDataService>();
         var sprites = services?.GetService<ISpriteService>();
         if (boxes is null || data is null || sprites is null) return;
+        var before = boxes.Status;
         await LivingDexAutopilotPage.ShowAsync(_hostGrid, boxes, data, sprites);
-        // Pokémon moved between games: the shelf's counts and the open save follow.
-        _viewModel.Status = boxes.Status;
+        // Pokémon moved between games: said here too. Nothing was: the last notice of a save opened earlier is not news.
+        if (boxes.Status != before) _viewModel.Status = boxes.Status;
     }
 
-    /// <summary>The events shelf: community collections here, wondercards inside the game.</summary>
-    private async Task ShowEventsMenuAsync()
+    /// <summary>Every gift, with no save open. One sent to a game opens that save, with its card ready to receive.</summary>
+    private async Task OpenGiftsAsync()
     {
-        var choice = await PadMenu.ShowAsync(_hostGrid, "Event database", null,
-            new PadOption($"Community boxes ({Services.CommunityBoxService.RepoTitle})", IconPath: "community",
-                Detail: "Event Pokémon to download into your Bank."),
-            new PadOption("Wonder cards", IconPath: "events", Detail: "Inside each game, in Save data."));
-        switch (choice)
-        {
-            case var boxes when boxes?.StartsWith("Community boxes", StringComparison.Ordinal) == true:
-                await CollectionCenter.ShowAsync(_hostGrid);
-                break;
-            case "Wonder cards":
-                await PadMenu.ShowAsync(_hostGrid, "Wonder cards",
-                    "Open a game, press Y for Save data, then choose Gift gallery.", "OK");
-                break;
-        }
+        if (IPlatformApplication.Current?.Services.GetService<BoxBrowserViewModel>() is not { } boxes) return;
+        if (await MysteryGiftPage.BrowseAsync(_hostGrid, boxes) is not { } delivery) return;
+        BoxBrowserPage.Delivered = delivery.Gift;
+        if (!await OpenSaveAsync(delivery.Save)) BoxBrowserPage.Delivered = null;
     }
 
     private static readonly IValueConverter CartColor = new FuncConverter(card =>
@@ -1653,37 +1974,184 @@ public sealed partial class HomePage : ContentPage, IPadHandler
     /// <summary>Opens <paramref name="save"/> in the boxes; true only when this call opened it.</summary>
     private async Task<bool> OpenSaveAsync(DetectedSave save)
     {
+        if (_viewModel.IsScanning)
+        {
+            if (await FindAfterScanAsync(save.DocumentId) is not { } read) return false;
+            save = read;
+        }
         if (!await ChooseEditionOnceAsync(save)) return false;
+        if (save.Guess?.Family == SaveLayoutFamily.BattleRevolution && !(await ChooseTrainerAsync(save.DocumentId)).Go) return false;
         // The pick re-resolves the save: open the version that carries the chosen edition.
         save = _viewModel.Saves.FirstOrDefault(s => s.DocumentId == save.DocumentId) ?? save;
         if (save.RequiresExtraCare)
         {
             var confirmed = await PadMenu.ConfirmAsync(_hostGrid,
-                "Emulated console storage",
-                $"Close {save.Emulator} before you edit {save.GameLabel}.",
-                "Connect");
+                $"Is {SaveDescriptions.EmulatorName(save.Emulator)} closed?",
+                $"Close it before you edit {save.GameLabel}.",
+                "Open");
             if (!confirmed) return false;
         }
 
+        // Opening does nothing while something else runs: it is said instead.
+        if (SaidBusy()) return false;
         PerfTrace.Mark("open");
         PerfTrace.Mark("open.settle");
         PerfTrace.Mark("open.total");
-        await _viewModel.OpenAsync(save);
-        PerfTrace.Since("open.total", "open.session", close: false);
-        if (_viewModel.OpenedSave)
+        var frame = ShowOpening();
+        try
         {
-            // PreviewGame stays: Home's claim is released while the box is in front, and
-            // coming back shows the game just left instead of blank branding.
-            await PushAsync<BoxBrowserPage>();
-            PerfTrace.Since("open.total", "open.pushed");
-            return true;
+            await _viewModel.OpenAsync(save);
+            PerfTrace.Since("open.total", "open.session", close: false);
+            if (_viewModel.OpenedSave)
+            {
+                MenuSounds.Play(MenuSound.OpenGame);
+                WarmSavePage(save);
+                // PreviewGame stays: Home's claim is released while the box is in front, and
+                // coming back shows the game just left instead of blank branding.
+                // Without the slide: the page takes the place of its own frame.
+                await PushAsync<BoxBrowserPage>(animated: false);
+                PerfTrace.Since("open.total", "open.pushed");
+                return true;
+            }
+        }
+        finally
+        {
+            // Once the page stands over it, or Home would show for an instant between the two.
+            if (_viewModel.OpenedSave) Dispatcher.DispatchDelayed(TimeSpan.FromMilliseconds(400), () => HideOpening(frame));
+            else HideOpening(frame);
         }
         if (_viewModel.Status.StartsWith("Could not", StringComparison.Ordinal))
-            await PadMenu.ShowAsync(_hostGrid, "Save could not open", AfterFirstSentence(_viewModel.Status), "OK");
+            await PadMenu.ShowAsync(_hostGrid, "This save won't open", AfterFirstSentence(_viewModel.Status), "OK");
         return false;
     }
 
-    private async Task PushAsync<TPage>() where TPage : Page
+    private bool _waitingForScan;
+
+    /// <summary>
+    /// A save chosen while the shelf is read again: what is shown of it is from the scan before, so it
+    /// opens once this one has found it. Null when it is not to be opened.
+    /// </summary>
+    private async Task<DetectedSave?> FindAfterScanAsync(string documentId)
+    {
+        if (_waitingForScan)
+        {
+            _toast.Show($"PKForge is busy with {_viewModel.BusyWith}.");
+            return null;
+        }
+        _waitingForScan = true;
+        var frame = ShowOpening();
+        try
+        {
+            for (var waited = 0; _viewModel.IsScanning && !_viewModel.ReleaseIfStuck(); waited += 50)
+            {
+                if (waited == 1000) _toast.Show("Reading your games…", NoticeTone.Info);
+                await Task.Delay(50);
+            }
+            // The frame gave Home back after a while, or a widget led elsewhere: nothing opens over that.
+            if (Navigation.NavigationStack.Count > 1 || (!ReferenceEquals(_opening, frame)
+                && IPlatformApplication.Current?.Services.GetService<GamepadRouter>()?.IsTop(this) != true)) return null;
+        }
+        finally
+        {
+            _waitingForScan = false;
+            HideOpening(frame);
+        }
+        if (_viewModel.Saves.Concat(_viewModel.HiddenSaves).FirstOrDefault(save => save.DocumentId == documentId) is { } found) return found;
+        await TellNotFoundAsync();
+        return null;
+    }
+
+    private SKCanvasView? _opening;
+
+    /// <summary>
+    /// The save page's own frame, shown while the save is read: a tap on a cartridge opens it at once.
+    /// It takes the touches and the buttons meanwhile, so nothing else opens.
+    /// </summary>
+    private SKCanvasView ShowOpening()
+    {
+        HideOpening(_opening);
+        var frame = new SKCanvasView { EnableTouchEvents = true };
+        frame.PaintSurface += PaintGuard.Wrap("HomePage.Opening", (_, args) => PaintOpening(args.Surface.Canvas, args.Info));
+        frame.Touch += (_, args) => args.Handled = true;
+        _opening = frame;
+        _hostGrid.Add(frame);
+        StatusToast.RaiseIn(_hostGrid);
+        // A cloud folder that never answers must not hold Home: it comes back, and the save opens when it can.
+        Dispatcher.DispatchDelayed(TimeSpan.FromSeconds(5), () => HideOpening(frame));
+        return frame;
+    }
+
+    private void HideOpening(SKCanvasView? frame)
+    {
+        if (frame is null || !ReferenceEquals(_opening, frame)) return;
+        _opening = null;
+        _hostGrid.Remove(frame);
+    }
+
+    /// <summary>What the first save opened needs whatever the save: the page's small art and the tables of its lower screen.</summary>
+    private static void WarmFirstSave()
+    {
+        try
+        {
+            if (!TouchMode.On) SaveDial.WarmArt();
+            _ = DexFacts.Default;
+            _ = Domain.Strategy.StrategyData.Default;
+        }
+        // Each is loaded again by what needs it.
+        catch (Exception error) { AppLog.Warn("open", $"The save page could not be readied: {error.Message}"); }
+    }
+
+    /// <summary>What the save page asks for first loads while the page is being made: its first Pokémon's file, its wallpapers, the disc's picture.</summary>
+    private static void WarmSavePage(DetectedSave save)
+    {
+        if (IPlatformApplication.Current?.Services is not { } services || services.GetService<ISaveSessionService>()?.CurrentSession is not { } session) return;
+        try
+        {
+            var boxes = services.GetRequiredService<BoxBrowserViewModel>();
+            if (boxes.VisibleSlots is [{ Species: not null }, ..] && services.GetService<IMonSummaryService>() is { } summaries)
+                _ = SlotSummaries.Of(summaries, session, boxes.MutationGeneration, boxes.BoxIndex, 0);
+            var (open, count) = (Math.Max(0, boxes.BoxIndex), boxes.BoxCount);
+            for (var by = -1; by <= 1 && count > 0; by++) BoxWalls.Of(BoxWalls.AssetOf(session, (open + by + count) % count), static () => { }, out _);
+            if (!TouchMode.On) DialPictures.Hero(save.ArtLabel, static () => { });
+        }
+        // The page reads all of it again when it needs it: a save must open all the same.
+        catch (Exception error) { AppLog.Warn("open", $"The save page could not be readied: {error.Message}"); }
+    }
+
+    /// <summary>The save page with nothing on it yet: its ground, its disc, its box and its panel, where they will be.</summary>
+    internal static void PaintOpening(SKCanvas c, SKImageInfo info)
+    {
+        if (TouchMode.On) { SaveDial.TouchOpening(c, info); return; }
+        var t = DialTone.Current;
+        var page = new ChipPage(info);
+        var at = new Dial(page);
+        c.Clear(t.Page);
+        c.Save();
+        page.Enter(c);
+        var a = new ChipArt(c, page);
+        SaveDial.Ground(a, page);
+        a.Plate(Dial.Arc(at.BoxLeft + 3, at.BoxRight, Dial.BarTop, Dial.BarBottom, 6, 6, 6, 6), new(t.Page, t.Page, t.Line, 1), shadow: true);
+        a.Plate(Dial.Arc(at.BoxLeft + 38, at.BoxRight - 36, 8, 38), DialPlate.Gloss, shadow: true);
+        using (var box = DialArt.Path(Dial.Arc(at.BoxLeft + 3, at.BoxRight, Dial.BoxTop, Dial.BoxBottom, 6, 6, 6, 6)))
+        {
+            a.Plate(box, DialPlate.Flat(t.Panel), shadow: true);
+            SaveDial.Edge(a, box);
+        }
+        var rim = new DialPoint[89];
+        for (var i = 0; i < rim.Length; i++) { var p = Dial.At(Dial.Radius + 3, i * 2 - 88); rim[i] = new(p.X, p.Y); }
+        a.Plate(rim, new(t.Dark, t.Dark, t.Edge, 1));
+        for (var i = -7; i < 14; i++) a.Plate(Dial.Wedge(i), new(t.PlaceTop, t.Panel, t.Line, 1));
+
+        var edge = new List<DialPoint>();
+        for (var y = at.Foot + 20; y > 112; y -= 8) edge.Add(new(at.X(y), y));
+        edge.AddRange([new(at.X(112), 112), new(at.Width + 20, 112), new(at.Width + 20, at.Foot + 20)]);
+        a.Plate(edge.ToArray(), new(t.Panel, t.Panel, t.Edge, 1.2f));
+        a.Rect(0, at.Foot, at.Width + 1, at.Foot + 40, t.Foot);
+        a.Rect(0, at.Foot, at.Width + 1, at.Foot + 1, t.FootLine);
+        c.Restore();
+    }
+
+    private async Task PushAsync<TPage>(bool animated = true) where TPage : Page
     {
         var services = IPlatformApplication.Current?.Services
             ?? throw new InvalidOperationException("MAUI services are unavailable.");
@@ -1692,8 +2160,16 @@ public sealed partial class HomePage : ContentPage, IPadHandler
         var watch = System.Diagnostics.Stopwatch.StartNew();
         var page = services.GetRequiredService<TPage>();
         PerfTrace.Log($"nav.resolve[{typeof(TPage).Name}]", watch);
-        await Navigation.PushAsync(page);
+        await Navigation.PushAsync(page, animated);
         PerfTrace.Log($"nav.pushed[{typeof(TPage).Name}]", watch);
+    }
+
+    /// <summary>The restore points of every game, on those of the cartridge under the cursor first.</summary>
+    private async Task PushRestorePointsAsync()
+    {
+        var page = IPlatformApplication.Current!.Services.GetRequiredService<BackupHistoryPage>();
+        page.StartWith = (uint)_shelfIndex < (uint)_viewModel.Groups.Count ? _viewModel.Groups[_shelfIndex].Save.DocumentId : null;
+        await Navigation.PushAsync(page);
     }
 
     /// <summary>The Saves section. Opening a save from it comes back here first, so the
@@ -1703,12 +2179,11 @@ public sealed partial class HomePage : ContentPage, IPadHandler
         var services = IPlatformApplication.Current?.Services
             ?? throw new InvalidOperationException("MAUI services are unavailable.");
         var page = services.GetRequiredService<SaveLibraryPage>();
-        page.OpenSave = OpenSaveAsync;
-        page.OpenRestorePoints = async save =>
+        // The Saves page has closed by then: Home says what went wrong.
+        page.OpenSave = save =>
         {
-            // The list is the open save's own: its snapshots are there, under their filter. Only
-            // when this pick opened it: never the restore points of the save opened before.
-            if (await OpenSaveAsync(save)) await PushAsync<BackupHistoryPage>();
+            OpenSaveAsync(save).Observe("home", ReportError);
+            return Task.CompletedTask;
         };
         await Navigation.PushAsync(page);
     }
@@ -1722,7 +2197,8 @@ public sealed partial class HomePage : ContentPage, IPadHandler
     /// <summary>
     /// The park's page takes a moment to build on the UI thread, so it is built ahead, for an
     /// instant first visit. It waits for the shelf's scan and the park's warm-up (the launch's own
-    /// work goes first) and is built only while Home is in front, never under another screen's first frames.
+    /// work goes first), then for a moment without a press, and is built only while Home is in front,
+    /// never under another screen's first frames.
     /// </summary>
     private async Task PrebuildParkAsync()
     {
@@ -1735,6 +2211,10 @@ public sealed partial class HomePage : ContentPage, IPadHandler
                 await Task.Delay(100);
             try { await _parkWarm; }
             catch (Exception) { /* a failed warm-up only means the page warms itself */ }
+            var ready = Environment.TickCount64;
+            while (_isAppearing && _parkPage is null && (Environment.TickCount64 - Math.Max(ready, _lastPressMs) < 1500 || _opening is not null
+                || IPlatformApplication.Current?.Services.GetService<GamepadRouter>()?.IsTop(this) != true))
+                await Task.Delay(250);
             if (_parkPage is not null || !_isAppearing) return;
             var parkWatch = System.Diagnostics.Stopwatch.StartNew();
             _parkPage = IPlatformApplication.Current?.Services.GetService<PokeparkPage>();
@@ -1760,14 +2240,5 @@ public sealed partial class HomePage : ContentPage, IPadHandler
         {
             Volatile.Write(ref _parkNavigationPending, 0);
         }
-    }
-}
-
-internal static class ViewBuilderExtensions
-{
-    public static T Also<T>(this T view, Action<T> configure) where T : View
-    {
-        configure(view);
-        return view;
     }
 }

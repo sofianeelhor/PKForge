@@ -27,7 +27,7 @@ public sealed class HaXUnsupportedSpeciesTests
         Output.WriteLine("gen8-on-um: " + outcome.Message);
         Assert.True(outcome.Success, outcome.Message);
         Assert.Contains("HaX", outcome.Message, StringComparison.Ordinal);
-        Assert.Contains("no guarantee", outcome.Message, StringComparison.Ordinal);
+        Assert.Contains("may not work", outcome.Message, StringComparison.Ordinal);
         Assert.Equal(810, session.ReadEntity(0, 0).Species);
     }
 

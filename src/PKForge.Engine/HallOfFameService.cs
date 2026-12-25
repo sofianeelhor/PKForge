@@ -209,12 +209,14 @@ public static class HallOfFameService
             case SAV6 s:
             {
                 var fame = Fame6(s);
-                var index = (int)fame.GetInsertIndex(out var clear);
+                // The latest number plus one: PKHeX's own count is off by one once all 16 are used.
+                var clear = ReadGen6(s).Select(t => t.ClearNumber ?? 0).DefaultIfEmpty(0).Max();
+                var index = (int)fame.GetInsertIndex(out _);
                 fame.GetEntry(index).Clear();
                 var party = save.PartyData;
                 for (var i = 0; i < party.Count; i++)
                     WriteEntity6(s, fame.GetEntity(index, i), Card(party[i]));
-                WriteIndex6(fame, index, date ?? DateOnly.FromDateTime(DateTime.Today), clear + 1);
+                WriteIndex6(fame, index, date ?? DateOnly.FromDateTime(DateTime.Today), (uint)Math.Min(clear + 1, HallOfFame6.MaxComplete));
                 break;
             }
             default:

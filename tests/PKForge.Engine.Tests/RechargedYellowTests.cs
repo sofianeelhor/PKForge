@@ -7,7 +7,7 @@ namespace PKForge.Engine.Tests;
 /// <summary>
 /// Recharged Yellow repacks SaveBlock1: party count at 0x3B, party at 0x44,
 /// money at 0x29C, six bag pockets with their own capacities. The ground-truth
-/// save is the user's v1.9 file (kept out of the repository).
+/// save is a v1.9 file (kept out of the repository).
 /// </summary>
 public sealed class RechargedYellowTests
 {
@@ -117,7 +117,7 @@ public sealed class RechargedYellowTests
         record.CopyTo(sb1.AsSpan(RechargedYellow.RechargedYellowFormat.PartyOffset + (5 * 100), 100));
         sb1[RechargedYellow.RechargedYellowFormat.PartyCountOffset] = 6;
         // Hack slot 5 starts at retail 0x238; make that retail count look real so
-        // the old detector would have rejected the save.
+        // a check of the retail party would reject the save.
         sb1[RechargedYellow.RechargedYellowFormat.VanillaPartyCountOffset] = 3;
         RechargedYellow.RechargedYellowFormat.WriteBlock(payload, sections, 1, profile.Sb1Chunks, sb1);
         RechargedYellow.RechargedYellowFormat.WriteChecksums(payload, sections, profile.Windows);
@@ -196,7 +196,7 @@ public sealed class RechargedYellowTests
         Assert.Equal(50, reopened.ReadEntity(-1, 0).Level);
         Assert.Equal(25, reopened.ReadEntity(-1, 0).Species);
 
-        // The hack owns the party; the retail offsets PKHeX used before stay empty.
+        // The hack owns the party; the retail offsets PKHeX uses stay empty.
         var payload = SramPadding.Trim(edited);
         Assert.True(RechargedYellow.RechargedYellowFormat.TryGetLayout(payload, out _, out var sections, out var profile));
         var sb1 = RechargedYellow.RechargedYellowFormat.ReadBlock(payload, sections, 1, profile.Sb1Chunks);

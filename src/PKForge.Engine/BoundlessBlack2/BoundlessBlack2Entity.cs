@@ -230,7 +230,7 @@ internal sealed class BoundlessBlack2Entity : IHackRecord, IHackArrivals
         var source = entity.Format switch
         {
             <= 2 => EntityConverter.ConvertToType(entity, typeof(PK7), out _),
-            3 or 4 => EntityConverter.ConvertToType(entity, typeof(PK5), out _),
+            3 or 4 => BattleRevolutionTrainers.Convert(entity, typeof(PK5), out _),
             _ => entity,
         };
         var form = source is null ? -1 : Data.GameForm(species, source.Form); // Poké Transfer takes Arceus's plate

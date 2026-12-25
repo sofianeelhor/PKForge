@@ -117,7 +117,7 @@ internal sealed record HackMon
         if (Ball is null) notes.Add($"PKForge can't tell its ball in {Game}: it becomes a Poké Ball.");
         // A hack may mark its shinies by another bit than the PID, or judge the PID by other odds.
         if (Shiny && !pk.IsShiny) pk.SetShiny();
-        else if (!Shiny && pk.IsShiny) pk.SetUnshiny();
+        else if (!Shiny) ShinySwitch.TurnOff(pk);
 
         var personal = OfficialPersonal(National, form);
         var level = Level ?? PKHeX.Core.Experience.GetLevel(Experience, personal.EXPGrowth);
@@ -219,6 +219,11 @@ internal sealed record HackMon
         return PersonalTable.USUM.GetFormEntry((ushort)national, 0);
     }
 
-    // Let's Go comes last: only its partner Pikachu and Eevee are found nowhere before it.
-    private static readonly IPersonalTable[] Tables = [PersonalTable.SV, PersonalTable.SWSH, PersonalTable.BDSP, PersonalTable.LA, PersonalTable.USUM, PersonalTable.GG];
+    /// <summary>True for a form only Legends: Z-A has: that game has no abilities, so nothing tells the form's.</summary>
+    internal static bool OnlyInLegendsZA(int national, int form) => form != 0
+        && PersonalTable.ZA.IsPresentInGame((ushort)national, (byte)form)
+        && !Tables.Any(table => table != PersonalTable.ZA && table.IsPresentInGame((ushort)national, (byte)form));
+
+    // Legends: Z-A and Let's Go come last: only the newest Megas, and the partner Pikachu and Eevee, are found nowhere before them.
+    private static readonly IPersonalTable[] Tables = [PersonalTable.SV, PersonalTable.SWSH, PersonalTable.BDSP, PersonalTable.LA, PersonalTable.USUM, PersonalTable.ZA, PersonalTable.GG];
 }

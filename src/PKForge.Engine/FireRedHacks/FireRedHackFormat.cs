@@ -38,7 +38,6 @@ internal static class FireRedHackFormat
 {
     public const int FileSize = 0x20_000;
     public const int Chunk = 0xFF0;
-    public const int SaveBlock2Size = 0xF24;
     public const int SaveBlock1Size = 0x3D68;
     public const int StorageSize = 0x83D0;
 

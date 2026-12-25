@@ -52,7 +52,7 @@ body:
     id: version
     attributes:
       label: PKForge version and device
-      placeholder: 3.2.2, AYN Thor
+      placeholder: 3.3.0, AYN Thor
     validations:
       required: true
   - type: textarea
@@ -60,7 +60,7 @@ body:
     attributes:
       label: Logs and save
       description: |
-        Settings > Help and about > Share logs gives you a zip that says what PKForge found in your folders. It helps a lot here.
+        Settings > Help and about (Help in the touch layout) > Share logs gives you a zip that says what PKForge found in your folders. It helps a lot here.
         If the save is found but doesn't open, attach it too, zipped (GitHub refuses .sav files).
         Everything you post here is public.
   - type: textarea

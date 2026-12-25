@@ -45,13 +45,23 @@ internal static class SaveParser
         if (SAV3GCMemoryCard.IsMemoryCardSize(data.AsSpan()))
             throw new InvalidDataException("This is a whole GameCube memory card. Export the Colosseum or XD save as a .gci file using Dolphin's Memory Card Manager, or use Dolphin's GCI Folder slot mode and link that folder.");
 
+        if (IsWiiExport(data))
+            throw new InvalidDataException("This is a save copied off a Wii (data.bin), and it's encrypted. In Dolphin, start the game once, close it, choose Import Wii Save and pick this file. Then link Dolphin's Wii folder here.");
+
         save = null;
         return false;
     }
 
     /// <summary>
+    /// A save as a Wii copies it to an SD card: an encrypted banner of 0xF0C0 bytes, then the
+    /// backup header (its own size, 0x70, and "Bk" version 1), which is not encrypted.
+    /// </summary>
+    internal static bool IsWiiExport(ReadOnlySpan<byte> data) =>
+        data.Length > 0xF0C0 + 0x80 && data.Slice(0xF0C0, 8).SequenceEqual((ReadOnlySpan<byte>)[0, 0, 0, 0x70, (byte)'B', (byte)'k', 0, 1]);
+
+    /// <summary>
     /// Why bytes no parser reads were refused: a recognized hack PKForge cannot open yet
-    /// (Elite Redux, Origin HeartGold…) is named, anything else is "not a recognized save".
+    /// (R.O.W.E., Re:Lumi…) is named, anything else is just not a save PKForge knows.
     /// </summary>
     internal static InvalidDataException NotReadable(ReadOnlySpan<byte> bytes)
     {
@@ -59,7 +69,7 @@ internal static class SaveParser
         try { hack = RecognizedHacks.Identify(RetroArchSaveContainer.Decode(bytes)); }
         catch (InvalidDataException) { }
         return new InvalidDataException(hack is null
-            ? "The selected bytes are not a recognized save file."
+            ? "This file isn't a save PKForge knows."
             : RecognizedHacks.RefusalMessage(hack));
     }
 
@@ -73,6 +83,12 @@ internal static class SaveParser
     /// </summary>
     internal static void ApplyVersionHint(SaveFile save, string? chosenGame)
     {
+        // One Battle Revolution file, up to four trainers: the choice says whose boxes these are.
+        if (save is SAV4BR revolution)
+        {
+            BattleRevolutionTrainers.Open(revolution, chosenGame);
+            return;
+        }
         // Gen 1 has no version byte and no per-Pokémon origin: the picked cartridge is
         // applied in memory for this open (shelf, Pokédex origin); the file is not rewritten.
         if (save is SAV1)
@@ -118,7 +134,14 @@ internal static class SaveParser
     /// secret ID and OT name are the save's own was obtained in this cartridge. Null when the
     /// save holds none of its own Pokémon, or they disagree (never guessed).
     /// </summary>
-    internal static GameVersion? EditionFromOwnPokemon(SaveFile save)
+    internal static GameVersion? EditionFromOwnPokemon(SaveFile save) =>
+        OwnPokemonByEdition(save) is [var only] ? only.Key : null;
+
+    /// <summary>
+    /// The save's own Pokémon by the edition each was met in, for the layouts two games share.
+    /// Only the editions one of them names; none for any other save.
+    /// </summary>
+    internal static IReadOnlyList<IGrouping<GameVersion, PKM>> OwnPokemonByEdition(SaveFile save)
     {
         GameVersion[] editions = save switch
         {
@@ -127,16 +150,13 @@ internal static class SaveParser
             SAV4DP => [GameVersion.D, GameVersion.P],
             _ => [],
         };
-        if (editions.Length == 0) return null;
-
-        var seen = new HashSet<GameVersion>();
-        foreach (var pk in OwnedEntities(save))
-        {
-            if (pk.Species == 0 || !pk.ChecksumValid || pk.ID32 != save.ID32 || pk.OriginalTrainerName != save.OT)
-                continue;
-            if (Array.IndexOf(editions, pk.Version) >= 0) seen.Add(pk.Version);
-        }
-        return seen.Count == 1 ? seen.First() : null;
+        if (editions.Length == 0) return [];
+        return
+        [
+            .. OwnedEntities(save)
+                .Where(pk => pk.Species != 0 && pk.ChecksumValid && pk.ID32 == save.ID32 && pk.OriginalTrainerName == save.OT && editions.Contains(pk.Version))
+                .GroupBy(pk => pk.Version).OrderBy(group => Array.IndexOf(editions, group.Key)),
+        ];
     }
 
     /// <summary>
@@ -180,8 +200,7 @@ internal static class SaveParser
     /// <summary>
     /// True when the bytes are a Pokémon Unbound save. Unbound keeps FireRed's save
     /// envelope, so stock PKHeX parses it as plain SAV3FRLG with a wrong PC and party
-    /// layout; detecting it here keeps the shelf honest and blocks unsafe edits until
-    /// the dedicated Unbound engine exists.
+    /// layout; detecting it here sends it to its own engine.
     /// </summary>
     internal static bool IsPokemonUnbound(ReadOnlySpan<byte> data)
     {
@@ -244,7 +263,7 @@ internal static class SaveParser
     {
         if (data.Length < RechargedYellow.RechargedYellowFormat.FileSize)
             return false;
-        var payload = SramPadding.Trim(data.ToArray());
+        var payload = SramPadding.Trim(data);
         return RechargedYellow.RechargedYellowFormat.LooksLike(payload);
     }
 
@@ -282,7 +301,7 @@ internal static class SaveParser
     {
         if (data.Length < Expansion.ExpansionFormat.FileSize)
             return false;
-        var payload = SramPadding.Trim(data.ToArray());
+        var payload = SramPadding.Trim(data);
         return Expansion.ExpansionFormat.LooksLike(payload) is not null || Exceeded.ExceededFormat.Matches(payload);
     }
 
@@ -315,7 +334,7 @@ internal static class SaveParser
     {
         if (data.Length < FireRedHacks.FireRedHackFormat.FileSize)
             return null;
-        return FireRedHacks.FireRedHackFormat.Identify(SramPadding.Trim(data.ToArray())) switch
+        return FireRedHacks.FireRedHackFormat.Identify(SramPadding.Trim(data)) switch
         {
             FireRedHacks.FireRedHackGame.FireRedExtended => SaveFormat.FireRedExtended,
             FireRedHacks.FireRedHackGame.CrystalAdvanceRedux or FireRedHacks.FireRedHackGame.CrystalAdvanceReduxExpanded => SaveFormat.CrystalAdvanceRedux,

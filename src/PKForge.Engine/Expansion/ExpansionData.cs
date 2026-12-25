@@ -183,8 +183,6 @@ internal sealed class ExpansionData
         return $"Species {species}";
     }
 
-    public bool IsKnownSpecies(int species) => species > 0 && species <= MaxSpecies;
-
     public BaseStats BaseStats(int species)
     {
         var entry = Find(species);
@@ -196,7 +194,7 @@ internal sealed class ExpansionData
     public IReadOnlyList<int> Types(int species)
     {
         var entry = Find(species);
-        return entry?.Types ?? [];
+        return entry?.Types.Distinct().ToArray() ?? [];
     }
 
     public (int A1, int A2, int Hidden) Abilities(int species)

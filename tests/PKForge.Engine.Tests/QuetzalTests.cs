@@ -65,13 +65,11 @@ public sealed class QuetzalTests
                 Assert.Equal(species[slot], mon.Species);
                 Assert.Equal(nicknames[slot], mon.Nickname);
                 Assert.Equal(levels[slot], mon.Level);
-                Assert.Equal("Camron", mon.OriginalTrainer);
+                Assert.Equal(session.GetTrainer().Name, mon.OriginalTrainer);
             }
 
             var trainer = session.GetTrainer();
-            Assert.Equal("Camron", trainer.Name);
-            Assert.Equal(39314, trainer.TID);
-            Assert.Equal(3579, trainer.SID);
+            Assert.Equal("6F7A501DBE80", PlayerFacts.Of(trainer.Name, trainer.TID, trainer.SID));
         }
 
         var bills = BillsSample();
@@ -87,12 +85,10 @@ public sealed class QuetzalTests
                 Assert.Equal(species[slot], mon.Species);
                 Assert.Equal(nicknames[slot], mon.Nickname);
                 Assert.Equal(levels[slot], mon.Level);
-                Assert.Equal("John", mon.OriginalTrainer);
+                Assert.Equal(session.GetTrainer().Name, mon.OriginalTrainer);
             }
             var trainer = session.GetTrainer();
-            Assert.Equal("John", trainer.Name);
-            Assert.Equal(8202, trainer.TID);
-            Assert.Equal(54380, trainer.SID);
+            Assert.Equal("A7AE084C5AF1", PlayerFacts.Of(trainer.Name, trainer.TID, trainer.SID));
         }
     }
 
@@ -263,10 +259,11 @@ public sealed class QuetzalTests
     private const string IssueSave = "issues/quetzal-pc/PokemonQuetzalEnglishAlpha9v1.srm";
     private const string ArchiveSave = "romhacks/quetzal-bills.sav";
     private const string Batch = "romhacks/batch-2026-11-12/loose/";
-    private const string BirdmanSave = "issues/quetzal-pc-birdman/PokemonQuetzalEnglishAlpha9v1.sav";
+    private const string PermanentMegasSave = "reports/quetzal-9.1-permanent-megas.sav";
+    private const string SecondPcSave = "issues/quetzal-pc-2/PokemonQuetzalEnglishAlpha9v1.sav";
 
-    /// <summary>The 3.2.0 report: one Pokémon in the PC, at box 1 slot 1, where all three
-    /// record strides read the same bytes. The PC used to stay hidden as ambiguous.</summary>
+    /// <summary>One Pokémon in the PC, at box 1 slot 1, where all three record strides read the
+    /// same bytes: the PC is shown, not hidden as ambiguous.</summary>
     [Fact]
     public void ASinglePokemonAtTheStartOfThePcIsShown()
     {
@@ -290,7 +287,7 @@ public sealed class QuetzalTests
     }
 
     /// <summary>The archive save's newest slot was rewritten by a later build that stores
-    /// nature x 5: eight records read a nature above 24 the old way, which hid the whole PC.
+    /// nature x 5: read as plain natures, eight records are above 24, which would hide the whole PC.
     /// Every record's nature must match the one the backup slot (the older build) keeps.</summary>
     [Fact]
     public void PackedNaturesMatchTheOlderBuildsBackupSlot()
@@ -438,12 +435,12 @@ public sealed class QuetzalTests
         Assert.Equal(23, reopened.Snapshot.Slots.Count(s => s.Box >= 0 && s.Species is > 0));
     }
 
-    /// <summary>A 9.1 report: five of 681 Pokémon carry 1 to 4 on top of nature x 5, which
-    /// hid the whole PC. The nature reads as value / 5 and an edit keeps the addition.</summary>
+    /// <summary>A 9.1 save: five of 681 Pokémon carry 1 to 4 on top of nature x 5, which must
+    /// not hide the whole PC. The nature reads as value / 5 and an edit keeps the addition.</summary>
     [Fact]
     public void NineOneAdditionsToAPackedNatureKeepThePcVisible()
     {
-        var bytes = TestData(BirdmanSave);
+        var bytes = TestData(SecondPcSave);
         if (bytes is null) return;
 
         byte[] edited;
@@ -471,10 +468,81 @@ public sealed class QuetzalTests
         Assert.Equal(681, reopened.Snapshot.Slots.Count(s => s.Box >= 0 && s.Species is not null));
     }
 
+    /// <summary>Three Pokémon of a finished 9.1 save have more EXP than level 100 asks for, which must
+    /// not hide the whole PC. They read as level 100, keep their EXP and survive the Bank.</summary>
+    [Fact]
+    public void ExpPastLevel100KeepsThePcVisible()
+    {
+        if (TestData(PermanentMegasSave) is not { } bytes) return;
+        using var session = new QuetzalEngineSession(bytes);
+        Assert.True(session.BoxFormatDetected);
+        Assert.Equal((21, 67, true), (session.BoxRecordSize, session.BoxCount, session.BoxNatureIsPacked));
+        Assert.Equal(41, session.Snapshot.Slots.Count(s => s.Box >= 0 && s.Species is not null));
+        Assert.True(bytes.SequenceEqual(session.Serialize().ToArray()));
+        var mudsdale = session.ReadEntity(0, 20);
+        Assert.Equal((750, 100), (mudsdale.Species, mudsdale.Level));
+        Assert.Equal(106_014, StoredExp(bytes, 20));
+
+        session.ApplyEdit(0, 20, new EntityEdit(Move4: 33)); // Tackle
+        var written = session.Serialize().ToArray();
+        Assert.Null(new SaveEngine().CheckWriteSafety(bytes, written, null));
+        using var reopened = new QuetzalEngineSession(written);
+        Assert.Equal((750, 100, 33), (reopened.ReadEntity(0, 20).Species, reopened.ReadEntity(0, 20).Level, reopened.ReadEntity(0, 20).Move4));
+        Assert.Equal(106_014, StoredExp(written, 20));
+
+        static int StoredExp(byte[] save, int slot)
+        {
+            var data = SramPadding.Trim(save);
+            Assert.True(QuetzalFormat.TryGetNewestSlot(data, out var sections));
+            var record = new byte[21];
+            QuetzalFormat.ReadPc(data, sections, QuetzalFormat.RecordOffset(QuetzalBoxFormat.Of(21, true), 0, slot), record);
+            return QuetzalFormat.ReadField(record, 21, 17);
+        }
+    }
+
+    /// <summary>The permanent Megas of the same save are Legends: Z-A's: the stats the game stored for each
+    /// are what the formula gives on that game's base stats, which no other species would match.</summary>
+    [Fact]
+    public void PermanentMegasAreLegendsZAs()
+    {
+        if (TestData(PermanentMegasSave) is not { } bytes) return;
+        using var session = new QuetzalEngineSession(bytes);
+        Assert.Equal([(998, 1), (901, 1), (670, 6), (160, 1), (1017, 0), (807, 1)],
+            Enumerable.Range(0, 6).Select(i => session.ReadEntity(-1, i)).Select(mon => (mon.Species, mon.Form)));
+        for (var slot = 0; slot < 6; slot++)
+        {
+            var mon = session.ReadEntity(-1, slot);
+            Assert.Equal(mon.Stats, QuetzalFormat.ComputeStats(mon.Species, mon.Form, mon.Level, mon.IVs, mon.EVs, mon.Nature));
+        }
+        Assert.Equal((801, 3), (session.ReadEntity(0, 26).Species, session.ReadEntity(0, 26).Form));
+    }
+
+    /// <summary>The PC keeps neither stats nor PP: a boxed Pokémon shows the ones the game gives it when it is taken
+    /// out, worked out as the party's stored ones are.</summary>
+    [Fact]
+    public void BoxedPokemonShowTheirStatsAndPp()
+    {
+        if (TestData(PermanentMegasSave) is not { } bytes) return;
+        using var session = new QuetzalEngineSession(bytes);
+        for (var slot = 0; slot < 6; slot++)
+        {
+            var mon = session.ReadEntity(-1, slot);
+            foreach (var move in session.GetMoveDetails(-1, slot).Moves) Assert.InRange(move.PP, 0, QuetzalFormat.FullPp(move.Move));
+            Assert.Contains(session.GetMoveDetails(-1, slot).Moves, move => move.PP == QuetzalFormat.FullPp(move.Move));
+        }
+        for (var box = 0; box < 2; box++)
+        for (var slot = 0; slot < 30; slot++)
+        {
+            var mon = session.ReadEntity(box, slot);
+            if (mon.IsEmpty) continue;
+            Assert.All(mon.Stats!, stat => Assert.True(stat > 0));
+            Assert.All(session.GetMoveDetails(box, slot).Moves, move => Assert.Equal(move.Move > 0, move.PP > 0));
+        }
+    }
+
     /// <summary>A Pokémon the game never nicknamed wears its species' name, or none when that name is
-    /// longer than 10 letters: past the national 898 that is the proven species every time. Only the
-    /// three Ogerpon masks and a Zygarde whose form nothing tells stay unnamed among those, and six of
-    /// Birdman's 681 Pokémon in all.</summary>
+    /// longer than 10 letters: past the national 898 that is the proven species every time. Only two
+    /// of that save's 681 Pokémon stay unnamed, both of a generation PKHeX does not have.</summary>
     [Fact]
     public void DefaultNicknamesAgreeWithEveryProvenSpecies()
     {
@@ -483,7 +551,7 @@ public sealed class QuetzalTests
         var unnamed = new SortedSet<int>();
         var (agreeing, unnamedLong) = (0, 0);
         foreach (var file in new[] { "romhacks/quetzal-9.1.sav", "romhacks/quetzal-bills.sav", "reports/quetzal91.srm", IssueSave,
-                     Batch + "PokemonQuetzalEnglishAlpha9v0.sav", Batch + "PokemonQuetzalSpanishAlpha9v0.sav", BirdmanSave })
+                     Batch + "PokemonQuetzalEnglishAlpha9v0.sav", Batch + "PokemonQuetzalSpanishAlpha9v0.sav", SecondPcSave, PermanentMegasSave })
         {
             if (TestData(file) is not { } bytes) continue;
             foreach (var (species, nickname) in StoredPokemon(bytes))
@@ -503,11 +571,11 @@ public sealed class QuetzalTests
         }
         if (agreeing == 0) return;
         Assert.True(unnamedLong > 0);
-        Assert.Equal([1364, 1365, 1366, 1494], unnamed);
+        Assert.Empty(unnamed);
 
-        if (TestData(BirdmanSave) is not { } birdman) return;
-        var unknown = StoredPokemon(birdman).Where(p => QuetzalFormat.LookOf(p.Species).National == 0).Select(p => p.Species).Order();
-        Assert.Equal([1364, 1365, 1366, 1494, 1520, 1524], unknown);
+        if (TestData(SecondPcSave) is not { } second) return;
+        var unknown = StoredPokemon(second).Where(p => QuetzalFormat.LookOf(p.Species).National == 0).Select(p => p.Species).Order();
+        Assert.Equal([1520, 1524], unknown);
     }
 
     /// <summary>The stored species and nickname of the party and of every PC Pokémon (null for a layout that stores none).</summary>

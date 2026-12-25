@@ -1,7 +1,7 @@
 // Generated from the hand-drawn badge grids. 16x16; '.' clear, 'k' outline.
 namespace PKForge.Chrome;
 
-internal static partial class BadgeArt
+public static partial class BadgeArt
 {
     private static readonly Dictionary<string, (string Grid, (char Key, uint Argb)[] Palette)> Grids = new()
     {

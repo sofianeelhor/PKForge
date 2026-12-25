@@ -39,7 +39,7 @@ public static class EntralinkEditor
             if (state.IsB2W2)
             {
                 options.Add(new PadOption(Powers, IconPath: "power", Detail: string.Join(" · ", state.PassPowers)));
-                options.Add(new PadOption(Missions, IconPath: "check",
+                options.Add(new PadOption(Missions, IconPath: "legal",
                     Detail: $"{state.Missions.Count(m => m.Unlocked)}/{state.Missions.Count} unlocked"));
             }
             var choice = await EditorMenu.ShowAsync(host, "Entralink", blocked ? detail + Environment.NewLine + status : detail, options.ToArray());

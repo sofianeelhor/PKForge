@@ -6,8 +6,8 @@ using Xunit;
 namespace PKForge.Engine.Tests;
 
 /// <summary>
-/// Regressions from 3.2.0: a Gen 5 burn read as sleep, a species edit missing from the Pokédex, BDSP IV
-/// edits that never reached the stats the game shows, and Gen 1/2 Pokémon all taken for one.
+/// A Gen 5 burn is not read as sleep, a species edit reaches the Pokédex, BDSP IV edits reach the
+/// stats the game shows, and Gen 1/2 Pokémon are told apart.
 /// </summary>
 public sealed class SaveEditRegressionTests
 {
@@ -21,7 +21,7 @@ public sealed class SaveEditRegressionTests
     [InlineData(GameVersion.E, 0x80, PartyStatus.Toxic)]
     [InlineData(GameVersion.Pt, 0x40, PartyStatus.Paralysis)]
     [InlineData(GameVersion.HG, 0x05, PartyStatus.Sleep)]
-    [InlineData(GameVersion.W, 4, PartyStatus.Burn)] // was shown as sleep
+    [InlineData(GameVersion.W, 4, PartyStatus.Burn)]
     [InlineData(GameVersion.W, 2, PartyStatus.Sleep)]
     [InlineData(GameVersion.B2, 5, PartyStatus.Poison)]
     [InlineData(GameVersion.X, 1, PartyStatus.Paralysis)]

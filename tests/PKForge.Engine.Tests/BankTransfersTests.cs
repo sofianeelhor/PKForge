@@ -6,9 +6,9 @@ using Xunit;
 namespace PKForge.Engine.Tests;
 
 /// <summary>
-/// A transfer of several Pokémon is all or nothing: a tester's event deposits to the Bank
-/// ended half done. The destination takes the whole batch in one write first, the source lets
-/// go only after that, and a failure at any step leaves both sides exactly as they were.
+/// A transfer of several Pokémon is all or nothing. The destination takes the whole batch in
+/// one write first, the source lets go only after that, and a failure at any step leaves both
+/// sides exactly as they were.
 /// </summary>
 public sealed class BankTransfersTests : IDisposable
 {
@@ -121,7 +121,7 @@ public sealed class BankTransfersTests : IDisposable
 
         var outcome = await BankTransfers.WithdrawAsync(bank, [.. entries.Select(e => e.Id)], "Sword",
             () => Task.FromResult(BankTransfers.ImportAll(target, items, rooms, out var refusal) is var failed and >= 0
-                ? $"{items[failed].Nickname} cannot go to Sword. {refusal}"
+                ? $"{items[failed].Nickname} can't go to Sword. {refusal}"
                 : null),
             () => throw new InvalidOperationException("nothing to undo"));
 
@@ -135,9 +135,9 @@ public sealed class BankTransfersTests : IDisposable
     [Fact]
     public void ASecondBatchIsRefusedTheRoomsTheFirstOneTook()
     {
-        // Two sends in a row to the connected game were handed the same "empty" slots, read
-        // from the picture taken when the save was opened: the second replaced the first,
-        // which had already left the Bank for good.
+        // Two sends in a row to the connected game must not get the same "empty" slots, read from
+        // the picture taken when the save was opened: the second would replace the first, which has
+        // already left the Bank for good.
         using var source = SaveWith(25, 133, 1);
         var bank = new FileBankService(_root);
         var entries = bank.AddMany(Deposits(source, 3));

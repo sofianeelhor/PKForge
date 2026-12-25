@@ -135,6 +135,28 @@ public sealed class ParkIdentityTests
     }
 
     [Fact]
+    public void A_photo_that_cannot_be_kept_whole_leaves_nothing_behind()
+    {
+        var folder = Path.Combine(Path.GetTempPath(), "pkforge-album-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var album = new ParkAlbumStore(folder);
+            album.Save([1, 2, 3], "First", new DateTime(2026, 1, 1, 10, 0, 0));
+            // Its caption cannot be written: a folder has that name.
+            Directory.CreateDirectory(Path.Combine(folder, "20260102-100000-000.txt"));
+
+            Assert.ThrowsAny<Exception>(() => album.Save([4, 5, 6], "Second", new DateTime(2026, 1, 2, 10, 0, 0)));
+
+            Assert.Equal(["First"], album.List().Select(p => p.Caption));
+            Assert.False(File.Exists(Path.Combine(folder, "20260102-100000-000.jpg")));
+        }
+        finally
+        {
+            if (Directory.Exists(folder)) Directory.Delete(folder, true);
+        }
+    }
+
+    [Fact]
     public void Deleting_never_touches_a_file_outside_the_album()
     {
         var root = Path.Combine(Path.GetTempPath(), "pkforge-album-" + Guid.NewGuid().ToString("N"));

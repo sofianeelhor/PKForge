@@ -26,6 +26,9 @@ internal sealed class StageOverlay
     internal sealed record Scene(int Length, Func<int, int, int> ScaleFor, Func<SKCanvas, int, int, int, SKPaint, EvolutionCaption?> Draw,
         string Line, Action? Ended, Action Release)
     {
+        /// <summary>Its frames; a scene that waits for its line may stay longer for a long one.</summary>
+        public int Length { get; set; } = Length;
+
         /// <summary>What it says; known only once <see cref="Making"/> has ended when it waits for it.</summary>
         public string Line { get; set; } = Line;
 
@@ -37,6 +40,21 @@ internal sealed class StageOverlay
         public Task<string?>? Making { get; init; }
 
         public int HoldAt { get; init; }
+
+        /// <summary>
+        /// With <see cref="Making"/>: the scene keeps its own time while it waits, and says by its
+        /// <see cref="Length"/> when it is over, once it knows; an empty line then leaves it playing.
+        /// </summary>
+        public bool SelfTimed { get; init; }
+
+        /// <summary>
+        /// Set for a scene that paints the whole page itself, words included, instead of <see cref="Draw"/>:
+        /// the canvas, its size, and the seconds since its first picture was there.
+        /// </summary>
+        public Action<SKCanvas, SKImageInfo, float>? Whole { get; init; }
+
+        /// <summary>The frame from which such a scene has said its line.</summary>
+        public int SaidAt { get; set; }
 
         /// <summary>Every frame since it started, the wait included (the tick stands still on <see cref="HoldAt"/>).</summary>
         public int Beat { get; set; }
@@ -57,6 +75,7 @@ internal sealed class StageOverlay
     private bool _said;
     private bool _done;
     private bool _waiting;
+    private bool _begun;
     private int _waited;
 
     private int Beat => (int)(_clock.Elapsed.TotalSeconds * EvolutionScenePaint.FramesPerSecond);
@@ -80,7 +99,7 @@ internal sealed class StageOverlay
         if (!MotionSetting.Decorative || host.Handler is null) return false;
         Scene? scene;
         // The buttons wait for the scene rather than act on the page under it.
-        using var hold = new PadOverlay(() => { }, () => { });
+        using var hold = new PadOverlay(() => { }, () => { }, silent: true);
         // A scene is a nicety: whatever goes wrong making one must not fail what it follows.
         try { scene = await prepare(); }
         catch (Exception error)
@@ -113,7 +132,7 @@ internal sealed class StageOverlay
         _canvas.PaintSurface += Paint;
         _canvas.Touch += Touch;
         // Every button skips it, and none reaches the page while it plays.
-        _buttons = new PadOverlay(Skip, Skip, _ => { Skip(); return true; });
+        _buttons = new PadOverlay(Skip, Skip, _ => { Skip(); return true; }, silent: true);
         // The scene says it: the page's notice of the same thing does not sit over it.
         foreach (var toast in host.Children.OfType<StatusToast>()) toast.Dismiss();
         if (_scene.Making is { } making) _ = WaitAsync(making);
@@ -122,7 +141,7 @@ internal sealed class StageOverlay
 
     /// <summary>If the screen stops painting (the page left), the scene still gives the buttons back.</summary>
     private void EndOnItsOwn() =>
-        _host.Dispatcher.DispatchDelayed(TimeSpan.FromSeconds(_scene.Length / (double)EvolutionScenePaint.FramesPerSecond + 0.5), Finish);
+        _host.Dispatcher.DispatchDelayed(TimeSpan.FromSeconds(_scene.Length / (double)EvolutionScenePaint.FramesPerSecond + (_scene.Whole is null ? 0.5 : 3)), Finish);
 
     private async Task WaitAsync(Task<string?> making)
     {
@@ -134,6 +153,14 @@ internal sealed class StageOverlay
         if (_done) return;
         _scene.Line = line ?? "";
         if (line is null) { Finish(); return; }
+        if (_scene.SelfTimed)
+        {
+            _waiting = false;
+            foreach (var toast in _host.Children.OfType<StatusToast>()) toast.Dismiss();
+            var left = Math.Max(0, _scene.Length - Beat) / (double)EvolutionScenePaint.FramesPerSecond;
+            _host.Dispatcher.DispatchDelayed(TimeSpan.FromSeconds(left + 3), Finish);
+            return;
+        }
         _waited = Math.Max(0, Beat - _scene.HoldAt);
         _waiting = false;
         foreach (var toast in _host.Children.OfType<StatusToast>()) toast.Dismiss();
@@ -142,7 +169,7 @@ internal sealed class StageOverlay
 
     private void Skip()
     {
-        if (!_waiting) Finish();
+        if (_waiting) _buttons.Still(); else Finish();
     }
 
     private void Touch(object? sender, SKTouchEventArgs args)
@@ -163,13 +190,29 @@ internal sealed class StageOverlay
         var canvas = args.Surface.Canvas;
         canvas.Clear(SKColors.Transparent);
         if (_done) return;
+        if (_scene.Whole is { } whole && !_begun)
+        {
+            // Everything it shows is painted once here: the time begins when that picture is there.
+            _begun = true;
+            whole(canvas, args.Info, 0);
+            _clock.Restart();
+            _frame.Request();
+            return;
+        }
         _scene.Beat = Beat;
-        var tick = _waiting ? Math.Min(_scene.Beat, _scene.HoldAt) : _scene.Beat - _waited;
+        var tick = _waiting && !_scene.SelfTimed ? Math.Min(_scene.Beat, _scene.HoldAt) : _scene.Beat - _waited;
         if (tick >= _scene.Length)
         {
             // Queued, never run inside this paint: taking the view off the page while SkiaSharp
             // is still drawing it frees its bitmap under it (see PortalOverlay).
             _canvas.Dispatcher.Dispatch(Finish);
+            return;
+        }
+        if (_scene.Whole is { } page)
+        {
+            if (!_waiting) _said |= tick >= _scene.SaidAt;
+            page(canvas, args.Info, (float)_clock.Elapsed.TotalSeconds);
+            _frame.Request();
             return;
         }
         // Art pixels at a whole step of the screen, drawn small and enlarged with nearest sampling.

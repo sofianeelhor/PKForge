@@ -34,12 +34,14 @@ above (80-byte records, plain G-A-E-M data, checksum field 0). 4 party and 15 bo
 
 | Data | Rule | Evidence on the save |
 |---|---|---|
-| Told from Radical Red | its box records have a zero checksum field at 80-byte steps; with an empty PC, the Key Items pocket sits at FireRed's SaveBlock1+0x3B8 and holds item 121, or the boxes are named "BOX1" | Radical Red stores 58-byte records, moved its bag and names its boxes "Box1" |
+| Told from Radical Red | its box records have a zero checksum field at 80-byte steps (a few hold a species of the same family there: a Noctowl Hoothoot's, a Charizard its own); with an empty PC, the Key Items pocket sits at FireRed's SaveBlock1+0x3B8 and holds item 121, or the boxes are named "BOX1" | Radical Red stores 58-byte records, moved its bag and names its boxes "Box1" |
 | Species 1-251, 277-411 | FireRed internal ids | 18 Pokémon whose nickname is their species |
+| Species 440-546 | national + 53, as in Fire Red Extended | nine Pokémon nicknamed after their species: Torterra 442, Infernape 445, Staraptor 451, Buizel 471, Lucario 501, Gliscor 525, Rotom 532, Phione 542, Shaymin 545 |
+| Species 585, 623, 636 | Sirfetch'd, a second Pikachu, the Shadow Lugia | nicknamed SirFetch'd, Pikachu and XD001; the last knows Aeroblast, Safeguard and Recover |
 | Species 602 | Hisuian Voltorb | nicknamed Voltorb, knows Leech Seed and Electroweb. Radical Red and Unbound keep Lilligant there, so their table is not used past 411 |
 | Moves 1-354 | FireRed's, with the current games' PP | Absorb 25, Mega Drain 15 |
 | Moves 355+ | the CFRU's move ids | 405 Electroweb, 406 Flame Charge, 453 Rage Powder, 461 Fairy Wind, 462 Baby-Doll Eyes, each with its PP. Ids past 462 are named but never written |
-| Growth | FireRed's for 1-411 | every boxed level fits |
+| Growth | FireRed's for 1-411, unknown past them | every boxed level fits; the level-50 Shaymin and level-5 Phione have the EXP of other rates than the official ones |
 | Base stats, types, abilities | FireRed's, only where the newer games kept them | the stats of Quilava, Donphan and Eevee equal the formula; none of the three ever changed, so a species that did change proves nothing |
 | Items | as in the first version | |
 

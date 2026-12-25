@@ -22,19 +22,20 @@ public sealed class ParkCanvas
 
     public static bool UsesGpu => Preferences.Default.Get(RendererKey, "gpu") != "cpu";
 
-    public ParkCanvas()
+    /// <param name="area">What it draws, for the logs.</param>
+    public ParkCanvas(string area = "The park")
     {
         if (UsesGpu)
         {
             _gpu = new SKGLView { EnableTouchEvents = true, HorizontalOptions = LayoutOptions.Fill, VerticalOptions = LayoutOptions.Fill };
-            _gpu.PaintSurface += PaintGuard.WrapGl("The park", (_, e) => Paint?.Invoke(e.Surface.Canvas, e.BackendRenderTarget.Width, e.BackendRenderTarget.Height));
-            _gpu.Touch += (sender, e) => Touch?.Invoke(sender, e);
+            _gpu.PaintSurface += PaintGuard.WrapGl(area, (_, e) => Paint?.Invoke(e.Surface.Canvas, e.BackendRenderTarget.Width, e.BackendRenderTarget.Height));
+            _gpu.Touch += TouchGuard.Wrap(area, (sender, e) => Touch?.Invoke(sender, e));
         }
         else
         {
             _cpu = new SKCanvasView { EnableTouchEvents = true, HorizontalOptions = LayoutOptions.Fill, VerticalOptions = LayoutOptions.Fill };
-            _cpu.PaintSurface += PaintGuard.Wrap("The park", (_, e) => Paint?.Invoke(e.Surface.Canvas, e.Info.Width, e.Info.Height));
-            _cpu.Touch += (sender, e) => Touch?.Invoke(sender, e);
+            _cpu.PaintSurface += PaintGuard.Wrap(area, (_, e) => Paint?.Invoke(e.Surface.Canvas, e.Info.Width, e.Info.Height));
+            _cpu.Touch += TouchGuard.Wrap(area, (sender, e) => Touch?.Invoke(sender, e));
         }
     }
 

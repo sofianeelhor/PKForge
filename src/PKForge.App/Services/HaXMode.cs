@@ -2,8 +2,8 @@
 namespace PKForge.App.Services;
 
 /// <summary>
-/// PKHeX's HaX mode, PKForge edition: when on, pickers offer every option instead of the
-/// legal subset (any ability on any mon, and more later). Writes still go through the
+/// HaX mode, after PKHeX's: when on, pickers offer every option instead of the
+/// legal subset (any ability on any mon). Writes still go through the
 /// same validate, backup, atomic pipeline; legality verdicts just stop being a gate.
 /// Off by default: the default experience keeps people from bricking mons by accident.
 /// <para>

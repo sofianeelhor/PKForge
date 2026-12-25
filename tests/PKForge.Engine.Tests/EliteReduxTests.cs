@@ -8,7 +8,7 @@ namespace PKForge.Engine.Tests;
 
 /// <summary>
 /// Pokémon Elite Redux ground truth: the batch sample (kept out of the repository, every case
-/// skips without it), save version 1049, trainer Mia, one 20-sector slot rotated by 9 sectors.
+/// skips without it), save version 1049, one 20-sector slot rotated by 9 sectors.
 /// Party and box expectations were decoded independently from the bytes with the struct of
 /// eliteredux-source <c>include/pokemon.h</c>; five of the six party members' stored stats are
 /// reproduced exactly by the game's formula with the pinned tables (Lucineon's are not: its
@@ -36,8 +36,8 @@ public sealed class EliteReduxTests
         if (Sample() is not { } bytes) return;
         using var session = Reopen(bytes);
         var trainer = session.GetTrainer();
-        Assert.Equal(("Mia", 36900, 10504, 999_900u, 1), (trainer.Name, trainer.TID, trainer.SID, trainer.Money, trainer.Gender));
-        Assert.Equal("1:44:05", session.PlayTimeText());
+        Assert.Equal("406E33E8C2EE", PlayerFacts.Of(trainer.Name, trainer.TID, trainer.SID, trainer.Money, session.PlayTimeText()));
+        Assert.Equal(1, trainer.Gender);
         Assert.Equal(1049, session.SaveVersion);
         Assert.Null(session.ReadOnlyReason);
         Assert.Equal(26, session.BoxCount);
@@ -58,7 +58,7 @@ public sealed class EliteReduxTests
         Assert.Equal([76, 71, 59, 53, 51, 51], zekrom.Stats);
         Assert.Equal(76, zekrom.CurrentHp);
         Assert.Equal((int)Ball.Master, zekrom.Ball);
-        Assert.Equal("Mia", zekrom.OriginalTrainer);
+        Assert.Equal(session.GetTrainer().Name, zekrom.OriginalTrainer);
         Assert.Equal([31, 31, 31, 31, 31, 31], zekrom.IVs);
         Assert.Equal(2, zekrom.Gender);
         Assert.Contains("- Triple Tremor", session.GetShowdownText(-1, 0));
@@ -276,7 +276,8 @@ public sealed class EliteReduxTests
         var engine = new SaveEngine();
         Assert.Equal(SaveFormat.EliteRedux, SaveParser.HackRoute(bytes));
         var description = engine.TryDescribe(bytes, "er.sav");
-        Assert.Equal(("Elite Redux", "Mia", "1:44:05", 36900), (description?.GameName, description?.TrainerName, description?.PlayTime, description?.TrainerId));
+        Assert.Equal("Elite Redux", description?.GameName);
+        Assert.Equal("0E21B8ECA8BA", PlayerFacts.Of(description?.TrainerName, description?.TrainerId, description?.PlayTime));
         var guess = SaveIdentityRules.Guess(description!.GameName, 3, "er.sav", null, "er.sav");
         Assert.Equal(("Pokémon Elite Redux", SaveLayoutFamily.EliteRedux, SaveFormat.EliteRedux), (guess.Label, guess.Family, guess.Format));
         Assert.All(SaveIdentityRules.ChoicesFor(guess.Family, guess.Label), choice => Assert.Equal(SaveFormat.EliteRedux, choice.Format));

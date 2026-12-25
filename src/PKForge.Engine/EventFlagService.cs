@@ -10,8 +10,9 @@ namespace PKForge.Engine;
 public enum EventEntryKind { Flag, Work }
 
 /// <summary>Which flag array an entry lives in. Only BDSP has two (event + system flags);
-/// Gen 8/9 flags are boolean save blocks addressed by their 32-bit key.</summary>
-public enum EventFlagBank { Event, System, Block }
+/// Legends: Z-A has them too, and one for the items on the ground. Gen 8/9 flags are boolean
+/// save blocks addressed by their 32-bit key.</summary>
+public enum EventFlagBank { Event, System, Block, FieldItem }
 
 /// <summary>A named value PKHeX's label file lists for a work var ("0:Not Activated,4617:Activated").</summary>
 public sealed record EventWorkPreset(string Name, long Value);
@@ -24,6 +25,7 @@ public sealed record EventWorkPreset(string Name, long Value);
 /// <param name="Label">PKHeX's label, or null when PKHeX has none for this index.</param>
 /// <param name="Category">Section: the label file's category, or the game's own flag range for unlabeled entries.</param>
 /// <param name="Risky">PKHeX tags it story progress, or it is a system flag/var: flipping it can break the story.</param>
+/// <param name="Numbered">False when <paramref name="Index"/> is only a place in the save, which no guide gives: a number searched for is then one in the name.</param>
 public sealed record EventEntry(
     EventEntryKind Kind,
     EventFlagBank Bank,
@@ -36,12 +38,19 @@ public sealed record EventEntry(
     long Min,
     long Max,
     bool Risky,
-    IReadOnlyList<EventWorkPreset> Presets)
+    IReadOnlyList<EventWorkPreset> Presets,
+    bool Numbered = true)
 {
     public bool IsOn => Value != 0;
     public bool Changed => Value != Original;
     public bool Labeled => Label is not null;
-    public string DisplayName => Label ?? (Kind == EventEntryKind.Flag ? $"Flag {Id}" : $"Work {Id}");
+    public string DisplayName => Label ?? (Kind == EventEntryKind.Flag ? $"Flag {Id}" : $"Value {Id}");
+
+    /// <summary>What it is known by under its name.</summary>
+    public string Reference => Numbered ? $"#{Id}" : Id;
+
+    /// <summary>What a value can hold.</summary>
+    public string Range => Numbered ? $"a whole number from {Min} to {Max}" : $"a whole number, {Min} or more";
 
     /// <summary>The preset name for the current value, when the label file names it.</summary>
     public string? ValueName => Presets.FirstOrDefault(p => p.Value == Value)?.Name;
@@ -73,7 +82,9 @@ public sealed record EventFilter(string? Category = null, string? Query = null, 
 ///    labels gen7/flags_gg, const_gg parsed by <see cref="EventWorkUtil.GetVars"/>.
 ///  - BDSP <see cref="SAV8BS"/> (SAV_FlagWork8b): event + system flags + i32 work, labels
 ///    gen8/flag_bdsp, system_bdsp, work_bdsp (<see cref="EventLabelCollectionSystem"/>).
-///  - SW/SH, Legends: Arceus, S/V, Legends: Z-A: flags are boolean SCBlocks, listed and written
+///  - Legends: Z-A <see cref="SAV9ZA"/> (SAV_FlagWork9a): tables of flags and u64 values stored under the
+///    hash of their names (<see cref="EventWorkFlagStorage"/>), named by <see cref="LegendsZaFlagNames"/>.
+///  - SW/SH, Legends: Arceus, S/V: flags are boolean SCBlocks, listed and written
 ///    through <see cref="SaveBlockEditorService"/> (numbers stay in the Save blocks editor).
 /// </summary>
 public static class EventFlagService
@@ -122,21 +133,21 @@ public static class EventFlagService
                 bank.Labels.TryGetValue(index, out var label);
                 flags.Add(new EventEntry(EventEntryKind.Flag, bank.Bank, index, bank.Id(index), label?.Name,
                     label?.Category ?? bank.Section(index), value ? 1 : 0, was ? 1 : 0, 0, 1,
-                    label?.Risky ?? bank.Risky, []));
+                    label?.Risky ?? bank.Risky, [], bank.Numbered));
             }
         }
 
         var work = new List<EventEntry>();
         if (backend.Work is { } vars)
         {
-            for (var index = 0; index < vars.Count; index++)
+            foreach (var index in vars.Indices?.Invoke() ?? Enumerable.Range(0, vars.Count))
             {
                 var value = vars.Get(index);
-                var was = original?.Work is { } w && index < w.Count ? w.Get(index) : value;
+                var was = original?.Work is { } w && w.Has(index) ? w.Get(index) : value;
                 vars.Labels.TryGetValue(index, out var label);
-                work.Add(new EventEntry(EventEntryKind.Work, EventFlagBank.Event, index, index.ToString("0000", CultureInfo.InvariantCulture),
+                work.Add(new EventEntry(EventEntryKind.Work, EventFlagBank.Event, index, vars.Id?.Invoke(index) ?? Decimal(index),
                     label?.Name, label?.Category ?? vars.Section(index), value, was, vars.Min, vars.Max,
-                    label?.Risky ?? vars.Risky, label?.Presets ?? []));
+                    label?.Risky ?? vars.Risky, label?.Presets ?? [], vars.Id is null));
             }
         }
 
@@ -149,8 +160,8 @@ public static class EventFlagService
 
     /// <summary>
     /// Applies <paramref name="filter"/>. A number in the query ("137", "#137", "0x89") finds exactly
-    /// that index, even when it is unlabeled, so a flag number from a guide is always reachable;
-    /// any other text matches the label, the displayed id (block keys) or the section.
+    /// that index, even when it is unlabeled, so a flag number from a guide is always reachable,
+    /// and so is a whole id; any other text matches the label, the displayed id (block keys) or the section.
     /// </summary>
     public static IReadOnlyList<EventEntry> Filter(IEnumerable<EventEntry> entries, EventFilter filter)
     {
@@ -162,9 +173,9 @@ public static class EventFlagService
             if (filter.Category is { } category && e.Category != category) return false;
             if (query.Length == 0)
                 return filter.ShowUnlabeled || e.Labeled || filter.ChangedOnly;
-            if (number is { } n)
+            if (number is { } n && e.Numbered)
                 return e.Index == n || (e.Bank == EventFlagBank.Block && unchecked((uint)e.Index) == n);
-            if (!filter.ShowUnlabeled && !e.Labeled) return false;
+            if (!filter.ShowUnlabeled && !e.Labeled && !e.Id.Equals(query, StringComparison.OrdinalIgnoreCase)) return false;
             return (e.Label?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false)
                    || e.Id.Contains(query, StringComparison.OrdinalIgnoreCase)
                    || e.Category.Contains(query, StringComparison.OrdinalIgnoreCase);
@@ -184,24 +195,28 @@ public static class EventFlagService
         flags.Set(index, value);
         backend.AfterWrite?.Invoke();
         flags.Labels.TryGetValue(index, out var label);
-        return new GenerationOutcome(true, $"Flag {flags.Id(index)}{(label is null ? "" : $" {label.Name}")} {(value ? "set" : "cleared")}");
+        return new GenerationOutcome(true, $"{Said("Flag", flags.Id(index), label, flags.Numbered)} {(value ? "set" : "cleared")}");
     }
 
     /// <summary>Stores a work var; values outside the var's storage range are refused, never wrapped.</summary>
     public static GenerationOutcome SetWork(ISaveEngineSession session, int index, long value)
     {
         if (session is not SaveEngineSession engine || !IsSupported(session))
-            return new GenerationOutcome(false, "This save has no event work.");
+            return new GenerationOutcome(false, "This save has no event values.");
         var backend = Backend.For(engine.SaveFile);
-        if (backend.Work is not { } work || (uint)index >= (uint)work.Count)
-            return new GenerationOutcome(false, $"No work {index} in this save.");
+        if (backend.Work is not { } work || !work.Has(index))
+            return new GenerationOutcome(false, $"No value {index} in this save.");
         if (value < work.Min || value > work.Max)
-            return new GenerationOutcome(false, $"Work {index} holds {work.Min}–{work.Max}; {value} does not fit.");
+            return new GenerationOutcome(false, $"Value {index} holds {work.Min}–{work.Max}; {value} does not fit.");
         work.Set(index, value);
         backend.AfterWrite?.Invoke();
         work.Labels.TryGetValue(index, out var label);
-        return new GenerationOutcome(true, $"Work {index:0000}{(label is null ? "" : $" {label.Name}")} = {value}");
+        return new GenerationOutcome(true, $"{Said("Value", work.Id?.Invoke(index) ?? Decimal(index), label, work.Id is null)} = {value}");
     }
+
+    /// <summary>A number helps to find it again; an internal name says nothing its label doesn't.</summary>
+    private static string Said(string kind, string id, Label? label, bool numbered) =>
+        label is null ? $"{kind} {id}" : numbered ? $"{kind} {id} {label.Name}" : label.Name;
 
     private static long? ParseNumber(string text)
     {
@@ -241,7 +256,7 @@ public static class EventFlagService
         WorkVars? work = null;
         if (live.Work is { } w)
         {
-            var values = Enumerable.Range(0, w.Count).Select(w.Get).ToArray();
+            var values = (w.Indices?.Invoke() ?? Enumerable.Range(0, w.Count)).ToDictionary(i => i, w.Get);
             work = w with { Get = i => values[i], Set = (_, _) => { } };
         }
         return live with { Banks = banks, Work = work };
@@ -265,8 +280,11 @@ public static class EventFlagService
         Func<int, string> Id,
         Func<int, string> Section,
         IReadOnlyDictionary<int, Label> Labels,
-        bool Risky = false);
+        bool Risky = false,
+        bool Numbered = true);
 
+    /// <param name="Indices">The places in use and their order, for tables with empty ones; null for all of them.</param>
+    /// <param name="Id">What a value is known by, when that isn't its number.</param>
     private sealed record WorkVars(
         int Count,
         Func<int, long> Get,
@@ -275,7 +293,12 @@ public static class EventFlagService
         long Max,
         Func<int, string> Section,
         IReadOnlyDictionary<int, Label> Labels,
-        bool Risky = false);
+        bool Risky = false,
+        Func<IEnumerable<int>>? Indices = null,
+        Func<int, string>? Id = null)
+    {
+        public bool Has(int index) => (uint)index < (uint)Count && Indices?.Invoke().Contains(index) != false;
+    }
 
     private sealed record Backend(string Game, string Source, FlagBank[] Banks, WorkVars? Work, Action? AfterWrite = null)
     {
@@ -285,6 +308,7 @@ public static class EventFlagService
             SAV2 sav2 => Gen2(sav2),
             SAV7b gg => LetsGo(gg),
             SAV8BS bdsp => Bdsp(bdsp),
+            SAV9ZA za => LegendsZa(za),
             IEventFlag37 direct => Gen3To7(save, direct),
             IEventFlagProvider37 provider => Gen3To7(save, provider.EventWork),
             ISCBlockArray blocks => Blocks(blocks),
@@ -446,7 +470,56 @@ public static class EventFlagService
         return new Backend("BDSP", "PKHeX gen8/flag_bdsp, system_bdsp, work_bdsp", [flags, system], work);
     }
 
-    // SW/SH, PLA, S/V, Z-A: boolean blocks through SaveBlockEditorService (the key is the index).
+    // Legends: Z-A: each table holds (hash of the name, value) pairs in slots. A slot is read and written in
+    // place; none is added, moved or emptied, as the game fills the tables itself.
+    private static Backend LegendsZa(SAV9ZA save)
+    {
+        var blocks = save.Blocks;
+        var tables = new[] { (EventFlagBank.System, blocks.Flags), (EventFlagBank.Event, blocks.Event), (EventFlagBank.FieldItem, blocks.FieldItems) };
+        var values = new[] { blocks.Quest, blocks.WorkMable, blocks.Work, blocks.CountMable, blocks.CountTitle };
+        static Dictionary<int, ulong> Used<T>(IEventValueStorage<T> table) where T : struct, IEquatable<T>
+        {
+            var used = new Dictionary<int, ulong>();
+            for (var i = 0; i < table.Count; i++)
+                if (table.GetKey(i) is not (0 or FnvHash.HashEmpty) and var key) used[i] = key;
+            return used;
+        }
+        var flagKeys = tables.Select(t => Used(t.Item2)).ToArray();
+        // The value tables follow each other in one numbering.
+        var (places, count) = (new Dictionary<int, (EventWorkValueStorage Table, int Slot, ulong Key)>(), 0);
+        foreach (var table in values)
+        {
+            foreach (var (slot, key) in Used(table)) places[count + slot] = (table, slot, key);
+            count += table.Count;
+        }
+        var names = LegendsZaFlagNames.Of(save, flagKeys.SelectMany(k => k.Values).Concat(places.Values.Select(p => p.Key)).ToHashSet());
+
+        IReadOnlyList<EventWorkPreset> progress = [new("Not activated", 0), new("Completed", 255)];
+        Dictionary<int, Label> LabelsOf(IEnumerable<KeyValuePair<int, ulong>> keys)
+        {
+            var labels = new Dictionary<int, Label>();
+            foreach (var (index, key) in keys)
+                if (names.TryGetValue(key, out var name)) labels[index] = new Label(name.Text, name.Category, name.Risky, name.IsQuest ? progress : []);
+            return labels;
+        }
+        int[] InOrder(IEnumerable<KeyValuePair<int, ulong>> keys) =>
+            [.. keys.OrderBy(k => names.TryGetValue(k.Value, out var name) ? name.Order : int.MaxValue).ThenBy(k => k.Key).Select(k => k.Key)];
+        string IdOf(ulong key) => names.TryGetValue(key, out var name) ? name.Internal : key.ToString("X16", CultureInfo.InvariantCulture);
+
+        var banks = tables.Select((table, i) =>
+        {
+            var (keys, order) = (flagKeys[i], InOrder(flagKeys[i]));
+            return new FlagBank(table.Item1, () => order, keys.ContainsKey, table.Item2.GetValue, table.Item2.SetValue,
+                index => IdOf(keys[index]), _ => Unlabeled, LabelsOf(keys), Numbered: false);
+        });
+        var valueKeys = places.ToDictionary(p => p.Key, p => p.Value.Key);
+        var valueOrder = InOrder(valueKeys);
+        var work = new WorkVars(count, i => unchecked((long)places[i].Table.GetValue(places[i].Slot)), (i, v) => places[i].Table.SetValue(places[i].Slot, (ulong)v),
+            0, long.MaxValue, _ => Unlabeled, LabelsOf(valueKeys), Indices: () => valueOrder, Id: i => IdOf(valueKeys[i]));
+        return new Backend("Z-A", "PKHeX TechnicalMachine9a, ColorfulScrew9a and gift cards; FlagsEditorEX Z-A list", [.. banks, .. Blocks(save).Banks], valueOrder.Length == 0 ? null : work);
+    }
+
+    // SW/SH, PLA, S/V: boolean blocks through SaveBlockEditorService (the key is the index).
     private static Backend Blocks(ISCBlockArray array)
     {
         // Bool3 is only ever an array element type, never a stored single flag.

@@ -4,10 +4,8 @@ namespace PKForge.Engine.RadicalRed;
 
 /// <summary>
 /// A CFRU Pokémon on its way to an official game. Its PK3 (<see cref="CfruPk3"/>) follows the
-/// official route when Generation 3 holds all of it. Anything else used to be refused, or lost
-/// its ball and hidden ability, even for a game that has them: a Radical Red Heatran could not go
-/// to Platinum. Such a Pokémon is read whole into the newest format, and
-/// <see cref="CrossFormatConverter"/> fits that to the game taking it, with its warnings.
+/// official route when Generation 3 holds all of it. Otherwise it is read whole into the newest
+/// format, and <see cref="CrossFormatConverter"/> fits that to the game taking it, with its warnings.
 /// </summary>
 internal static class CfruTraveler
 {

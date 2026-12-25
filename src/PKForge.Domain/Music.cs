@@ -11,10 +11,10 @@ public enum MusicOrder { InOrder, Shuffle }
 /// Stored by name, so new places go at the end.</summary>
 public enum MusicPlace { Menus, ParkDay, ParkNight, Home, Boxes, Bank }
 
-/// <summary>What a place plays. <see cref="Default"/> is the whole library for the menus, and
-/// whatever the menus play for every other place. <see cref="Shuffle"/> is the whole library
-/// shuffled, whatever the global order.</summary>
-public enum MusicSourceKind { Default, AllTracks, Tracks, Silence, Shuffle }
+/// <summary>What a place plays. <see cref="Default"/> is PKForge's own music (the menus' for Home, the
+/// boxes and the Bank). <see cref="AllTracks"/> is the player's whole library, <see cref="Shuffle"/> the
+/// same shuffled, whatever the global order; <see cref="Menus"/> is whatever the menus play.</summary>
+public enum MusicSourceKind { Default, AllTracks, Tracks, Silence, Shuffle, Menus }
 
 /// <summary>A place's music: a kind, and the chosen tracks (document ids) for <see cref="MusicSourceKind.Tracks"/>.</summary>
 public sealed record MusicSource(MusicSourceKind Kind, IReadOnlyList<string> Tracks)
@@ -23,6 +23,7 @@ public sealed record MusicSource(MusicSourceKind Kind, IReadOnlyList<string> Tra
     public static readonly MusicSource AllTracks = new(MusicSourceKind.AllTracks, []);
     public static readonly MusicSource Silence = new(MusicSourceKind.Silence, []);
     public static readonly MusicSource Shuffle = new(MusicSourceKind.Shuffle, []);
+    public static readonly MusicSource SameAsMenus = new(MusicSourceKind.Menus, []);
 
     public static MusicSource Of(IEnumerable<string> tracks)
     {
@@ -35,6 +36,7 @@ public sealed record MusicSource(MusicSourceKind Kind, IReadOnlyList<string> Tra
         MusicSourceKind.AllTracks => "all",
         MusicSourceKind.Silence => "silence",
         MusicSourceKind.Shuffle => "shuffle",
+        MusicSourceKind.Menus => "menus",
         MusicSourceKind.Tracks => "tracks\n" + string.Join("\n", Tracks),
         _ => "",
     };
@@ -45,6 +47,7 @@ public sealed record MusicSource(MusicSourceKind Kind, IReadOnlyList<string> Tra
         if (text == "all") return AllTracks;
         if (text == "silence") return Silence;
         if (text == "shuffle") return Shuffle;
+        if (text == "menus") return SameAsMenus;
         var lines = text.Split('\n', StringSplitOptions.RemoveEmptyEntries);
         return lines.Length > 0 && lines[0] == "tracks" ? Of(lines.Skip(1)) : Default;
     }
@@ -52,38 +55,59 @@ public sealed record MusicSource(MusicSourceKind Kind, IReadOnlyList<string> Tra
 
 public static class MusicPlaces
 {
-    /// <summary>The library indices a place plays, in library order; null when the place is silent.
-    /// The park falls back on the menus' music, and chosen tracks that left the library are skipped
-    /// (none left: the place falls back as if nothing was chosen).</summary>
-    public static int[]? Playlist(MusicPlace place, Func<MusicPlace, MusicSource> sourceOf, IReadOnlyList<MusicTrack> library)
+    /// <summary>The choice as it stands: tracks that all left the library count as nothing chosen.</summary>
+    public static MusicSource Resolve(MusicSource source, IReadOnlyList<MusicTrack> library) =>
+        source.Kind == MusicSourceKind.Tracks && !PkforgeMusic.Tracks.Concat(library).Any(t => source.Tracks.Contains(t.DocumentId))
+            ? MusicSource.Default : source;
+
+    /// <summary>What a place plays, in order; null when it is silent. Chosen tracks that left the
+    /// library are skipped (none left: the place falls back as if nothing was chosen), and with no
+    /// library "all tracks" are PKForge's own.</summary>
+    public static MusicTrack[]? Playlist(MusicPlace place, Func<MusicPlace, MusicSource> sourceOf, IReadOnlyList<MusicTrack> library)
     {
-        var source = sourceOf(place);
-        if (source.Kind == MusicSourceKind.Tracks)
+        var source = Resolve(sourceOf(place), library);
+        if (FollowsMenus(place, source)) return Playlist(MusicPlace.Menus, sourceOf, library);
+        return source.Kind switch
         {
-            var chosen = source.Tracks.ToHashSet();
-            var indices = Enumerable.Range(0, library.Count).Where(i => chosen.Contains(library[i].DocumentId)).ToArray();
-            if (indices.Length > 0) return indices;
-            source = MusicSource.Default;
-        }
-        if (source.Kind == MusicSourceKind.Default && place != MusicPlace.Menus)
-            return Playlist(MusicPlace.Menus, sourceOf, library);
-        if (source.Kind == MusicSourceKind.Silence || library.Count == 0) return null;
-        return Enumerable.Range(0, library.Count).ToArray();
+            MusicSourceKind.Silence => null,
+            MusicSourceKind.Tracks => [.. PkforgeMusic.Tracks.Concat(library).Where(t => source.Tracks.Contains(t.DocumentId))],
+            MusicSourceKind.AllTracks or MusicSourceKind.Shuffle => [.. library.Count > 0 ? library : PkforgeMusic.Tracks],
+            _ => [PkforgeMusic.For(place)],
+        };
     }
 
+    /// <summary>Home, the boxes and the Bank have no music of their own; the park has.</summary>
+    public static bool FollowsMenus(MusicPlace place, MusicSource source) => place != MusicPlace.Menus
+        && (source.Kind == MusicSourceKind.Menus || source.Kind == MusicSourceKind.Default && !HasItsOwn(place));
+
+    public static bool HasItsOwn(MusicPlace place) => place is MusicPlace.Menus or MusicPlace.ParkDay or MusicPlace.ParkNight;
+
     /// <summary>Whether a place shuffles its music: a Shuffle source does, following the menus'
-    /// when it has no music of its own; otherwise the global order decides.</summary>
-    public static bool Shuffles(MusicPlace place, Func<MusicPlace, MusicSource> sourceOf, MusicOrder order)
+    /// when it plays theirs; otherwise the global order decides.</summary>
+    public static bool Shuffles(MusicPlace place, Func<MusicPlace, MusicSource> sourceOf, MusicOrder order, IReadOnlyList<MusicTrack> library)
     {
-        var source = sourceOf(place);
+        var source = Resolve(sourceOf(place), library);
         if (source.Kind == MusicSourceKind.Shuffle) return true;
-        if (source.Kind == MusicSourceKind.Default && place != MusicPlace.Menus)
-            return Shuffles(MusicPlace.Menus, sourceOf, order);
+        if (FollowsMenus(place, source)) return Shuffles(MusicPlace.Menus, sourceOf, order, library);
         return order == MusicOrder.Shuffle;
     }
 
-    /// <summary>Music volume, 0 to 100 in steps of 10; anything else read from the preferences is clamped.</summary>
-    public const int DefaultVolume = 100, VolumeStep = 10;
+    /// <summary>
+    /// What a place is set to once PKForge has music of its own, for a player who already had a
+    /// library: "default" was their whole library in the menus, and the menus' music in the park.
+    /// They keep hearing exactly that.
+    /// </summary>
+    public static MusicSource KeepOwn(MusicPlace place, MusicSource before, IReadOnlyList<MusicTrack> library) =>
+        Resolve(before, library).Kind != MusicSourceKind.Default ? before : place switch
+        {
+            MusicPlace.Menus => MusicSource.AllTracks,
+            MusicPlace.ParkDay or MusicPlace.ParkNight => MusicSource.SameAsMenus,
+            _ => MusicSource.Default,
+        };
+
+    /// <summary>Music volume, 0 to 100 in steps of 10; anything else read from the preferences is clamped.
+    /// It starts under the cries, the voices and the menu sounds.</summary>
+    public const int DefaultVolume = 60, VolumeStep = 10;
 
     public static int ClampVolume(int volume) => Math.Clamp(volume, 0, 100);
 
@@ -102,48 +126,54 @@ public static class MusicPlaces
     /// <summary>The place's music in a few words, for the menus.</summary>
     public static string Describe(MusicPlace place, MusicSource source, IReadOnlyList<MusicTrack> library)
     {
+        source = Resolve(source, library);
         switch (source.Kind)
         {
             case MusicSourceKind.Silence: return "Silence";
             case MusicSourceKind.AllTracks: return "All tracks";
             case MusicSourceKind.Shuffle: return "Shuffle";
             case MusicSourceKind.Tracks:
-                var titles = library.Where(t => source.Tracks.Contains(t.DocumentId)).Select(t => t.Title).ToArray();
+                var titles = PkforgeMusic.Tracks.Concat(library).Where(t => source.Tracks.Contains(t.DocumentId)).Select(t => t.Title).ToArray();
                 if (titles.Length == 1) return titles[0];
                 if (titles.Length > 1) return $"{titles.Length} tracks";
                 break;
         }
-        return place == MusicPlace.Menus ? "All tracks" : "Same as menus";
+        return FollowsMenus(place, source) ? "Same as menus" : PkforgeMusic.For(place).Title;
     }
 }
 
 /// <summary>
-/// The background music player: pick mp3s once, they persist as the default library
-/// across launches (totally optional). Play/pause, skip, order. Each place (the menus, the
-/// park by day, the park by night) can play its own tracks. Implementations own the
-/// platform media session; the domain stays engine-clean.
+/// The background music player. PKForge's own tracks play until the player picks others; the files
+/// they add persist as their library. Play/pause, skip, order. Each place (the menus, the park by
+/// day, the park by night) can play its own tracks. Implementations own the platform's players;
+/// the domain stays engine-clean.
 /// </summary>
 public interface IMusicPlayer
 {
+    /// <summary>The player's own files; PKForge's tracks are <see cref="PkforgeMusic.Tracks"/>.</summary>
     IReadOnlyList<MusicTrack> Library { get; }
     bool IsPlaying { get; }
     /// <summary>The player wants music (Play, or autostart), even where the place is silent.</summary>
     bool IsOn { get; }
-    int? CurrentIndex { get; }
+    /// <summary>The place has no music.</summary>
+    bool IsSilent { get; }
+    /// <summary>What is playing, or paused; null in a silent place.</summary>
+    MusicTrack? Current { get; }
     MusicOrder Order { get; }
     MusicPlace Place { get; }
 
     /// <summary>Adds tracks from user-picked documents; returns how many were added.</summary>
     int Add(IReadOnlyList<PickedDocument> documents);
-    void Remove(int index);
     void Clear();
 
     void Play();
     void Pause();
     void Skip();
+    /// <summary>Whether the place has another track to skip to.</summary>
+    bool CanSkip { get; }
     /// <summary>Sets play order and persists it.</summary>
     void SetOrder(MusicOrder order);
-    /// <summary>Makes the current library the app's default startup music (or forgets it).</summary>
+    /// <summary>Whether the music starts with the app.</summary>
     void SetAutostart(bool on);
     bool Autostart { get; }
 

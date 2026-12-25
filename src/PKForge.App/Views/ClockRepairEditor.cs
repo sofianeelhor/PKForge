@@ -26,7 +26,7 @@ public static class ClockRepairEditor
             var detail =
                 $"Clock start: {state.Initial}{Environment.NewLine}" +
                 $"Last berry/event update: {state.Elapsed}{Environment.NewLine}" +
-                (state.ResetArmed ? "The in-game clock reset is armed." : "The in-game clock reset is not armed.") +
+                (state.ResetArmed ? "The game's clock reset is on." : "The game's clock reset is off.") +
                 Environment.NewLine + "Your emulator's own clock (mGBA's RTC data) is not changed.";
             if (await WorldEventsMenu.BlockedAsync(host, "Clock repair", detail, Action)) return;
 
@@ -54,21 +54,19 @@ public static class ClockRepairEditor
                     if (!await WorldEventsMenu.WriteAsync(viewModel, s =>
                         {
                             ClockRepairService.ArmInGameReset(s);
-                            return "Clock reset armed: the game offers to set the time on next boot.";
+                            return "Clock reset on: the game asks for the time when it next starts.";
                         }, Action)) return;
                     break;
                 case Explain:
                     await EditorMenu.ShowAsync(host, "About the clock",
-                        "The game stores two times: when the clock started, and when berries and daily events last updated. " +
-                        "Time only moves forward in the game when the cartridge clock runs past that last update." +
+                        "The game keeps two times: when its clock started, and when berries and daily events last moved on. " +
+                        "If the clock is behind, nothing grows." +
                         Environment.NewLine + Environment.NewLine +
-                        "Reset both clocks: sets both to zero, so the game starts counting again from the cartridge clock. " +
-                        "Use this after a dead battery or after moving the save to another device or emulator." +
+                        "Reset both clocks: for a dead battery, or a save moved to another device or emulator." +
                         Environment.NewLine + Environment.NewLine +
-                        "Berry fix: Ruby and Sapphire stop updating berries after the clock has run for a year. " +
-                        "This moves the last-update counter past day 734, as PKHeX's Berry fix does." +
+                        "Berry fix: in Ruby and Sapphire, berries stop growing after a year. This gets them going again." +
                         Environment.NewLine + Environment.NewLine +
-                        "Ask for the time again: turns on the game's own clock reset screen.",
+                        "Let the game ask for the time again: opens the game's own clock screen.",
                         "OK");
                     break;
                 default:

@@ -3,7 +3,7 @@ using Xunit;
 
 namespace PKForge.Domain.Tests;
 
-/// <summary>The bag showed the engine's pouch names ("KeyItems", "TMHMs"); it now shows the games' own.</summary>
+/// <summary>The bag shows the games' own pouch names, not the engine's ("KeyItems", "TMHMs").</summary>
 public sealed class BagPouchLookTests
 {
     [Theory]

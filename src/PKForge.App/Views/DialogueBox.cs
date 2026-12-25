@@ -1,7 +1,7 @@
-using Microsoft.Maui.Controls.Shapes;
 using PKForge.App.Services;
 using PKForge.App.Theme;
 using PKForge.Chrome;
+using PKForge.Domain;
 using SkiaSharp;
 using SkiaSharp.Views.Maui.Controls;
 
@@ -12,8 +12,12 @@ namespace PKForge.App.Views;
 /// character at a time, with a blinking advance arrow. A / B / Start (or a tap) reveals
 /// the rest of the line, then moves to the next. Owns the gamepad while open.
 /// </summary>
-public sealed class DialogueBox : IPadHandler
+public sealed class DialogueBox : IPadHandler, IPadSounds
 {
+    // Its letters are heard, not its window.
+    public MenuSound? Opens => null;
+    public MenuSound? Closes => null;
+
     private readonly TaskCompletionSource _result = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly Grid _host;
     private readonly Grid _overlay;
@@ -38,7 +42,7 @@ public sealed class DialogueBox : IPadHandler
 
         _text = new Label
         {
-            FontFamily = DsChrome.PixelFont, FontSize = 16, TextColor = UiTokens.Bright,
+            FontFamily = DsChrome.PixelFont, FontSize = TouchMode.On ? 20 : 16, TextColor = UiTokens.Bright,
             LineBreakMode = LineBreakMode.WordWrap, VerticalOptions = LayoutOptions.Start,
         };
         _more = AdvanceArrow();
@@ -49,7 +53,7 @@ public sealed class DialogueBox : IPadHandler
             BackgroundColor = UiTokens.Maroon,
             Stroke = UiTokens.Outline,
             StrokeThickness = UiTokens.PanelEdge,
-            StrokeShape = new RoundRectangle { CornerRadius = UiTokens.PanelRadius },
+            StrokeShape = new PixelRoundRectangle { CornerRadius = UiTokens.PanelRadius },
             Shadow = Kit.HardShadow(),
             Padding = new Thickness(16, 13),
             Margin = new Thickness(18, 0, 18, 16),
@@ -96,7 +100,7 @@ public sealed class DialogueBox : IPadHandler
             path.LineTo(w * 0.74f, h * 0.22f);
             path.LineTo(w * 0.5f, h * 0.78f);
             path.Close();
-            canvas.DrawPath(path, paint);
+            canvas.DrawPathPx(path, paint);
         });
         return arrow;
     }
@@ -108,13 +112,17 @@ public sealed class DialogueBox : IPadHandler
         _text.Text = "";
         _more.IsVisible = false;
         _typer?.Stop();
+        var talk = new Talk(_current, TalkVoice.Narrator);
+        var since = System.Diagnostics.Stopwatch.StartNew();
         _typer = _host.Dispatcher.CreateTimer();
-        _typer.Interval = TimeSpan.FromMilliseconds(24);
+        _typer.Interval = TimeSpan.FromMilliseconds(Talk.LetterMs);
         _typer.Tick += (_, _) =>
         {
             if (_charIndex >= _current.Length) { _typer?.Stop(); _more.IsVisible = true; return; }
-            _charIndex++;
+            _charIndex = talk.Written(since.ElapsedMilliseconds);
             _text.Text = _current[.._charIndex];
+            // Another page may have come over it.
+            if (_router?.IsTop(this) != false) MenuSounds.Say(talk, _charIndex);
         };
         _typer.Start();
     }
@@ -145,6 +153,7 @@ public sealed class DialogueBox : IPadHandler
     public bool OnPadButton(PadButton button)
     {
         if (button is PadButton.A or PadButton.B or PadButton.Start) Advance();
+        _router?.Still();
         return true; // own the pad while the dialogue is up
     }
 

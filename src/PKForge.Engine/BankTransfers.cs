@@ -68,8 +68,9 @@ public static class BankTransfers
     /// go, and when it cannot, <paramref name="undoDestination"/> takes the destination's copies
     /// back. Each step returns null on success, else why it failed (a throw counts as failing).
     /// </summary>
+    /// <param name="who">The name of the one that travels alone, for the sentences about it; null for several.</param>
     public static async Task<BatchTransferOutcome> MoveAsync(int count, string destination,
-        Func<Task<string?>> writeDestination, Func<Task<string?>>? releaseSource, Func<Task<string?>> undoDestination)
+        Func<Task<string?>> writeDestination, Func<Task<string?>>? releaseSource, Func<Task<string?>> undoDestination, string? who = null)
     {
         ArgumentNullException.ThrowIfNull(writeDestination);
         ArgumentNullException.ThrowIfNull(undoDestination);
@@ -77,14 +78,15 @@ public static class BankTransfers
         if (await Step(writeDestination) is { } refused)
             return new BatchTransferOutcome(false, $"Nothing was sent: {refused}");
         if (releaseSource is null)
-            return new BatchTransferOutcome(true, $"Copied {Count(count)} to {destination}.");
+            return new BatchTransferOutcome(true, who is null ? $"Copied {Count(count)} to {destination}." : $"{who} was copied to {destination}.");
         if (await Step(releaseSource) is not { } stuck)
-            return new BatchTransferOutcome(true, $"Moved {Count(count)} to {destination}.");
-        return await Step(undoDestination) is { } undo
+            return new BatchTransferOutcome(true, who is null ? $"Moved {Count(count)} to {destination}." : $"{who} moved to {destination}.");
+        var (subject, it, itself) = who is null ? ("they", "them", "where they were") : (who, "it", "where it was");
+        return await Step(undoDestination) is { } kept
             ? new BatchTransferOutcome(false,
-                $"They reached {destination} but could not leave where they were ({stuck}), and {destination} could not give " +
-                $"them back ({undo}). Nothing is lost: {Count(count)} are now in both places.", Duplicated: true)
-            : new BatchTransferOutcome(false, $"Nothing was sent: they could not leave where they were ({stuck}), so {destination} gave them back.");
+                $"Nothing is lost: {(who is null ? $"{Count(count)} are" : $"{who} is")} now in both places. {(who is null ? "They" : "It")} reached {destination} but couldn't leave {itself}. " +
+                $"{Sentence(stuck)} {Sentence($"{destination} couldn't give {it} back")} {Sentence(kept)}", Duplicated: true)
+            : new BatchTransferOutcome(false, $"Nothing was sent: {subject} couldn't leave {itself}, so {destination} gave {it} back. {Sentence(stuck)}");
     }
 
     /// <summary>Save → Bank: the Bank takes the batch in one index write before
@@ -110,19 +112,19 @@ public static class BankTransfers
 
     /// <summary>Bank → save: <paramref name="writeSave"/> places the batch in one save write, then
     /// the entries leave the Bank in one index write; <paramref name="undoSave"/> empties the slots
-    /// the batch took if the Bank cannot let go.</summary>
+    /// the batch took if the Bank cannot let go. A <paramref name="copy"/> leaves the Bank as it is.</summary>
     public static Task<BatchTransferOutcome> WithdrawAsync(
         IBankService bank, IReadOnlyList<Guid> ids, string destination,
-        Func<Task<string?>> writeSave, Func<Task<string?>> undoSave)
+        Func<Task<string?>> writeSave, Func<Task<string?>> undoSave, string? who = null, bool copy = false)
     {
         ArgumentNullException.ThrowIfNull(bank);
         return MoveAsync(ids.Count, destination, writeSave,
-            () =>
+            copy ? null : () =>
             {
                 bank.RemoveMany(ids);
                 return Task.FromResult<string?>(null);
             },
-            undoSave);
+            undoSave, who);
     }
 
     private static async Task<string?> Step(Func<Task<string?>> step)
@@ -131,5 +133,13 @@ public static class BankTransfers
         catch (Exception error) { return error.Message; }
     }
 
-    private static string Count(int n) => n == 1 ? "1 Pokémon" : $"{n} Pokémon";
+    /// <summary>A reason as a sentence of its own, however it was given.</summary>
+    private static string Sentence(string reason)
+    {
+        reason = reason.Trim();
+        if (reason.Length == 0) return "";
+        return $"{char.ToUpperInvariant(reason[0])}{reason[1..]}{(reason[^1] is '.' or '!' or '?' ? "" : ".")}";
+    }
+
+    private static string Count(int n) => Words.Count(n, "Pokémon");
 }

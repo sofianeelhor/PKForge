@@ -1,89 +1,139 @@
+using System.Diagnostics;
+using Android.Content;
 using Android.Media;
+using PKForge.App.Services;
 using PKForge.Domain;
 
 namespace PKForge.App.Platforms.Android;
 
 /// <summary>
-/// MediaPlayer-based background music: one platform player, gapless-enough track
-/// advancement on completion, persisted library + order + autostart + each place's music in
-/// Preferences. Tracks live as SAF document ids (read via ContentResolver), never copied.
-/// Moving to a place with other music fades one out and the other in; coming back to a
-/// place picks its music up where it was left.
+/// The background music, on the main thread. Each place's music sits on a deck of its own that is
+/// kept, paused, while the player is elsewhere: coming back goes on from where it was left. Nothing
+/// is ever cut: a deck that leaves fades out by itself while the next one comes in. PKForge's tracks
+/// are <see cref="LoopVoice"/>s, the player's files (SAF documents, never copied) <see cref="FileVoice"/>s.
 /// </summary>
 public sealed class MusicPlayer : IMusicPlayer, IDisposable
 {
-    private const int FadeSteps = 12, FadeStepMs = 50;
+    private const int LeaveMs = 1200, PauseMs = 700, AwayMs = 450, ComeBackMs = 600, DuckMs = 250, SkipMs = 500;
+    /// <summary>The next place's music waits for the old one to be mostly gone.</summary>
+    private const int BreathMs = 800;
+    private const float SteppedBack = 0.25f;
 
-    private MediaPlayer? _player;
+    /// <summary>A track and how loud it is, 0 to 1 before the player's own volume.</summary>
+    private sealed class Deck(MusicTrack track, string key, IMusicVoice voice)
+    {
+        public MusicTrack Track { get; } = track;
+        /// <summary>The playlist it belongs to.</summary>
+        public string Key { get; } = key;
+        public IMusicVoice Voice { get; } = voice;
+        public float Level { get; set; }
+        public bool Started { get; set; }
+        public bool Gone { get; set; }
+        /// <summary>Runs from its first note: a track that breaks at once is not one that broke after a while.</summary>
+        public Stopwatch Age { get; init; } = new();
+        /// <summary>When it was last left, to let the oldest go.</summary>
+        public long Left { get; set; }
+        /// <summary>Steps with every fade: an older one sees it is no longer wanted.</summary>
+        public int Turn { get; set; }
+    }
+
+    private readonly Context _context = global::Android.App.Application.Context;
     private readonly List<MusicTrack> _library = [];
     private readonly Random _rng = new();
-    private readonly Dictionary<string, (int Index, int Position)> _resume = new();
-    private int? _index;
-    private bool _on;
-    private int _fade, _failures;
+    private readonly Dictionary<string, Deck> _kept = [];
+    private readonly HashSet<Deck> _leaving = [];
+    private readonly AudioManager? _audio;
+    private readonly AudioFocusRequestClass? _focus;
+    private Deck? _deck;
     private MusicPlace _place = MusicPlace.Menus;
-    // What the place plays (null: silence), and what the platform player is actually playing
-    // from: they differ while one fades into the other.
-    private int[]? _playlist;
-    private int[]? _playerList;
+    private MusicTrack[]? _playlist;
+    private bool _on, _started, _away, _taken;
+    private int _coming, _failures;
+    private float _duck = 1;
+    private int _duckTurn;
+    private bool _steppedBack, _ducked;
+
+    public MusicPlayer()
+    {
+        foreach (var entry in Preferences.Default.Get("music_library", "").Split('\n', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var parts = entry.Split('\u0001');
+            if (parts.Length == 2) _library.Add(new MusicTrack(parts[0], parts[1]));
+        }
+        KeepWhatWasPlayed();
+        _audio = _context.GetSystemService(Context.AudioService) as AudioManager;
+        if (!OperatingSystem.IsAndroidVersionAtLeast(26)) return;
+        _focus = new AudioFocusRequestClass.Builder(AudioFocus.Gain)
+            .SetAudioAttributes(new AudioAttributes.Builder()
+                .SetUsage(AudioUsageKind.Media)!
+                .SetContentType(AudioContentType.Music)!
+                .Build()!)!
+            .SetWillPauseWhenDucked(false)!
+            .SetAcceptsDelayedFocusGain(true)!
+            .SetOnAudioFocusChangeListener(new FocusListener(OnFocus))!
+            .Build();
+    }
+
+    // The first start with PKForge's own music: a player who has a library keeps hearing it.
+    private void KeepWhatWasPlayed()
+    {
+        // Under the places' prefix: like them it describes this device, and is never imported.
+        const string known = "music_place_migrated";
+        if (Preferences.Default.Get(known, false)) return;
+        Preferences.Default.Set(known, true);
+        if (_library.Count == 0) return;
+        foreach (var place in Enum.GetValues<MusicPlace>())
+            Preferences.Default.Set(SourceKey(place), MusicPlaces.KeepOwn(place, SourceFor(place), _library).Serialize());
+        if (!Preferences.Default.ContainsKey("music_autostart")) Autostart = false;
+        if (!Preferences.Default.ContainsKey("music_volume")) Preferences.Default.Set("music_volume", 100);
+    }
+
+    // ── What is asked ──────────────────────────────────────────────────────
 
     public IReadOnlyList<MusicTrack> Library => _library;
-    public bool IsPlaying => _player?.IsPlaying == true;
-    public bool IsOn => _on;
-    public int? CurrentIndex => _index;
+    public bool IsPlaying => Heard && _deck is { Started: true };
+    public bool IsOn => _on && !_taken;
+    public bool IsSilent => _playlist is null;
+    public bool CanSkip => _playlist is { Length: > 1 };
+    public MusicTrack? Current => _deck?.Track;
     public MusicPlace Place => _place;
+
+    /// <summary>Set when playback fails; the menu shows it, so a failure is never silent.</summary>
+    public string? LastError { get; private set; }
+
     public MusicOrder Order
     {
-        get => Enum.Parse<MusicOrder>(Preferences.Default.Get("music_order", nameof(MusicOrder.InOrder)));
-        set => Preferences.Default.Set("music_order", value.ToString());
+        get => Enum.TryParse<MusicOrder>(Preferences.Default.Get("music_order", ""), out var order) ? order : MusicOrder.InOrder;
+        private set => Preferences.Default.Set("music_order", value.ToString());
     }
+
+    public void SetOrder(MusicOrder order) => Order = order;
+
     public bool Autostart
     {
-        get => Preferences.Default.Get("music_autostart", false);
-        set => Preferences.Default.Set("music_autostart", value);
+        get => Preferences.Default.Get("music_autostart", true);
+        private set => Preferences.Default.Set("music_autostart", value);
     }
+
+    public void SetAutostart(bool on) => Autostart = on;
 
     public int Volume => MusicPlaces.ClampVolume(Preferences.Default.Get("music_volume", MusicPlaces.DefaultVolume));
 
     public void SetVolume(int volume)
     {
         Preferences.Default.Set("music_volume", MusicPlaces.ClampVolume(volume));
-        // Heard at once; a fade in progress picks the new gain up on its next step.
-        if (_player is { } player) Apply(player, _level);
+        ApplyAll();
     }
 
-    private const float SteppedBack = 0.25f;
-    private float _level = 1;
-    private bool _steppedBack;
+    public MusicSource SourceFor(MusicPlace place) => MusicSource.Parse(Preferences.Default.Get(SourceKey(place), ""));
 
-    /// <summary>Lowers the music under a short sound (an achievement), then brings it back.</summary>
-    public void StepBack(bool on)
+    public void SetSource(MusicPlace place, MusicSource source)
     {
-        if (_steppedBack == on) return;
-        _steppedBack = on;
-        if (_player is { } player) Apply(player, _level);
+        Preferences.Default.Set(SourceKey(place), source.Serialize());
+        EnterPlace(_place);
     }
 
-    // Fades work in 0..1 and the user's volume scales them.
-    private void Apply(MediaPlayer player, float level)
-    {
-        _level = level;
-        var gain = level * MusicPlaces.Gain(Volume) * (_steppedBack ? SteppedBack : 1);
-        player.SetVolume(gain, gain);
-    }
-
-    private bool Shuffling => MusicPlaces.Shuffles(_place, SourceFor, Order);
-
-    public MusicPlayer()
-    {
-        var saved = Preferences.Default.Get("music_library", "");
-        if (saved.Length > 0)
-            foreach (var entry in saved.Split('\n', StringSplitOptions.RemoveEmptyEntries))
-            {
-                var parts = entry.Split('\u0001');
-                if (parts.Length == 2) _library.Add(new MusicTrack(parts[0], parts[1]));
-            }
-    }
+    private static string SourceKey(MusicPlace place) => $"music_place_{place}";
 
     public int Add(IReadOnlyList<PickedDocument> documents)
     {
@@ -94,213 +144,411 @@ public sealed class MusicPlayer : IMusicPlayer, IDisposable
             _library.Add(new MusicTrack(document.DocumentId, document.DisplayName));
             added++;
         }
-        Persist();
-        // Indices moved under the playlists: work them out again.
-        _resume.Clear();
-        _playlist = Playlist();
-        if (_playerList is not null) _playerList = _playlist;
+        if (added > 0) LibraryChanged();
         return added;
-    }
-
-    public void Remove(int index)
-    {
-        if ((uint)index >= _library.Count) return;
-        if (_index == index) { StopInternal(); _index = null; }
-        else if (_index > index) _index--;
-        _library.RemoveAt(index);
-        Persist();
-        _resume.Clear();
-        _playlist = Playlist();
-        if (_playerList is not null) _playerList = _playlist;
     }
 
     public void Clear()
     {
-        StopInternal();
+        // Places that played the library go back to PKForge's music, and so do those that followed them.
+        var menusPlayedIt = SourceFor(MusicPlace.Menus).Kind is MusicSourceKind.AllTracks or MusicSourceKind.Shuffle;
+        foreach (var place in Enum.GetValues<MusicPlace>())
+            if (SourceFor(place).Kind is var kind && (kind is MusicSourceKind.AllTracks or MusicSourceKind.Shuffle || kind == MusicSourceKind.Menus && menusPlayedIt))
+                Preferences.Default.Set(SourceKey(place), "");
         _library.Clear();
-        _index = null;
-        _resume.Clear();
-        _playlist = null;
-        Persist();
+        LibraryChanged();
+    }
+
+    // What plays goes on when it is still in its place's list, which may have grown around it.
+    private void LibraryChanged()
+    {
+        Preferences.Default.Set("music_library", string.Join("\n", _library.Select(t => $"{t.DocumentId}\u0001{t.Title}")));
+        foreach (var kept in _kept.Values) End(kept);
+        _kept.Clear();
+        _playlist = Playlist();
+        if (_deck is { } deck && _playlist?.Contains(deck.Track) == true && deck.Key != Key(_playlist))
+        {
+            // Alone it went round for ever; in a longer list it makes way for the next.
+            if (PkforgeMusic.Find(deck.Track.DocumentId) is null) _deck = Rename(deck, Key(_playlist));
+        }
+        Follow();
+    }
+
+    private Deck Rename(Deck deck, string key)
+    {
+        var renamed = new Deck(deck.Track, key, deck.Voice) { Level = deck.Level, Started = deck.Started, Turn = deck.Turn, Age = deck.Age };
+        deck.Gone = true;
+        deck.Turn++;
+        Wire(renamed);
+        if (renamed.Started && Heard) _ = FadeAsync(renamed, 1, ComeBackMs);
+        return renamed;
     }
 
     public void Play()
     {
         _on = true;
+        Take();
         _playlist = Playlist();
-        // A silent place stays silent; the music comes back where there is some.
-        if (_playlist is null) return;
-        _fade++;
-        if (_player is not null && _index is not null && _playerList is not null && SameList(_playerList, _playlist))
-        {
-            Apply(_player, 1);
-            _player.Start();
-            return;
-        }
-        Start(_playlist, fadeIn: false);
+        Follow();
     }
 
     public void Pause()
     {
         _on = false;
-        _fade++;
-        _player?.Pause();
+        Settle(PauseMs);
+        GiveBack();
     }
 
     public void Skip()
     {
-        var list = _playlist ?? Playlist();
-        if (list is null) return;
-        _fade++;
-        var at = _index is { } index ? Array.IndexOf(list, index) : -1;
-        var next = Shuffling && list.Length > 1
-            ? list.Where(i => i != _index).ElementAt(_rng.Next(list.Length - (at >= 0 ? 1 : 0)))
-            : list[(at + 1) % list.Length];
+        _playlist ??= Playlist();
+        if (_playlist is null) return;
         _on = true;
-        _playerList = list;
-        PlayIndex(next, 0, 1);
-    }
-
-    public void SetOrder(MusicOrder order) => Order = order;
-
-    public void SetAutostart(bool on) => Autostart = on;
-
-    public MusicSource SourceFor(MusicPlace place) => MusicSource.Parse(Preferences.Default.Get(SourceKey(place), ""));
-
-    public void SetSource(MusicPlace place, MusicSource source)
-    {
-        Preferences.Default.Set(SourceKey(place), source.Serialize());
-        EnterPlace(_place);
+        Take();
+        Next(SkipMs);
     }
 
     public void EnterPlace(MusicPlace place)
     {
         _place = place;
-        var list = Playlist();
-        if (_playlist is not null && list is not null && SameList(_playlist, list)) return;
-        _playlist = list;
-        if (!_on) return;
-        _ = CrossfadeAsync(list);
+        _playlist = Playlist();
+        Follow();
     }
 
-    /// <summary>Starts playback at app launch when the user asked for it.</summary>
-    public void MaybeAutostart()
+    /// <summary>The music starts with the app, once, unless the player turned that off or is listening to something else.</summary>
+    public async void MaybeAutostart()
     {
-        if (Autostart && _library.Count > 0) Play();
+        if (_started) return;
+        _started = true;
+        if (!Autostart) return;
+        // The launcher's own sounds may still be fading as the app comes up.
+        for (var tries = 0; _audio?.IsMusicActive == true; tries++)
+        {
+            if (tries == 8) return;
+            await Task.Delay(500);
+            if (_on) return;
+        }
+        Play();
     }
 
-    private bool _pausedInBackground;
-
-    /// <summary>The app left the screen (Home, another app): music stops with it.</summary>
+    /// <summary>The app left the screen (or the easter egg took it): the music fades out with it.</summary>
     public void PauseForBackground()
     {
-        if (_player?.IsPlaying != true) return;
-        _player.Pause();
-        _pausedInBackground = true;
+        if (_away) return;
+        _away = true;
+        Settle(AwayMs);
     }
 
-    /// <summary>The app is back: music paused by <see cref="PauseForBackground"/> carries on.</summary>
+    /// <summary>The app is back: the music goes on.</summary>
     public void ResumeFromBackground()
     {
-        if (!_pausedInBackground) return;
-        _pausedInBackground = false;
-        _player?.Start();
+        if (!_away) return;
+        _away = false;
+        // Another app took the sound meanwhile and still has it: it keeps it.
+        if (_taken && _audio?.IsMusicActive != true) Take();
+        Follow();
     }
 
-    /// <summary>Set when playback fails; the UI shows it so failures are never silent.</summary>
-    public string? LastError { get; private set; }
-
-    private int[]? Playlist() => MusicPlaces.Playlist(_place, SourceFor, _library);
-
-    private static string SourceKey(MusicPlace place) => $"music_place_{place}";
-
-    private static bool SameList(int[] a, int[] b) => a.AsSpan().SequenceEqual(b);
-
-    private static string Key(int[] list) => string.Join(",", list);
-
-    // The old music fades out, its spot is kept, and the new one fades in from where it was left.
-    private async Task CrossfadeAsync(int[]? list)
+    /// <summary>Lowers the music under a short sound (an achievement), then brings it back.</summary>
+    public void StepBack(bool on)
     {
-        var fade = ++_fade;
-        if (_player is { } old && _playerList is not null && _index is { } index)
+        if (_steppedBack == on) return;
+        _steppedBack = on;
+        _ = DuckAsync();
+    }
+
+    public void Dispose()
+    {
+        foreach (var deck in _kept.Values.Concat(_leaving).ToArray()) End(deck);
+        _kept.Clear();
+        if (_deck is { } current) End(current);
+        _deck = null;
+        GiveBack();
+    }
+
+    // ── What plays ─────────────────────────────────────────────────────────
+
+    private MusicTrack[]? Playlist() => MusicPlaces.Playlist(_place, SourceFor, _library);
+    private bool Shuffling => MusicPlaces.Shuffles(_place, SourceFor, Order, _library);
+    private static string Key(MusicTrack[] list) => string.Join('\n', list.Select(t => t.DocumentId));
+    /// <summary>Whether the music may be heard at all now.</summary>
+    private bool Heard => _on && !_away && !_taken;
+
+    /// <summary>Puts on the place's music, if it is not already.</summary>
+    private void Follow()
+    {
+        var key = _playlist is { } list ? Key(list) : null;
+        if (_deck is { } same && same.Key == key) { Settle(ComeBackMs); return; }
+        var turn = ++_coming;
+        foreach (var ringing in _leaving.ToArray()) _ = LeaveAsync(ringing, LeaveMs, end: true);
+        if (_deck is { } old)
         {
-            if (!_pausedInBackground) _resume[Key(_playerList)] = (index, old.CurrentPosition);
-            if (old.IsPlaying)
-                for (var step = FadeSteps - 1; step >= 0; step--)
-                {
-                    Apply(old, (float)step / FadeSteps);
-                    await Task.Delay(FadeStepMs);
-                    if (fade != _fade || _player != old) return;
-                }
+            _deck = null;
+            // Kept where it is for the way back; one that never started has nothing to keep.
+            if (old.Started) { Keep(old); _ = LeaveAsync(old, LeaveMs, end: false); }
+            else End(old);
         }
-        StopInternal();
-        _playerList = null;
-        if (list is null || !_on) return;
-        Start(list, fadeIn: true);
-        if (_player is not { } player) return;
-        for (var step = 1; step <= FadeSteps; step++)
+        // Whatever still fades out is waited for, but not the one that comes back.
+        var sounding = _kept.Values.Concat(_leaving).Any(deck => deck.Level > 0.05f && deck.Key != key);
+        if (_playlist is null || !Heard) return;
+        if (sounding) _ = AfterAsync();
+        else PutOn();
+
+        async Task AfterAsync()
         {
-            await Task.Delay(FadeStepMs);
-            if (fade != _fade || _player != player) return;
-            Apply(player, (float)step / FadeSteps);
+            await Task.Delay(BreathMs);
+            if (turn == _coming) PutOn();
         }
     }
 
-    private void Start(int[] list, bool fadeIn)
+    private const int KeptAtMost = 4;
+
+    private void Keep(Deck deck)
     {
-        _playerList = list;
-        var (index, position) = _resume.TryGetValue(Key(list), out var spot) && list.Contains(spot.Index)
-            ? spot
-            : (Shuffling ? list[_rng.Next(list.Length)] : list[0], 0);
-        PlayIndex(index, position, fadeIn ? 0 : 1);
+        if (_kept.TryGetValue(deck.Key, out var before) && before != deck) End(before);
+        _kept[deck.Key] = deck;
+        deck.Left = Stopwatch.GetTimestamp();
+        // Each holds a player of the system's: the places left longest ago start over.
+        while (_kept.Count > KeptAtMost && _kept.Values.Where(d => d.Level <= 0.05f).MinBy(d => d.Left) is { } oldest)
+        {
+            _kept.Remove(oldest.Key);
+            End(oldest);
+        }
     }
 
-    private void PlayIndex(int index, int position, float volume)
+    /// <summary>Another deck of the same playlist may have taken its place.</summary>
+    private void Unkeep(Deck deck)
     {
-        StopInternal();
-        _index = index;
-        var track = _library[index];
-        LastError = null;
-        try
+        if (_kept.TryGetValue(deck.Key, out var kept) && kept == deck) _kept.Remove(deck.Key);
+    }
+
+    private void PutOn()
+    {
+        if (_playlist is not { } list || _deck is not null || !Heard) return;
+        if (_kept.Remove(Key(list), out var kept) && !kept.Gone) _deck = kept;
+        else if (!Open(Shuffling ? list[_rng.Next(list.Length)] : list[0], list)) return;
+        Settle(ComeBackMs);
+    }
+
+    /// <summary>Makes a deck of a track; one that cannot be read gives way to the next.</summary>
+    private bool Open(MusicTrack track, MusicTrack[] list)
+    {
+        for (; ; track = After(track, list))
+            try
+            {
+                IMusicVoice voice = PkforgeMusic.Find(track.DocumentId) is { } loop
+                    ? new LoopVoice(_context, loop, repeats: list.Length == 1)
+                    : new FileVoice(_context, track.DocumentId);
+                _deck = new Deck(track, Key(list), voice);
+                Wire(_deck);
+                LastError = null;
+                return true;
+            }
+            catch (Exception error) when (error is Java.Lang.Exception or IOException or InvalidOperationException or UnauthorizedAccessException)
+            {
+                LastError = $"{track.Title}: {error.Message}";
+                AppLog.Warn("music", LastError);
+                if (++_failures >= list.Length) { _failures = 0; return false; }
+            }
+    }
+
+    private void Wire(Deck deck)
+    {
+        deck.Voice.Due += () =>
         {
-            var context = global::Android.App.Application.Context ?? throw new InvalidOperationException("No app context.");
-            _player = new MediaPlayer();
-            var attrs = new AudioAttributes.Builder()
-                .SetUsage(AudioUsageKind.Media)!
-                .SetContentType(AudioContentType.Music)!
-                .Build()!;
-            _player.SetAudioAttributes(attrs);
-            _player.SetDataSource(context, global::Android.Net.Uri.Parse(track.DocumentId)!);
-            _player.Prepare();
-            if (position > 0) _player.SeekTo(position);
-            Apply(_player, volume);
-            // Hidden by another app or the Bad Apple egg: it starts when they give the screen back.
-            if (!_pausedInBackground) _player.Start();
+            if (deck != _deck) return;
             _failures = 0;
-            _player.Completion += (_, _) => Skip();
-        }
-        catch (Exception error)
+            Next(0);
+        };
+        deck.Voice.Over += broke =>
         {
-            LastError = error.Message;
-            // A player that never opened its track cannot be stopped or started again: let it go,
-            // so Play tries afresh instead of poking a dead one.
-            _player?.Release();
-            _player = null;
-            // Unplayable track: skip forward instead of dying.
-            if (_playerList is { Length: > 1 } list && ++_failures < list.Length) Skip();
+            if (deck.Gone) return;
+            End(deck);
+            Unkeep(deck);
+            if (deck != _deck) return;
+            _deck = null;
+            if (_playlist is not { } list) return;
+            if (broke is not null)
+            {
+                LastError = $"{deck.Track.Title}: {broke}";
+                if (deck.Age.Elapsed.TotalSeconds > 5) _failures = 0;
+                // One track that broke is not tried over and over; the others are, once round.
+                if (list.Length < 2 || ++_failures >= list.Length) { _failures = 0; return; }
+            }
+            // It ended here, or its turn to hand over came while the player was elsewhere.
+            if (Open(After(deck.Track, list), list)) Settle(0);
+        };
+    }
+
+    private MusicTrack After(MusicTrack? track, MusicTrack[] list)
+    {
+        if (!Shuffling || list.Length < 2) return list[(Array.IndexOf(list, track) + 1) % list.Length];
+        var others = list.Where(t => t != track).ToArray();
+        return others[_rng.Next(others.Length)];
+    }
+
+    /// <summary>The next track of the list. The old one fades out, or rings out when it ended by itself (0).</summary>
+    private void Next(int fadeMs)
+    {
+        if (_playlist is not { } list) return;
+        _coming++;
+        var old = _deck;
+        _deck = null;
+        if (old is not null)
+        {
+            _leaving.Add(old);
+            if (fadeMs > 0) _ = LeaveAsync(old, fadeMs, end: true);
+        }
+        if (Open(After(old?.Track, list), list)) Settle(0);
+    }
+
+    // ── Fades ──────────────────────────────────────────────────────────────
+
+    /// <summary>Makes the deck do what should be heard now: come in, or fade out and wait.</summary>
+    private void Settle(int ms)
+    {
+        if (Heard)
+        {
+            if (_deck is null) { if (_playlist is not null) PutOn(); return; }
+            var deck = _deck;
+            if (!deck.Started)
+            {
+                // A track that starts has its own beginning: only one that comes back fades in.
+                deck.Started = true;
+                deck.Age.Start();
+                deck.Level = 1;
+                deck.Turn++;
+                Apply(deck);
+            }
+            else if (deck.Level < 1) _ = FadeAsync(deck, 1, ms);
+            else deck.Turn++; // a fade out that had only just begun is off
+            Try(deck, voice => voice.Start());
+            return;
+        }
+        _coming++;
+        ms = Math.Max(ms, AwayMs); // never a cut, even when the next track was due right now
+        foreach (var ringing in _leaving.ToArray()) _ = LeaveAsync(ringing, ms, end: true);
+        foreach (var kept in _kept.Values) if (kept.Level > 0) _ = LeaveAsync(kept, ms, end: false);
+        if (_deck is { Started: true } playing) _ = LeaveAsync(playing, ms, end: false);
+    }
+
+    /// <summary>Fades a deck out, then ends it or leaves it paused where it is.</summary>
+    private async Task LeaveAsync(Deck deck, int ms, bool end)
+    {
+        if (end) _leaving.Add(deck);
+        if (!await FadeAsync(deck, 0, ms)) return;
+        if (end) End(deck);
+        else Try(deck, voice => voice.Pause());
+    }
+
+    /// <summary>Moves a deck's level by the clock; false when another fade took over.</summary>
+    private async Task<bool> FadeAsync(Deck deck, float to, int ms)
+    {
+        var turn = ++deck.Turn;
+        var from = deck.Level;
+        var clock = Stopwatch.StartNew();
+        while (!deck.Gone)
+        {
+            var along = ms <= 0 ? 1 : Math.Min(1, clock.ElapsedMilliseconds / (float)ms);
+            deck.Level = from + (to - from) * along;
+            Apply(deck);
+            if (along >= 1) return true;
+            await Task.Delay(20);
+            if (turn != deck.Turn) return false;
+        }
+        return false;
+    }
+
+    private async Task DuckAsync()
+    {
+        var turn = ++_duckTurn;
+        var (from, to) = (_duck, _steppedBack || _ducked ? SteppedBack : 1);
+        var clock = Stopwatch.StartNew();
+        while (_duck != to)
+        {
+            _duck = from + (to - from) * Math.Min(1, clock.ElapsedMilliseconds / (float)DuckMs);
+            ApplyAll();
+            await Task.Delay(20);
+            if (turn != _duckTurn) return;
         }
     }
 
-    private void StopInternal()
+    private void ApplyAll()
     {
-        if (_player is null) return;
-        _player.Stop();
-        _player.Release();
-        _player = null;
+        if (_deck is { } deck) Apply(deck);
+        foreach (var other in _leaving.Concat(_kept.Values)) if (other.Level > 0) Apply(other);
     }
 
-    private void Persist() =>
-        Preferences.Default.Set("music_library", string.Join("\n", _library.Select(t => $"{t.DocumentId}\u0001{t.Title}")));
+    // Squared, a fade is even to the ear: a straight one stays loud and then drops.
+    private void Apply(Deck deck)
+    {
+        var level = deck.Level * deck.Level * MusicPlaces.Gain(Volume) * _duck;
+        Try(deck, voice => voice.SetVolume(level));
+    }
 
-    public void Dispose() => StopInternal();
+    /// <summary>A platform player that is no longer in a state to answer is let go, never a crash.</summary>
+    private bool Try(Deck deck, Action<IMusicVoice> act)
+    {
+        if (deck.Gone) return false;
+        try { act(deck.Voice); return true; }
+        catch (Java.Lang.IllegalStateException error)
+        {
+            LastError = $"{deck.Track.Title}: {error.Message}";
+            End(deck);
+            Unkeep(deck);
+            if (deck == _deck) _deck = null;
+            return false;
+        }
+    }
+
+    private void End(Deck deck)
+    {
+        _leaving.Remove(deck);
+        if (deck.Gone) return;
+        deck.Gone = true;
+        deck.Turn++;
+        deck.Voice.Dispose();
+    }
+
+    // ── The other apps ─────────────────────────────────────────────────────
+
+    private void Take()
+    {
+        // Refused during a call: the music waits, and Android says when it is over.
+        _taken = OperatingSystem.IsAndroidVersionAtLeast(26) && _audio is not null && _focus is not null
+            && _audio.RequestAudioFocus(_focus) != AudioFocusRequest.Granted;
+        if (_taken) return;
+        _ducked = false;
+        _ = DuckAsync();
+    }
+
+    private void GiveBack()
+    {
+        if (OperatingSystem.IsAndroidVersionAtLeast(26) && _audio is not null && _focus is not null) _audio.AbandonAudioFocusRequest(_focus);
+    }
+
+    private void OnFocus(AudioFocus change)
+    {
+        switch (change)
+        {
+            case AudioFocus.Gain:
+                (_taken, _ducked) = (false, false);
+                _ = DuckAsync();
+                Follow();
+                break;
+            case AudioFocus.LossTransientCanDuck:
+                _ducked = true;
+                _ = DuckAsync();
+                break;
+            case AudioFocus.Loss or AudioFocus.LossTransient:
+                _taken = true;
+                Settle(PauseMs);
+                break;
+        }
+    }
+
+    private sealed class FocusListener(Action<AudioFocus> changed) : Java.Lang.Object, AudioManager.IOnAudioFocusChangeListener
+    {
+        public void OnAudioFocusChange(AudioFocus focusChange) => MainThread.BeginInvokeOnMainThread(() => changed(focusChange));
+    }
 }

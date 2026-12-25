@@ -56,10 +56,10 @@ public static class WidgetMenuPaint
         var width = MathF.Min(1720f, DesignWidth - 48f);
         var panelHeight = MathF.Min(height - 40f, 1000f);
         var panel = SKRect.Create((DesignWidth - width) / 2f, MathF.Max(20f, (height - panelHeight) / 2f), width, panelHeight);
-        using (var fill = new SKPaint { Color = T.PanelFill, IsAntialias = true }) c.DrawRoundRect(panel, 26f, 26f, fill);
+        using (var fill = new SKPaint { Color = T.PanelFill, IsAntialias = true }) c.DrawRoundRectPx(panel, 26f, 26f, fill);
         TrainerCardPaint.Stripes(c, SKRect.Inflate(panel, -10f, -10f));
         using (var rim = new SKPaint { Color = T.Rim, IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = 4f })
-            c.DrawRoundRect(SKRect.Inflate(panel, -2f, -2f), 26f, 26f, rim);
+            c.DrawRoundRectPx(SKRect.Inflate(panel, -2f, -2f), 26f, 26f, rim);
 
         var banner = new SKRect(panel.Left + 12f, panel.Top + 12f, panel.Left + MathF.Min(900f, width - 90f), panel.Top + BannerHeight);
         using (var path = Tab(banner, 16f, 34f))
@@ -84,9 +84,9 @@ public static class WidgetMenuPaint
 
         var row = scene.Rows.Count == 0 ? null : scene.Rows[Math.Clamp(scene.Row, 0, scene.Rows.Count - 1)];
         var verb = row is null ? "Choose" : row.Action ? row.Label : "Change";
-        var act = PadMenuPaint.Key(c, "A", verb, foot.Left, foot.MidY, small, body);
-        var back = PadMenuPaint.Key(c, "B", "Back", act.Right + 40f, foot.MidY, small, body);
-        PadMenuPaint.Key(c, "L/R", "Widget", back.Right + 40f, foot.MidY, small, body);
+        var act = PadMenuPaint.Key(c, "A", verb, foot.Left, foot.MidY, body);
+        var back = PadMenuPaint.Key(c, "B", "Back", act.Right + 40f, foot.MidY, body);
+        PadMenuPaint.Key(c, "LR", "Widget", back.Right + 40f, foot.MidY, body);
 
         c.Restore();
         SKRect Up(SKRect r) => new(r.Left * unit, r.Top * unit, r.Right * unit, r.Bottom * unit);
@@ -111,7 +111,7 @@ public static class WidgetMenuPaint
             for (var i = 1; i < n; i++)
             {
                 var x = left + i * step;
-                c.DrawLine(x + slant, top, x, bottom, edge);
+                c.DrawLinePx(x + slant, top, x, bottom, edge);
             }
         var ax = left + scene.Tab * step;
         using (var lit = Parallelogram(new SKRect(ax - 6f, top - 6f, ax + step + slant + 2f, bottom + 2f), slant))
@@ -144,7 +144,7 @@ public static class WidgetMenuPaint
             dest = new SKRect(MathF.Round(dest.Left), MathF.Round(dest.Top), MathF.Round(dest.Right), MathF.Round(dest.Bottom));
             c.DrawImage(preview, dest, new SKSamplingOptions(SKFilterMode.Nearest, SKMipmapMode.None));
             using var frame = new SKPaint { Color = Pksm.Ink, IsAntialias = false, Style = SKPaintStyle.Stroke, StrokeWidth = 3f };
-            c.DrawRect(SKRect.Inflate(dest, 1.5f, 1.5f), frame);
+            c.DrawRectPx(SKRect.Inflate(dest, 1.5f, 1.5f), frame);
         }
         var y = r.Bottom - textHeight;
         Text(c, scene.Caption, r.Left + 30f, y + 20f, body, T.Value, r.Width - 60f);
@@ -169,7 +169,7 @@ public static class WidgetMenuPaint
             var focused = i == scene.Row;
             if (focused) Chip(c, band, focused: true);
             else
-                using (var fill = new SKPaint { Color = EditorPaint.RowBand(false), IsAntialias = true }) c.DrawRoundRect(band, 10f, 10f, fill);
+                using (var fill = new SKPaint { Color = EditorPaint.RowBand(false), IsAntialias = true }) c.DrawRoundRectPx(band, 10f, 10f, fill);
             var ink = focused ? T.ChipInk : T.Value;
             var valueWidth = row.Value.Length == 0 ? 0f : MathF.Min(body.MeasureFallback(row.Value), band.Width * 0.5f);
             Text(c, row.Label, band.Left + 34f, band.MidY, label, ink, band.Width - valueWidth - 90f);

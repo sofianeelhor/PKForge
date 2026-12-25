@@ -1,3 +1,4 @@
+using PKForge.Domain;
 using SkiaSharp;
 using SkiaSharp.Views.Maui;
 
@@ -24,11 +25,16 @@ internal sealed class TouchScroller
     private readonly Func<SKRect> _track;
     private readonly float _slop;
     private readonly float _grabWidth;
+    private readonly Func<SKPoint, bool>? _dragArea;
 
     private SKPoint _start;
     private float _startOffset;
     private float _grab;
     private bool _dragging;
+    private bool _pressing; // a press that has not moved, held nor stopped anything
+    private bool _scrolls; // the press started where a drag scrolls
+    private bool _stopped; // this press stopped a list still moving: its release is not a tap
+    private long? _finger; // the finger followed; another one beside it is ignored
     private readonly List<(long Ms, float Y)> _trail = [];
     private Services.VsyncLoop? _fling;
     private IDispatcherTimer? _fade;
@@ -38,8 +44,10 @@ internal sealed class TouchScroller
     /// <param name="track">The scrollbar's track, where the thumb runs.</param>
     /// <param name="slop">How far a finger moves before a press becomes a drag.</param>
     /// <param name="grabWidth">How far left of the track a press still grabs the thumb.</param>
+    /// <param name="dragArea">Where a press may start a drag, when the canvas holds more than the list. A finger
+    /// that slides from elsewhere scrolls nothing, and is no tap either.</param>
     public TouchScroller(IDispatcher dispatcher, Func<float> offset, Action<float> scrollTo, Func<float> max,
-        Func<float> viewport, Func<SKRect> track, float slop, float grabWidth)
+        Func<float> viewport, Func<SKRect> track, float slop, float grabWidth, Func<SKPoint, bool>? dragArea = null)
     {
         _dispatcher = dispatcher;
         _offset = offset;
@@ -49,6 +57,7 @@ internal sealed class TouchScroller
         _track = track;
         _slop = slop;
         _grabWidth = grabWidth;
+        _dragArea = dragArea;
     }
 
     /// <summary>True while the thumb is held: the caller draws it wider.</summary>
@@ -64,6 +73,14 @@ internal sealed class TouchScroller
             return idle <= ShowMs ? 1 : Math.Clamp(1 - (idle - ShowMs) / (float)FadeMs, 0, 1);
         }
     }
+
+    /// <summary>The point pressed right now, while lifting there would be a tap: what to paint as pressed.
+    /// Repaint on each press, move and release to follow it.</summary>
+    public SKPoint? Pressed => _pressing ? _start : null;
+
+    /// <summary>Where a list that shows whole rows would come to rest: true when that is where it stands already.
+    /// It stops there, or it would look still long before a tap counts again.</summary>
+    public Func<float, bool>? Rests { get; init; }
 
     // A touch or a moving list keeps the thumb shown; once it rests, a timer repaints the fade.
     private void Touched()
@@ -97,14 +114,52 @@ internal sealed class TouchScroller
 
     public void Stop() => _fling?.Stop();
 
-    /// <summary>Feeds one touch event; returns the point of a tap (a press released without dragging).</summary>
+    /// <summary>True while the list still glides after a flick.</summary>
+    public bool Gliding => _fling is { IsRunning: true };
+
+    /// <summary>
+    /// Feeds one touch event; returns the point of a tap (where a press landed, released without dragging).
+    /// A press on a list still gliding only stops it and is not a tap: it would open the row that
+    /// happened to pass under the finger.
+    /// </summary>
+    public SKPoint? Handle(SKTouchEventArgs args)
+    {
+        if (args.ActionType == SKTouchAction.Pressed)
+        {
+            // Android numbers the first finger down 0: the end of the touch followed before was never heard.
+            if (_finger is { } other && args.Id != other)
+            {
+                if (args.Id != 0) return null;
+                _finger = null;
+                return Handle(SKTouchAction.Cancelled, args.Location);
+            }
+            _finger = args.Id;
+        }
+        else if (_finger is null) return null;
+        // Android takes a whole touch back at once, and names one finger only.
+        else if (args.ActionType != SKTouchAction.Cancelled && args.Id != _finger) return null;
+        if (args.ActionType is SKTouchAction.Released or SKTouchAction.Cancelled) _finger = null;
+        return Handle(args.ActionType, args.Location);
+    }
+
+    /// <inheritdoc cref="Handle(SKTouchEventArgs)"/>
     public SKPoint? Handle(SKTouchAction action, SKPoint point)
     {
         var now = Environment.TickCount64;
         switch (action)
         {
             case SKTouchAction.Pressed:
+                _scrolls = _dragArea?.Invoke(point) ?? true;
+                // A key beside the list did not move under the finger: it answers at once.
+                _stopped = Gliding && _scrolls;
                 Stop();
+                _pressing = !_stopped;
+                if (!_scrolls)
+                {
+                    _start = point;
+                    _dragging = false;
+                    return null;
+                }
                 // Only a thumb the player can see is grabbed; a hidden one leaves the press to the list.
                 var visible = Visibility > 0;
                 Touched();
@@ -117,29 +172,46 @@ internal sealed class TouchScroller
                 if (visible && !thumb.IsEmpty && point.X >= _track().Left - _grabWidth)
                 {
                     // On the thumb: hold it where it was taken. On the track: the thumb jumps under the finger.
-                    HoldingThumb = true;
+                    (HoldingThumb, _pressing) = (true, false);
                     _grab = point.Y >= thumb.Top && point.Y <= thumb.Bottom ? point.Y - thumb.Top : thumb.Height / 2;
                     MoveThumb(point.Y);
                 }
                 return null;
             case SKTouchAction.Moved:
-                Touched();
+                if (_scrolls) Touched();
                 if (HoldingThumb) { MoveThumb(point.Y); return null; }
-                if (!_dragging && Math.Abs(point.Y - _start.Y) > _slop) _dragging = true;
-                if (_dragging)
+                // Any move past the slop is a drag: a finger that slid sideways off a row does not choose another.
+                if (!_dragging && FingerGesture.PastSlop(_start.X, _start.Y, point.X, point.Y, _slop) is { } edge)
                 {
-                    _scrollTo(Math.Clamp(_startOffset - (point.Y - _start.Y), 0, _max()));
+                    (_dragging, _pressing) = (true, false);
+                    // It counts from the slop's edge: the list does not jump as it starts to follow.
+                    _start = new SKPoint(edge.X, edge.Y);
+                }
+                if (_dragging && _scrolls)
+                {
+                    var wanted = _startOffset - (point.Y - _start.Y);
+                    var offset = Math.Clamp(wanted, 0, _max());
+                    // Past an end the finger does not wind up: on its way back the list follows at once.
+                    if (offset != wanted) (_start, _startOffset) = (point, offset);
+                    _scrollTo(offset);
                     _trail.Add((now, point.Y));
                     if (_trail.Count > 8) _trail.RemoveAt(0);
                 }
                 return null;
             case SKTouchAction.Released:
-                Touched();
+                _pressing = false;
+                if (_scrolls) Touched();
                 if (HoldingThumb) { HoldingThumb = false; _scrollTo(_offset()); return null; }
-                if (_dragging) { _dragging = false; Fling(now); return null; }
-                return point;
+                if (_dragging)
+                {
+                    _dragging = false;
+                    if (_scrolls) Fling(now);
+                    return null;
+                }
+                if (_stopped) return null;
+                return _start;
             case SKTouchAction.Cancelled:
-                HoldingThumb = _dragging = false;
+                HoldingThumb = _dragging = _pressing = false;
                 return null;
             default:
                 return null;
@@ -171,6 +243,9 @@ internal sealed class TouchScroller
             _velocity *= MathF.Pow(FlingFriction, elapsed / 16f);
             Touched();
             _scrollTo(target);
+            // What is left of the glide, each 16 ms keeping its share of the speed.
+            var end = target + _velocity * 16 / (1 - FlingFriction);
+            if (Rests?.Invoke(Math.Clamp(end, 0, _max())) == true) return false;
             return !(target <= 0 || target >= _max() || Math.Abs(_velocity) * 16 < _slop * 0.05f);
         });
         _fling.Start();
@@ -191,9 +266,7 @@ internal sealed class RowTouchScroller
     private readonly Action<int> _setRow;
     private readonly Func<int> _maxRow;
     private readonly Func<float> _rowHeight;
-    private readonly Func<SKPoint, bool> _dragArea;
     private float _offset;
-    private bool _passive;
 
     /// <param name="row">The first row shown.</param>
     /// <param name="setRow">Shows another first row (and repaints).</param>
@@ -208,33 +281,40 @@ internal sealed class RowTouchScroller
         _setRow = setRow;
         _maxRow = maxRow;
         _rowHeight = rowHeight;
-        _dragArea = dragArea;
         // The track sits past any touch, so the thumb is never grabbed.
-        _scroller = new TouchScroller(dispatcher, () => _offset, ScrollTo, () => Math.Max(0, _maxRow()) * Pitch,
-            () => Pitch, () => new SKRect(float.MaxValue, 0, float.MaxValue, 1), slop, grabWidth: 0);
+        _scroller = new TouchScroller(dispatcher, Offset, ScrollTo, () => Math.Max(0, _maxRow()) * Pitch,
+            () => Pitch, () => new SKRect(float.MaxValue, 0, float.MaxValue, 1), slop, grabWidth: 0, dragArea)
+        { Rests = end => RowAt(end) == _row() };
     }
 
     private float Pitch => Math.Max(1, _rowHeight());
 
+    private int RowAt(float offset) => Math.Clamp((int)MathF.Round(offset / Pitch), 0, Math.Max(0, _maxRow()));
+
+    // The list moved by itself since the finger (the pad, a jump to a section): it stays where it went.
+    // Otherwise the repaint that fades the thumb, a second after a touch, would put the old rows back.
+    private float Offset()
+    {
+        var row = _row();
+        if (RowAt(_offset) != row) _offset = row * Pitch;
+        return _offset;
+    }
+
     private void ScrollTo(float offset)
     {
         _offset = offset;
-        var row = Math.Clamp((int)MathF.Round(offset / Pitch), 0, Math.Max(0, _maxRow()));
+        var row = RowAt(offset);
         if (row != _row()) _setRow(row);
     }
 
     public void Stop() => _scroller.Stop();
 
-    /// <summary>Feeds one touch event; returns the point of a tap (a press released without dragging).</summary>
-    public SKPoint? Handle(SKTouchAction action, SKPoint point)
+    /// <summary>Feeds one touch event; returns the point of a tap (a press released without moving,
+    /// on a list that was not gliding).</summary>
+    public SKPoint? Handle(SKTouchEventArgs args)
     {
-        if (action == SKTouchAction.Pressed)
-        {
-            _scroller.Stop();
-            _offset = _row() * Pitch;
-            _passive = _maxRow() <= 0 || !_dragArea(point);
-        }
-        if (!_passive) return _scroller.Handle(action, point);
-        return action == SKTouchAction.Released ? point : null;
+        // A list still gliding keeps its place between two rows; a still one starts from the row it shows.
+        if (args.ActionType == SKTouchAction.Pressed && !_scroller.Gliding) _offset = _row() * Pitch;
+        return _scroller.Handle(args);
     }
 }

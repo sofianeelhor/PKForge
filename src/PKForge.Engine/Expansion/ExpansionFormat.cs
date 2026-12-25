@@ -305,7 +305,6 @@ internal static class ExpansionFormat
     public const int SectorCount = 32;
     public const int SectionCount = 14;
     public const int SectorDataSize = 3968;
-    public const int SaveBlock3Size = 116;
     public const int FooterSize = 12;
     public const uint Signature = 0x0801_2025;
 

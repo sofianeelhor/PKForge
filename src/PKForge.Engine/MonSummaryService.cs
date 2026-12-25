@@ -24,10 +24,12 @@ public sealed class MonSummaryService(IGameDataService data, IMonInfoService inf
         var entity = session is SaveEngineSession engine ? engine.GetEntity(box, slot) : null;
         var format = entity?.GetType().Name ?? session.Snapshot.Format;
 
-        var forms = Try(() => session.GetFormChoices(d.Species)) ?? [];
-        var formName = d.Form > 0 && d.Form < forms.Count ? forms[d.Form] : "";
+        var formName = Try(() => PokemonForms.NameOf(session, d)) ?? "";
+        // Hacks name a form's species in one word ("Raichu-Alola"): the two parts are said apart here.
+        var species = d.SpeciesName is { Length: > 0 } sn ? sn : Name(data.SpeciesNames, d.Species);
+        if (RadicalRed.RomhackForms.LabelOf(d.Species, species).Length > 0) species = Name(data.SpeciesNames, d.Species);
 
-        var itemNames = Try(session.GetItemNames) ?? data.ItemNames;
+        var itemNames = Try(session.GetHeldItemNames) ?? data.ItemNames;
         var itemName = d.HeldItem > 0 ? Name(itemNames, d.HeldItem) : null;
 
         var card = Try(() => info.GetSpeciesCard(session, d.Species, d.Form));
@@ -57,12 +59,14 @@ public sealed class MonSummaryService(IGameDataService data, IMonInfoService inf
             if (report is not null) (legal, lines, checks) = (report.Valid, report.Lines, report.Checks);
         }
 
+        var moves = Moves(session, box, slot, d);
+
         return new MonSummary(
-            d.Species, d.Form, d.SpeciesName is { Length: > 0 } sn ? sn : Name(data.SpeciesNames, d.Species), formName,
+            d.Species, d.Form, species, formName,
             d.Nickname, isEgg, d.IsShiny, d.Gender, d.Level, types, generation, format,
             d.OriginalTrainer, met?.TID, generation >= 3 ? met?.SID : null,
             hasNature ? d.Nature : null, hasNature ? Name(data.NatureNames, d.Nature) : null,
-            hasAbility ? d.Ability : null, hasAbility ? Name(data.AbilityNames, d.Ability) : null,
+            hasAbility ? d.Ability : null, hasAbility ? Name(data.AbilityNames, d.Ability) : generation >= 3 ? d.AbilityName : null,
             hasAbility ? DexFacts.Ability(d.Ability) : null,
             d.HeldItem, itemName, itemName is null ? null : DexFacts.Item(itemName),
             d.Ball, generation >= 3 || d.Ball > 0 ? Name(data.BallNames, d.Ball) : "Poké Ball",
@@ -75,7 +79,7 @@ public sealed class MonSummaryService(IGameDataService data, IMonInfoService inf
             personality is { } p ? Characteristics.Describe(generation, d.IVs, p) : null,
             potential is { SupportsTera: true } ? potential.TeraTypeName : null,
             potential is { SupportsTera: true } ? potential.TeraType : null,
-            Moves(session, box, slot, d),
+            [.. moves.Where(m => m.Id > 0)],
             Relearn(session, box, slot),
             met,
             owned.Count(r => !r.IsMark), owned.Count(r => r.IsMark), owned.Select(r => r.Name).ToList(),
@@ -84,8 +88,17 @@ public sealed class MonSummaryService(IGameDataService data, IMonInfoService inf
             SummaryTraits(session, box, slot, d, entity),
             checks)
         {
+            AllMoves = moves,
+            Effort = potential switch
+            {
+                { SupportsAwakening: true, Awakening.Count: 6 } => new(EffortKind.Awakening, potential.Awakening, 200),
+                { SupportsGanbaru: true, Ganbaru.Count: 6 } => new(EffortKind.Levels, potential.Ganbaru, 10),
+                _ => null,
+            },
+            KeepsRibbons = session.KeepsRibbons,
             // The MOVES page marks each move legal / not legal with the engine's reason.
             MoveVerdicts = legal is null || entity is null ? null : Try(() => LegalityAssistService.GetMoveLegality(entity)),
+            RibbonArt = owned.Select(r => RibbonEntry.ArtName(r.Id, r.MaxValue, r.Value)).ToList(),
             HistoryKey = entity is not null && PokemonHistoryService.Covers(entity) ? PokemonHistoryService.Soul(entity) : null,
             // Matchups, tier, speed and coverage; null on ROM hacks and the Legends games.
             Battle = isEgg ? null : Try(() => StrategyService.Describe(session, box, slot)),
@@ -110,7 +123,11 @@ public sealed class MonSummaryService(IGameDataService data, IMonInfoService inf
         for (var i = 0; i < ids.Length; i++)
         {
             var id = ids[i];
-            if (id <= 0) continue;
+            if (id <= 0)
+            {
+                if (d.MoveNames?.ElementAtOrDefault(i) is { Length: > 0 } own) moves.Add(new(0, own, -1, MoveCategory.Status, 0, 0, 0, 0, 0, ""));
+                continue;
+            }
             var move = Try(() => info.GetMove(session, id));
             var fact = DexFacts.Move(id);
             var pp = details is not null && i < details.Moves.Count ? details.Moves[i] : null;

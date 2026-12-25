@@ -5,9 +5,8 @@ using Xunit;
 namespace PKForge.Engine.Tests;
 
 /// <summary>
-/// A Pokémon from any format but Brilliant Diamond's arrived in Luminescent Platinum as an empty
-/// record: the transfer said it joined the game, and a moved one was gone. PKHeX's property table
-/// did not list the hack's format, so nothing was copied into it.
+/// A Pokémon of any format enters Luminescent Platinum whole. PKHeX's property table does not list
+/// the hack's format: left to it, nothing is copied and an empty record arrives.
 /// </summary>
 public sealed class LuminescentTransferTests
 {
@@ -69,7 +68,7 @@ public sealed class LuminescentTransferTests
         Assert.Equal((int)Species.Alakazam, game.Snapshot.Slots.First(s => s.Box == 0 && s.Slot == 0).Species);
     }
 
-    /// <summary>"No egg" is 65535 there and 0 everywhere else: that was told as an egg location being erased.</summary>
+    /// <summary>"No egg" is 65535 there and 0 everywhere else: that is not an egg location being erased.</summary>
     [Theory]
     [MemberData(nameof(Formats))]
     public void ThePreviewTellsOfNoEggWhenThereWasNone(EntityContext context)

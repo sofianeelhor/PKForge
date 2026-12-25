@@ -148,7 +148,7 @@ public sealed class ParkActor
     /// <summary>Hidden for hide and seek: not drawn, not found by tapping it.</summary>
     public bool Hidden { get; internal set; }
     /// <summary>Running faster until then (cheered on in a race).</summary>
-    internal long BoostUntil { get; set; }
+    public long BoostUntil { get; internal set; }
     /// <summary>Turns through its own lines so the same one does not come back twice in a row.</summary>
     internal int LineTurn { get; set; }
     /// <summary>Its recent lines, so it does not repeat itself.</summary>
@@ -158,7 +158,7 @@ public sealed class ParkActor
     /// <summary>A troublemaker's next trick, not before then.</summary>
     internal long NextMischief { get; set; }
     /// <summary>Asleep right across a narrow way: nobody on foot gets past.</summary>
-    internal bool Blocking { get; set; }
+    public bool Blocking { get; internal set; }
     internal bool QueueTold { get; set; }
     internal bool SongSent { get; set; }
     internal string? PushedBy { get; set; }
@@ -195,7 +195,7 @@ public sealed class ParkActor
     /// <summary>The troublemaker it is going to get its own back on.</summary>
     internal string? Revenge { get; set; }
     /// <summary>Where a Psyduck in trouble in the water can be pulled back to.</summary>
-    internal ParkPoint? RescueShore { get; set; }
+    public ParkPoint? RescueShore { get; internal set; }
     /// <summary>Asleep on top of that resident (Snorlax's belly).</summary>
     internal string? PerchedOn { get; set; }
     /// <summary>Its last trick and on whom, so the next one is something else.</summary>
@@ -209,6 +209,8 @@ public sealed class ParkActor
     internal string? Place { get; set; }
 
     internal ParkNavigator Navigator { get; }
+    /// <summary>Where it can go: on the ground, in the water, or both.</summary>
+    public ParkTraversal Allowed => Navigator.Allowed;
     internal Random Random { get; }
     internal float Speed { get; }
     internal Queue<ParkLife.Step> Plan { get; } = new();
@@ -323,6 +325,22 @@ public sealed partial class ParkLife
     public IReadOnlyCollection<ParkActor> Actors { get { lock (_gate) return _actors.Values.ToArray(); } }
     public ParkActor? this[string id] { get { lock (_gate) return _actors.GetValueOrDefault(id); } }
     public long Now => _time ?? 0;
+
+    private string? _attended;
+
+    /// <summary>The player is with this one (none: with nobody): it stops strolling about and looks up, until it is let go of.
+    /// What it was really doing (a nap, a meal, a scene with others) goes on.</summary>
+    public void Attend(string? id)
+    {
+        lock (_gate)
+        {
+            if (_attended == id) return;
+            _attended = id;
+            if (id is null || !_actors.TryGetValue(id, out var actor) || !actor.RoutinePlan || !actor.IsWalking || actor.Busy || actor.Resident.WaterBound) return;
+            Interrupt(actor);
+            Add(actor, new Label("Looking at you", "Content"), new Act(ParkPose.Idle, 400, 0));
+        }
+    }
 
     /// <summary>Keeps the actors whose ids are still listed, adds the new ones.</summary>
     public void SetResidents(IEnumerable<ParkLifeResident> residents) { lock (_gate) SetResidentsCore(residents); }
@@ -471,6 +489,7 @@ public sealed partial class ParkLife
         {
             if (actor.Current is null)
             {
+                if (actor.Plan.Count == 0 && actor.Resident.Id == _attended && !actor.IsAsleep && !actor.Resident.WaterBound) Add(actor, new Act(ParkPose.Idle, 400, 0));
                 if (actor.Plan.Count == 0) { actor.Settled = false; Choose(actor, now); }
                 actor.Current = actor.Plan.Dequeue();
                 Start(actor, actor.Current, now);

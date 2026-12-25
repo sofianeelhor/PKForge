@@ -14,6 +14,8 @@ public enum SecondScreenOwner
     Bank,
     /// <summary>The Pokédex picker overlay: its highlighted species.</summary>
     Pokedex,
+    /// <summary>The living dex: the family of the Pokémon under its cursor.</summary>
+    LivingDex,
     /// <summary>Poképark: the field journal.</summary>
     Pokepark,
     /// <summary>The full-screen summary on the top screen: a box overview, never its details twice.</summary>
@@ -24,6 +26,28 @@ public enum SecondScreenOwner
     Compare,
     /// <summary>The achievements screen: the badge under its cursor.</summary>
     Achievements,
+    /// <summary>Create a Pokémon: what its cursor is on (a move, the abilities, else the species' entry).</summary>
+    Create,
+    /// <summary>The Item Bank: the item under its cursor, large, with its facts.</summary>
+    ItemBank,
+    /// <summary>The byte editor: the byte under its cursor, read every way, and the staged changes.</summary>
+    Bytes,
+    /// <summary>Save data: the open game's banner and the save's story (badges, dates, restore points).</summary>
+    SaveData,
+    /// <summary>The Hall of Fame museum: the team on show, large, and every record its game keeps.</summary>
+    Museum,
+    /// <summary>The Day Care: the egg, large, on the two parents' colours.</summary>
+    Daycare,
+    /// <summary>Mystery Gift: the chosen wonder card, then the opened card's stats and moves.</summary>
+    Gift,
+    /// <summary>The save's Hall of Fame: every victory as layers of ground, or the chosen Pokémon's card.</summary>
+    HallOfFame,
+    /// <summary>A Pokémon on its way to another game: one frame per game it passes, in that game's own drawing.</summary>
+    Trip,
+    /// <summary>The restore points: the team at the one under their cursor.</summary>
+    RestorePoints,
+    /// <summary>A page opened over another one that draws both screens itself: the comparisons, a trip being chosen, an evolution, a game's card.</summary>
+    Page,
 }
 
 /// <summary>

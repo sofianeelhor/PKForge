@@ -5,7 +5,7 @@ namespace PKForge.Engine;
 /// <summary>
 /// A Pokémon's met or egg location by name. PKHeX's <c>GameInfo.GetLocationName</c> answers
 /// nothing for a Gen 3 Pokémon stored in a Gen 4 format (it maps origin 3 + format 4 to no
-/// location table), so a FireRed mon sent to Platinum read "Met location: #55" instead of Pal
+/// location table), so a FireRed mon sent to Platinum would read "Met location: #55" instead of Pal
 /// Park. Such a mon's location was rewritten on transfer and is a Gen 4 id: it is
 /// looked up in its format's table.
 /// </summary>

@@ -226,6 +226,43 @@ public sealed class EventDatabaseMetadataTests
         }
     }
 
+    [Theory]
+    [InlineData(4)]
+    [InlineData(5)]
+    [InlineData(6)]
+    [InlineData(7)]
+    [InlineData(8)]
+    [InlineData(9)]
+    public void AnotherGenerationsGiftsAreReadThroughAStandInAndReachTheBank(int generation)
+    {
+        var engine = new SaveEngine();
+        using var session = engine.OpenBlankSession(generation == 5 ? 6 : 5);
+        var service = new EventDatabaseService();
+
+        var stands = service.StandIns(session, generation);
+
+        Assert.NotEmpty(stands);
+        Assert.All(stands, s => Assert.Equal(session.GetTrainer().TID, s.GetTrainer().TID));
+        foreach (var stand in stands)
+        {
+            var gifts = service.GetGifts(stand);
+            Assert.NotEmpty(gifts);
+            Assert.All(gifts, g => Assert.Equal(generation, g.Generation));
+            var gift = gifts.First(g => g.Kind == EventGiftKind.Pokemon);
+            var entity = service.ExportEntity(stand, gift.Id);
+            Assert.NotNull(entity);
+            Assert.Equal(gift.Species, engine.TryDescribeEntity(entity.Data, "Mystery Gift", entity.Format)?.Species);
+        }
+    }
+
+    [Fact]
+    public void NoGenerationBeforeTheFourthHasGiftsToStandInFor()
+    {
+        using var session = new SaveEngine().OpenBlankSession(5);
+
+        Assert.Empty(new EventDatabaseService().StandIns(session, 3));
+    }
+
     [Fact]
     public void CardsExportAsGiftFilesAndAsBankReadyEntities()
     {

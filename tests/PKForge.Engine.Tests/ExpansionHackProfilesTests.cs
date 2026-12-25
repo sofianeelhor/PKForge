@@ -64,7 +64,8 @@ public sealed class ExpansionHackProfilesTests
 
         using var session = Open(bytes);
         Assert.Null(session.ReadOnlyReason);
-        Assert.Equal("Jason", session.GetTrainer().Name);
+        var trainer = session.GetTrainer();
+        Assert.Equal("C532577D11B5", PlayerFacts.Of(trainer.Name, trainer.TID, trainer.SID, trainer.Money));
         (int Species, int Level, int[] Moves, string Item, int Friendship)[] party =
         [
             (169, 79, [174, 366, 305, 19], "Air Balloon", 70),       // Crobat: Curse, Tailwind, Poison Fang, Fly
@@ -82,7 +83,7 @@ public sealed class ExpansionHackProfilesTests
             Assert.Equal(party[slot].Moves, new[] { mon.Move1, mon.Move2, mon.Move3, mon.Move4 });
             Assert.Equal(party[slot].Item, ExpansionData.SharedSince18.ItemName(mon.HeldItem));
             Assert.Equal(party[slot].Friendship, mon.Friendship); // base friendship, from byte 0x08
-            Assert.Equal("Jason", mon.OriginalTrainer);           // 7 bytes from 0x13
+            Assert.Equal(trainer.Name, mon.OriginalTrainer);      // 7 bytes from 0x13
         }
         // Gift legendaries carry ability slot 2 (bits 24-25 of the ribbon word): Articuno's hidden ability.
         Assert.Equal(144, session.ReadEntity(0, 10).Species);
@@ -141,7 +142,7 @@ public sealed class ExpansionHackProfilesTests
         {
             Assert.Equal(ExpansionGame.TeamRocketEdition, ExpansionFormat.LooksLike(changed)?.Game); // checksums hold
             var omastar = reopened.ReadEntity(0, 0);
-            Assert.Equal(("SHELLY", 80, 89, 472, "Jason"), (omastar.Nickname, omastar.Level, omastar.Move1, omastar.HeldItem, omastar.OriginalTrainer));
+            Assert.Equal(("SHELLY", 80, 89, 472, reopened.GetTrainer().Name), (omastar.Nickname, omastar.Level, omastar.Move1, omastar.HeldItem, omastar.OriginalTrainer));
             Assert.Equal(10, reopened.GetMoveDetails(0, 0).Moves[0].PP); // Earthquake's PP
 
             var crobat = reopened.ReadEntity(-1, 0);
@@ -173,7 +174,8 @@ public sealed class ExpansionHackProfilesTests
         using (var session = Open(bytes))
         {
             Assert.Equal("Black Pearl Emerald", session.GameNames[0]);
-            Assert.Equal(("Mia", 999_999u), (session.GetTrainer().Name, session.GetTrainer().Money));
+            var trainer = session.GetTrainer();
+            Assert.Equal("9206351D752D", PlayerFacts.Of(trainer.Name, trainer.TID, trainer.SID, trainer.Money));
             var ralts = session.ReadEntity(-1, 0);
             Assert.Equal((280, 6, "Ralts", 36), (ralts.Species, ralts.Level, ralts.Nickname, ralts.Ability)); // Trace (slot 1)
             Assert.Equal([20, 9, 8, 9, 12, 11], ralts.Stats); // HP, Atk, Def, SpA, SpD, Spe: the stored stats
@@ -213,7 +215,9 @@ public sealed class ExpansionHackProfilesTests
         byte[] changed;
         using (var session = Open(bytes))
         {
-            Assert.Equal(("Fire Emerald", "Mia", 3000u), (session.GameNames[0], session.GetTrainer().Name, session.GetTrainer().Money));
+            Assert.Equal("Fire Emerald", session.GameNames[0]);
+            var trainer = session.GetTrainer();
+            Assert.Equal("354174FB590A", PlayerFacts.Of(trainer.Name, trainer.TID, trainer.SID, trainer.Money));
             for (var box = 0; box < 14; box++)
                 Assert.Equal($"BOX{box + 1}", session.GetBoxName(box));
             var charmander = session.ReadEntity(-1, 0);

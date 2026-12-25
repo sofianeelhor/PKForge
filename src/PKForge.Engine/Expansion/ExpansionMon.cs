@@ -28,7 +28,7 @@ internal sealed class ExpansionMon
     /// <list type="bullet">
     /// <item>0x12 holds language (bits 0-2, = 2) AND the flags: bit 4 is set on every record, as
     /// hasSpecies must be, and no hidden-nature modifier exists (party stats match PID % 25).
-    /// The original trainer's name is 7 bytes at 0x13 ("Jason", FF-padded; 0x1A stays 0 where
+    /// The original trainer's name is 7 bytes at 0x13 (FF-padded; 0x1A stays 0 where
     /// an 8-byte copy of SaveBlock2's name would leave FF), markings at 0x1B.</item>
     /// <item>Substruct 0: species, held item and the 21-bit EXP are the expansion's (EXP equals
     /// the growth curve at each party level). Byte 0x08 is friendship (70 / 35, each species'
@@ -79,8 +79,6 @@ internal sealed class ExpansionMon
     }
 
     public int Species => (int)(BinaryPrimitives.ReadUInt16LittleEndian(Data[0x20..]) & 0x7FF);
-
-    public int TeraType => (BinaryPrimitives.ReadUInt16LittleEndian(Data[0x20..]) >> 11) & 0x1F;
 
     public int HeldItem => (int)ReadBits(0, 16, 10);
 
@@ -232,7 +230,7 @@ internal sealed class ExpansionMon
                 // Only the 10-byte header field: where (and whether) this codec keeps an 11th
                 // and 12th character is unknown, so those bits are left as they are.
                 if (value.Length > 10)
-                    throw Unproven("Nicknames longer than 10 characters (this game's 11th and 12th character fields are not known)");
+                    throw Unproven("Nicknames longer than 10 characters");
                 StringConverter3.SetString(temp.AsSpan(0, 10), value, 10, jp: false);
                 temp.AsSpan(0, 10).CopyTo(Data[0x08..]);
                 return;
@@ -338,8 +336,9 @@ internal sealed class ExpansionMon
 
     public void SetBall(int ball)
     {
+        // Where this game keeps the ball is not known.
         if (!KnowsBall)
-            throw Unproven("The Poké Ball (this game's ball field is not known)");
+            throw Unproven("The Poké Ball");
         WriteBits(0, 80, 6, (ulong)Math.Clamp(ball, 0, 0x3F));
     }
 
@@ -372,8 +371,9 @@ internal sealed class ExpansionMon
 
     public void SetPpUps(IReadOnlyList<int> ups)
     {
+        // Where this game keeps the PP bonuses is not known.
         if (!KnowsPpBonuses)
-            throw Unproven("PP Ups (this game's PP-bonus field is not known)");
+            throw Unproven("PP Ups");
         var packed = 0;
         for (var i = 0; i < 4; i++)
             packed |= Math.Clamp(i < ups.Count ? ups[i] : 0, 0, 3) << (i * 2);
@@ -382,8 +382,9 @@ internal sealed class ExpansionMon
 
     public void SetIvs(IReadOnlyList<int> ivs)
     {
+        // Every proven record of this game holds 31 in all six, so their order is not proven.
         if (!KnowsIvOrder)
-            throw Unproven("IVs (every proven record of this game holds 31 in all six, so their order is not proven)");
+            throw Unproven("IVs");
         WriteBits(3, IvBit + 0, 5, (ulong)Math.Clamp(ivs[0], 0, 31));
         WriteBits(3, IvBit + 5, 5, (ulong)Math.Clamp(ivs[1], 0, 31));
         WriteBits(3, IvBit + 10, 5, (ulong)Math.Clamp(ivs[2], 0, 31));
@@ -408,8 +409,9 @@ internal sealed class ExpansionMon
     {
         if (slot is < 0 or > 2)
             return false;
+        // This game changed some species' data, so which ability a slot holds is not proven.
         if (!KnowsAbilitySlotNames)
-            throw Unproven("The ability (this game changed some species' data, so which ability a slot holds is not proven)");
+            throw Unproven("The ability");
         WriteBits(3, AbilityBit, 2, (ulong)slot);
         return true;
     }
@@ -459,7 +461,7 @@ internal sealed class ExpansionMon
     private void ThrowIfHeaderUnknown()
     {
         if (!KnowsHeader)
-            throw Unproven("Creating a Pokémon or changing its egg state (this game packs its language and egg/species flags into one byte whose egg bit is not proven)");
+            throw HackRefusal.NotYet("Creating a Pokémon or changing its egg state: this game packs its language and egg/species flags into one byte whose egg bit is not proven.");
     }
 
     /// <summary>True when the stored party stats are exactly what the tables compute, so a
@@ -468,7 +470,7 @@ internal sealed class ExpansionMon
 
     /// <summary>The refusal for a field the record's codec does not prove.</summary>
     public static NotSupportedException Unproven(string what) =>
-        new($"{what} cannot be edited in this game yet, so it was left as it is.");
+        new($"{what} can't be edited in this game yet.");
 
     public void Clear()
     {
@@ -594,6 +596,12 @@ internal sealed class ExpansionMon
 
     /// <summary>Gen 3 nature stat (Atk, Def, Spe, SpA, SpD) → app stat index (HP 0, Atk 1, Def 2, SpA 3, SpD 4, Spe 5).</summary>
     private static readonly int[] NatureStatToAppIndex = [1, 2, 5, 3, 4];
+
+    /// <summary>The party stats after a new nature.</summary>
+    public void FollowNature()
+    {
+        if (IsParty) RecomputePartyStats();
+    }
 
     private void RecomputePartyStats()
     {

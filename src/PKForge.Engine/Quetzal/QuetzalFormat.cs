@@ -36,17 +36,10 @@ internal static class QuetzalFormat
     internal const int SectorDataSize = 0xFF4;
     internal const int ChunkSize = 0xF80;
     internal const int SlotsPerSave = 16;
-    internal const int SlotCount = 2;
 
     internal const int FooterIdOffset = 0xFF4;
     internal const int FooterChecksumOffset = 0xFF6;
-    internal const int FooterSignatureOffset = 0xFF8;
-    internal const int FooterCounterOffset = 0xFFC;
     internal const uint Signature = 0x08012025;
-
-    // SaveBlock2 is section 0; SaveBlock1 is sections 1-4, 0xFF4 bytes each.
-    internal const int SaveBlock2Offset = 0x000;
-    internal const int SaveBlock1Offset = 0x000;
     internal const int PartyCountOffset = 0x6A4;
     internal const int PartyOffset = 0x6A8;
     internal const int PartyRecordSize = 0x68;
@@ -59,12 +52,11 @@ internal static class QuetzalFormat
     internal const int RecordsOffset = 0x461;
     internal const int BoxNameOffset = 0x001;
     internal const int BoxNameLength = 9;
-    internal const int MaxBoxNames = 67;
 
     internal const int MaxSpeciesId = 1528;
     internal const int MaxMoveId = 848;
-    internal const int MaxExpField = 105_986; // exp / 10 must fit 17 bits and the level-100 cap
-    internal const int MaxExperience = 1_059_860;
+    internal const int MaxExperience = 1_059_860; // level 100
+    private const int MaxExpField = MaxExperience / 10;
 
     /// <summary>Species ids up to this one are the national ones. Past it Quetzal has an order of its own.</summary>
     internal const int LastNationalSpecies = 898;
@@ -101,7 +93,7 @@ internal static class QuetzalFormat
     /// trimmed first, exactly as the session does.</summary>
     internal static bool LooksLike(ReadOnlySpan<byte> data)
     {
-        var payload = data.Length == FileSize ? data : SramPadding.Trim(data.ToArray());
+        var payload = data.Length == FileSize ? data : SramPadding.Trim(data);
         if (payload.Length != FileSize) return false;
         if (!TryGetNewestSlot(payload, out var sections)) return false;
         var count = PartyCount(payload, sections);
@@ -114,7 +106,8 @@ internal static class QuetzalFormat
             if (species is < 1 or > MaxSpeciesId) continue;
             var experience = BinaryPrimitives.ReadUInt32LittleEndian(record[0x2C..]);
             var level = record[0x58];
-            if (experience > MaxExperience || level is < 1 or > 100) continue;
+            // The game lets EXP run past level 100, up to what a PC record can hold.
+            if (experience > BoxExperienceLimit || level is < 1 or > 100) continue;
             if (LevelForExperience(experience) == level) return true;
         }
         return false;
@@ -235,18 +228,21 @@ internal static class QuetzalFormat
     /// the 21-byte layout is used: it decodes those records identically and writes only the
     /// bits every layout shares, so no edit can reach bytes a longer layout would own. A lone
     /// Pokémon does prove that layout: the longer ones always store a nickname.
-    /// The 9.1 additions to a packed nature are allowed only when no layout fits without
-    /// them, so every save read before reads the same.</summary>
+    /// The 9.1 additions to a packed nature, and EXP past level 100 (three Pokémon of a finished
+    /// 9.1 save), are allowed only when no layout fits without them, so every save read before
+    /// reads the same.</summary>
     internal static QuetzalBoxFormat? DetectBoxFormat(ReadOnlySpan<byte> data, int[] sections)
     {
         var markerByte = new byte[1];
         ReadPc(data, sections, PackedNatureMarkerOffset, markerByte);
         var marker = (markerByte[0] & PackedNatureMarkerBit) != 0;
-        return DetectBoxFormat(data, sections, marker, exactNature: true)
-            ?? DetectBoxFormat(data, sections, marker, exactNature: false);
+        return DetectBoxFormat(data, sections, marker, exactNature: true, MaxExpField)
+            ?? DetectBoxFormat(data, sections, marker, exactNature: false, MaxExpField)
+            ?? DetectBoxFormat(data, sections, marker, exactNature: true, int.MaxValue)
+            ?? DetectBoxFormat(data, sections, marker, exactNature: false, int.MaxValue);
     }
 
-    private static QuetzalBoxFormat? DetectBoxFormat(ReadOnlySpan<byte> data, int[] sections, bool marker, bool exactNature)
+    private static QuetzalBoxFormat? DetectBoxFormat(ReadOnlySpan<byte> data, int[] sections, bool marker, bool exactNature, int maxExpField)
     {
         var survivors = new List<(QuetzalBoxFormat Format, List<int> Occupied)>();
         Span<byte> record = stackalloc byte[38];
@@ -262,7 +258,7 @@ internal static class QuetzalFormat
                 var offset = slot * candidate.RecordSize;
                 ReadPc(data, sections, RecordsOffset + offset, buffer);
                 if (buffer.IndexOfAnyExcept((byte)0) < 0) continue;
-                if (!IsValidRecord(buffer)) { valid = false; break; }
+                if (!IsValidRecord(buffer) || ReadField(buffer, ExpBit, ExpBits) > maxExpField) { valid = false; break; }
                 plain &= PlainNatureFits(buffer);
                 packed &= PackedNatureFits(buffer, exactNature);
                 if (!plain && !packed) { valid = false; break; }
@@ -279,13 +275,18 @@ internal static class QuetzalFormat
         return survivors.MinBy(s => s.Format.RecordSize).Format;
     }
 
+    private const int ExpBit = 21;
+    private const int ExpBits = 17;
+    /// <summary>The most EXP a PC record can hold: past level 100, but never lost.</summary>
+    private const int BoxExperienceLimit = ((1 << ExpBits) - 1) * 10;
+
     /// <summary>The fields every layout shares. The nature is checked separately, since
-    /// its encoding depends on the build.</summary>
+    /// its encoding depends on the build, and so is EXP past level 100, which a real
+    /// Pokémon can have but a wrong layout has far more often.</summary>
     internal static bool IsValidRecord(ReadOnlySpan<byte> record)
     {
         var species = ReadField(record, 0, 11);
         if (species is < 1 or > MaxSpeciesId) return false;
-        if (ReadField(record, 21, 17) > MaxExpField) return false;
         if (ReadField(record, 166, 2) > 2) return false;
         for (var move = 0; move < 4; move++)
             if (ReadField(record, 48 + move * 10, 10) > MaxMoveId) return false;
@@ -376,10 +377,12 @@ internal static class QuetzalFormat
     /// <summary>
     /// The ability a stored ability slot (0-2) gives a species, as a PKHeX id: the species'
     /// first or second ability (the second falls back to the first when the species has one,
-    /// as Gen 3 does), or 0 for a slot the personal data does not name (a Gen 3 species' third).
+    /// as Gen 3 does), or 0 for a slot the personal data does not name (a Gen 3 species' third)
+    /// and for the Megas of Legends: Z-A, whose abilities only Quetzal knows.
     /// </summary>
     internal static int AbilityAt(int species, int form, int slot)
     {
+        if (HackMon.OnlyInLegendsZA(species, form)) return 0;
         if (PersonalOf(species, form) is not { AbilityCount: > 0 } personal || slot is < 0 or > 2) return 0;
         var ability = slot < personal.AbilityCount ? personal.GetAbilityAtIndex(slot) : 0;
         return ability == 0 && slot == 1 ? personal.GetAbilityAtIndex(0) : ability;
@@ -449,6 +452,13 @@ internal static class QuetzalFormat
             result[stat] = (int)((core + 5) * modifier);
         }
         return result;
+    }
+
+    /// <summary>A national move's PP with three PP Ups, as the party of every real save has them.</summary>
+    internal static int FullPp(int move)
+    {
+        var table = MoveInfo.GetPPTable(EntityContext.Gen9);
+        return (uint)move < (uint)table.Length ? table[move] * 8 / 5 : 0;
     }
 
     /// <summary>App stat index a nature raises and lowers (HP excluded).</summary>

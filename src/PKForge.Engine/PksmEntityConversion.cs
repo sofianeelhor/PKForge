@@ -1,5 +1,4 @@
 using PKForge.Domain;
-using PKForge.Engine.RadicalRed;
 using PKHeX.Core;
 
 namespace PKForge.Engine;
@@ -60,21 +59,21 @@ public static class PksmEntityConversion
                 _ => null,
             };
         }
-        catch (Exception error)
+        catch (Exception)
         {
-            return new(null, null, $"unreadable ({error.Message})");
+            return new(null, null, "unreadable");
         }
 
         if (letsGo)
-            return new(null, null, "Let's Go (PB7) mons are not supported by the PKForge bank yet");
+            return new(null, null, "the Bank can't take Pokémon from Let's Go yet");
         if (pk is null)
             return new(null, null, generation is null ? "not a recognizable Pokémon file" : $"Gen {generation} is not a PKSM bank format");
         if (pk.Species == 0)
-            return new(null, null, "empty slot (no species)");
+            return new(null, null, "empty slot");
         if (pk.Species > pk.MaxSpeciesID)
-            return new(null, null, $"species #{pk.Species} does not exist in Gen {pk.Format}");
+            return new(null, null, $"Pokémon No. {pk.Species} doesn't exist in Gen {pk.Format}");
         if (!pk.ChecksumValid)
-            return new(null, null, "checksum mismatch (corrupt slot)");
+            return new(null, null, "damaged");
 
         byte[] bytes;
         switch (pk)
@@ -90,7 +89,7 @@ public static class PksmEntityConversion
         }
 
         // The bank records the exact format with the bytes, so the PK6/PK7 and PK8/PB8 size
-        // collisions no longer decide how the mon is read back; check the round trip anyway.
+        // collisions do not decide how the mon is read back; check the round trip anyway.
         var format = EntityBytes.FormatOf(pk);
         var reread = EntityBytes.Parse(bytes, format);
         if (reread is null || reread.GetType() != pk.GetType())
@@ -126,7 +125,7 @@ public static class PksmEntityConversion
         };
         if (target is not null)
         {
-            var converted = EntityConverter.ConvertToType(pk, target, out var result);
+            var converted = BattleRevolutionTrainers.Convert(pk, target, out var result);
             if (converted is null)
                 return new(0, false, null, $"could not convert {pk.GetType().Name} to {target.Name} ({result})");
             pk = converted;

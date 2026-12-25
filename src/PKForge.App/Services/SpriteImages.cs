@@ -5,10 +5,9 @@ namespace PKForge.App.Services;
 
 /// <summary>
 /// The drawable image of a decoded sprite, made once and kept for as long as the sprite
-/// lives. Making it copies every pixel of the bitmap; the box grid did that for each
-/// Pokémon on each frame, and for a Showdown icon the bitmap is the whole icon sheet
-/// (480 x 4110, eight megabytes): a full box copied a quarter of a gigabyte to draw one
-/// frame, which is what made turning the pages of the PC drag.
+/// lives. Making it copies every pixel of the bitmap, and for a Showdown icon the bitmap is
+/// the whole icon sheet (480 x 4110, eight megabytes): done for each Pokémon on each frame, a
+/// full box would copy a quarter of a gigabyte to draw one frame.
 /// </summary>
 internal static class SpriteImages
 {

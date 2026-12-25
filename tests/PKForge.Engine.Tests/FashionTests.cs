@@ -15,7 +15,7 @@ public sealed class FashionTests
 
         session.UnlockAllLegalFashion();
 
-        // At least a standard eyewear entry is now owned; the upstream routine also
+        // At least a standard eyewear entry is owned; the upstream routine also
         // removes version-incompatible and unobtainable clothing before returning.
         Assert.NotEmpty(save.Fashion.GetIndexesOwnedFlag(FashionUnlock8.REGION_EYEWEAR));
     }

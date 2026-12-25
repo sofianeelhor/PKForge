@@ -37,9 +37,9 @@ public sealed class MoveDetailsTests
     }
 
     /// <summary>
-    /// Report: a Gen 3 Kadabra that evolved past level 25 and missed Recover, given the move
-    /// in the editor, was flagged. Recover is 20 PP in Gen 3, and a boxed Pokémon that has
-    /// trained (EVs) must carry full PP; the edit left the slot at 0 PP ("PP should be 20").
+    /// A Gen 3 Kadabra that evolved past level 25 without Recover, given the move in the editor, is
+    /// legal. Recover is 20 PP in Gen 3, and a boxed Pokémon that has trained (EVs) must carry full
+    /// PP, so the edit fills the slot's.
     /// </summary>
     [Theory]
     [InlineData(GameVersion.E)]
@@ -60,7 +60,7 @@ public sealed class MoveDetailsTests
         var pk = session.GetEntity(0, 0);
         Assert.Equal(20, pk.Move1_PP); // Gen 3 Recover
         Assert.Equal(0, pk.Move1_PPUps); // a newly learned move starts without PP Ups
-        Assert.Equal(20, pk.Move2_PP); // the empty slot no longer sits at 0 PP
+        Assert.Equal(20, pk.Move2_PP); // the empty slot gets its PP too
         var la = new LegalityAnalysis(pk);
         Assert.True(la.Valid, la.Report());
     }

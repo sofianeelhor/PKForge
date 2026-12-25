@@ -35,6 +35,13 @@ public static class AtomicFile
 
     public static void WriteText(string path, string text, string? temporary = null) => Write(path, Encoding.UTF8.GetBytes(text), temporary);
 
+    /// <summary>Keeps a copy of a file that could not be understood as <c>.damaged</c>, before its store starts empty and writes over it.</summary>
+    public static void KeepDamaged(string path)
+    {
+        try { File.Copy(path, path + ".damaged", overwrite: true); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+    }
+
     /// <summary>As <see cref="Write"/>, without holding the calling thread during the write (restore points).</summary>
     public static async Task WriteAsync(string path, ReadOnlyMemory<byte> bytes, CancellationToken cancellationToken = default)
     {

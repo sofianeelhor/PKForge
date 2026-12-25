@@ -347,14 +347,5 @@ public static class WalkerArt
         ".33333333333333333333.",
     ];
 
-    public static readonly string[] Patch =
-    [
-        "..3....3....3..",
-        ".323..323..323.",
-        ".323..323..323.",
-        "32223322233222.3",
-        "333333333333333.",
-    ];
-
     public static readonly string[] Cursor = ["33333", ".333.", "..3.."];
 }

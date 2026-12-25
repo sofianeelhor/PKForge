@@ -30,6 +30,8 @@ public sealed class ParkArt
             canvas.Clear(SKColors.Transparent);
             canvas.DrawBitmap(source, 0, 0, paint);
             if (over is not null) canvas.DrawBitmap(over, 0, 0, paint);
+            // Read-only from here on: drawing it shares its pixels instead of copying them all, every frame.
+            bitmap.SetImmutable();
             return bitmap;
         }
         var ground = Tint(Ground, Shadows);
@@ -41,6 +43,27 @@ public sealed class ParkArt
         }
         _lit = (light, ground, pieces);
         return (ground, pieces);
+    }
+
+    private (SKColor Light, SKImage Image)? _whole;
+
+    /// <summary>The whole map in the day's light as one picture, everything standing on it included: for a view
+    /// that shows a lot of it at once. Drawn once per light; it belongs to the art.</summary>
+    public SKImage Whole(SKColor light)
+    {
+        if (_whole is { } known && known.Light == light) return known.Image;
+        var (ground, pieces) = LitBy(light);
+        using var bitmap = new SKBitmap(new SKImageInfo(ground.Width, ground.Height, SKColorType.Rgba8888, SKAlphaType.Premul));
+        using (var canvas = new SKCanvas(bitmap))
+        {
+            canvas.DrawBitmap(ground, 0, 0);
+            foreach (var piece in pieces.OrderBy(p => p.Base)) canvas.DrawBitmap(piece.Bitmap, piece.Left, piece.Top);
+        }
+        bitmap.SetImmutable();
+        var image = SKImage.FromBitmap(bitmap);
+        _whole?.Image.Dispose();
+        _whole = (light, image);
+        return image;
     }
 
     /// <summary>Takes ownership of the layers, which must have the same size. depth holds every
@@ -85,6 +108,7 @@ public sealed class ParkArt
         for (var i = 0; i < alpha.Length; i++)
             if (alpha[i] is > 0 and < 255)
                 Array.Copy(source, i / width * stride + i % width * 4, shadows, i * 4, 4);
+        ground.SetImmutable();
         return new() { Ground = ground, Shadows = Bitmap(width, height, alphaType, shadows), Pieces = pieces };
     }
 
@@ -103,6 +127,7 @@ public sealed class ParkArt
         for (var y = 0; y < height; y++)
             Marshal.Copy(pixels, y * width * 4, target + y * bitmap.RowBytes, width * 4);
         bitmap.NotifyPixelsChanged();
+        bitmap.SetImmutable();
         return bitmap;
     }
 }
@@ -117,15 +142,6 @@ public readonly record struct ParkCamera(float Scale, float Left, float Top)
     {
         var (left, top) = viewport.Corner;
         return new(viewport.Scale, left, top);
-    }
-
-    /// <summary>The scale that fills the view, looking at one point.</summary>
-    public static ParkCamera Fit(ParkMap map, int width, int height, SKPoint center)
-    {
-        var viewport = new ParkViewport(map.Width, map.Height);
-        viewport.Resize(width, height);
-        viewport.Follow(center.X, center.Y);
-        return Of(viewport);
     }
 
     /// <summary>From here on the canvas draws in art pixels.</summary>
@@ -175,7 +191,7 @@ public static class ParkPaint
 /// art pixels, so the world is painted into a small bitmap one art pixel per pixel (about 320×180
 /// at the default zoom, 36 times fewer pixels than the screen) and scaled up to the screen in one
 /// draw, nearest-neighbour. The bitmap is one art pixel bigger all round and shifted by the
-/// camera's fraction of an art pixel, so scrolling stays as smooth as before. Reused frame to
+/// camera's fraction of an art pixel, so scrolling stays smooth. Reused frame to
 /// frame; one per view (the park, the lower screen).
 /// </summary>
 public sealed class ParkLowRes : IDisposable

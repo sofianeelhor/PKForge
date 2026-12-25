@@ -30,7 +30,7 @@ public sealed class DuplicateSlotTests
         var box = party ? -1 : 0;
         using var session = new SaveEngineSession(save, "Sinking Sapphire");
         var before = session.ExportSlot(box, 0).Data;
-        // Reproduce the previous bug: native PK6 looks like an ambiguous PK6/PK7,
+        // Without its context a native PK6 looks like an ambiguous PK6/PK7,
         // and the no-context loose-file parser chooses PK7 (no transfer route back).
         Assert.IsType<PK7>(EntityFormat.GetFromBytes(before.ToArray()));
         Assert.Null(EntityConverter.ConvertToType(EntityFormat.GetFromBytes(before.ToArray())!, typeof(PK6), out _));

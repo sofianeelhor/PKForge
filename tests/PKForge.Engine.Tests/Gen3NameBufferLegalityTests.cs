@@ -5,9 +5,9 @@ using Xunit;
 namespace PKForge.Engine.Tests;
 
 /// <summary>
-/// v3.0.3 reports: legitimately obtained Gen 3 Pokémon flagged "Final terminator missing",
-/// and an ORAS-only event Malamar kept in a Pokémon Y save. Each Pokémon is built from
-/// PKHeX's own encounter templates and checked through PKForge's legality path.
+/// Legitimately obtained Gen 3 Pokémon are not flagged "Final terminator missing", nor is an
+/// ORAS-only event Malamar kept in a Pokémon Y save. Each Pokémon is built from PKHeX's own
+/// encounter templates and checked through PKForge's legality path.
 /// </summary>
 public sealed class Gen3NameBufferLegalityTests
 {
@@ -17,7 +17,7 @@ public sealed class Gen3NameBufferLegalityTests
 
     private static T Encounter<T>(PKM probe, ITrainerInfo trainer, GameVersion version, Func<T, bool> match)
         where T : IEncounterable =>
-        EncounterMovesetGenerator.GenerateEncounters(probe, trainer, ReadOnlyMemory<ushort>.Empty, version)
+        EncounterSearch.Find(probe, trainer, ReadOnlyMemory<ushort>.Empty, _ => true, int.MaxValue, version)
             .OfType<T>().First(match);
 
     /// <summary>Colosseum/XD rewrite the OT with zeroes after its terminator when handing a

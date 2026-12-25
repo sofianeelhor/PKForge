@@ -152,7 +152,7 @@ public sealed class LegalityAssistService : ILegalityAssistService
         if (!preview.Available || preview.Candidate.IsEmpty)
             return new GenerationOutcome(false, preview.Unavailable ?? "Nothing to apply.");
         if (!TryGet(session, preview.Box, preview.Slot, out var engine, out var current))
-            return new GenerationOutcome(false, "This session cannot be edited here.");
+            return new GenerationOutcome(false, "This save can't be edited here.");
         if (!Stored(current).AsSpan().SequenceEqual(preview.Basis.Span))
             return new GenerationOutcome(false, "The Pokémon changed since the preview; open the suggestion again.");
         if (current.Data.Length != preview.Candidate.Length)
@@ -162,7 +162,7 @@ public sealed class LegalityAssistService : ILegalityAssistService
         preview.Candidate.Span.CopyTo(updated.Data);
         updated.RefreshChecksum();
         Place(engine.SaveFile, preview.Box, preview.Slot, updated);
-        return new GenerationOutcome(true, $"{preview.Title}: {preview.Changes.Count} field(s) updated.");
+        return new GenerationOutcome(true, $"{preview.Title}: {Words.Count(preview.Changes.Count, "field")} updated.");
     }
 
     // ───────────────────────────── suggestions ─────────────────────────────
@@ -458,7 +458,8 @@ public sealed class LegalityAssistService : ILegalityAssistService
         if (trial is ITechRecord records)
         {
             records.ClearRecordFlags();
-            records.SetRecordFlags(moves, new LegalityAnalysis(trial).Info.EvoChainsAllGens.Get(trial.Context));
+            // An egg knows its moves from its parents: a machine it was never taught would give it away.
+            if (!trial.IsEgg) records.SetRecordFlags(moves, new LegalityAnalysis(trial).Info.EvoChainsAllGens.Get(trial.Context));
         }
         trial.HealPP();
         trial.RefreshChecksum();
@@ -588,7 +589,7 @@ public sealed class LegalityAssistService : ILegalityAssistService
     /// that lowers the total problem count the most. A step that does not strictly lower
     /// the total is never kept, so no kept step can add a problem anywhere.
     /// </summary>
-    private static (PKM Candidate, string? Failure) FixAllSafe(PKM basis, SaveFile save)
+    internal static (PKM Candidate, string? Failure) FixAllSafe(PKM basis, SaveFile save)
     {
         var work = basis.Clone();
         var la = new LegalityAnalysis(work);

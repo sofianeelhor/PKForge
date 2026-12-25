@@ -108,6 +108,11 @@ public sealed record NatureStatPreview(
     IReadOnlyList<int> Current,
     IReadOnlyList<IReadOnlyList<int>> ByNature)
 {
+    /// <summary>The Pokémon itself, for the picker's card: its sprite, its species' name and its level.</summary>
+    public SpriteLook? Look { get; init; }
+    public string? Name { get; init; }
+    public int Level { get; init; }
+
     public IReadOnlyList<int> StatsFor(int nature) => NatureFacts.IsValid(nature) && nature < ByNature.Count ? ByNature[nature] : Current;
 
     /// <summary>Per-stat change from the current stats if <paramref name="nature"/> were picked.</summary>
@@ -137,4 +142,8 @@ public interface IStatPreviewService
     /// <summary>Preview for a mon that does not exist yet (generation): 31 IVs, 0 EVs.
     /// Null on Gen 1/2 saves.</summary>
     NatureStatPreview? PreviewSpecies(ISaveEngineSession session, int species, int form, int level);
+
+    /// <summary>The calculator of a slot's Pokémon, on a copy of it; null for an empty slot, or when its
+    /// stats can't be told (a hack whose base stats are only in its ROM).</summary>
+    IStatBench? BenchFor(ISaveEngineSession session, int box, int slot);
 }

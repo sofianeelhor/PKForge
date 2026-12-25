@@ -322,7 +322,7 @@ internal static class RadicalRedData
     // Shared with every CFRU hack: see CfruNationalTraits.
 
     private static int FormOf(int species) =>
-        RomhackForms.Resolve(NationalIdOf(species), SpeciesName(species)) is ({ } form, var traits) && traits == default ? form : 0;
+        CfruForms.Of(CfruHack.RadicalRed, species) is ({ } form, var traits) && traits == default ? form : 0;
 
     /// <summary>Base stats in app order: HP, Atk, Def, SpA, SpD, Spe.</summary>
     public static int[] BaseStats(int species) => CfruNationalTraits.BaseStats(NationalIdOf(species), FormOf(species));

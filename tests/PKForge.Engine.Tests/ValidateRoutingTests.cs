@@ -56,8 +56,8 @@ public sealed class ValidateRoutingTests
     [Fact]
     public void UnboundRetroArchContainerValidatesThroughTheUnboundRoute()
     {
-        // PKHeX rejects Unbound's 0x01121999 sector signatures outright, so before the
-        // routing fix this container failed Validate even though OpenSession opens it.
+        // PKHeX rejects Unbound's 0x01121999 sector signatures outright: Validate has to route
+        // this container the way OpenSession does.
         var inner = WindowedFixture(RadicalRedFormat.CfruWindows, SaveParser.UnboundSectorSignature);
         var container = RetroArchSaveContainer.Encode(inner);
         Assert.True(RetroArchSaveContainer.IsCompressed(container));

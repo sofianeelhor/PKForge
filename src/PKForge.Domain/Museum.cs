@@ -15,6 +15,7 @@ public sealed record MuseumRecord(string Facility, string Label, int Value);
 /// <param name="FirstClearDate">The date of the first Hall of Fame entry (Gen 4-7 trainer card, Gen 6 Hall of Fame, Sword/Shield).</param>
 /// <param name="FirstClearPlayTime">The play time at the first Hall of Fame entry (Gen 3 keeps it): "12:34".</param>
 /// <param name="Cleared">The game only remembers that the League was beaten, not when or how often (Gen 2, BDSP, Scarlet/Violet).</param>
+/// <param name="Unknown">PKForge cannot tell from this game whether the League was beaten (ROM hacks of their own format, Let's Go, Legends).</param>
 public sealed record MuseumReading(
     int Generation,
     HallOfFameInfo? Fame,
@@ -24,7 +25,7 @@ public sealed record MuseumReading(
     IReadOnlyList<TrainerBadge> Badges,
     int PlayHours, int PlayMinutes,
     IReadOnlyList<MuseumRecord> Records,
-    bool Cleared = false);
+    bool Cleared = false, bool Unknown = false);
 
 /// <summary>One playthrough's hall in the museum.</summary>
 /// <param name="Key">The save's document id: what the hall stands for.</param>
@@ -37,6 +38,24 @@ public sealed record MuseumHall(
     int Pokemon, int DexCaught, int DexSeen, int DexTotal,
     DateTimeOffset? LastPlayed)
 {
+    /// <summary>Where the game takes place (<see cref="GameRegions"/>); empty when its name does not say.</summary>
+    public string Region { get; init; } = "";
+
+    /// <summary>The play time, for a game whose records are not read but whose trainer is; null when it keeps none.</summary>
+    public (int Hours, int Minutes)? Clock { get; init; }
+
+    /// <summary>How many badges, for a game that does not say which with a picture for each; null when it does not say.</summary>
+    public SaveBadges? BadgeCount { get; init; }
+
+    /// <summary>The Pokémon with the player today: who stands there when the game keeps no champion team.</summary>
+    public IReadOnlyList<HallOfFameMember> Party { get; init; } = [];
+
+    /// <summary>The types of everyone in the teams and the party, as this game has them.</summary>
+    public IReadOnlyDictionary<int, IReadOnlyList<int>> Types { get; init; } = new Dictionary<int, IReadOnlyList<int>>();
+
+    /// <summary>What they hold, by the ids of this game.</summary>
+    public IReadOnlyDictionary<int, string> Items { get; init; } = new Dictionary<int, string>();
+
     public IReadOnlyList<HallOfFameTeam> Teams => Reading.Fame?.Teams ?? [];
 
     /// <summary>Times crowned: the game's own count when it keeps one, else the teams it keeps

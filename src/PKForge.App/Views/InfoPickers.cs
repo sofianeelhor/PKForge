@@ -77,42 +77,15 @@ public static class InfoPickers
         };
 
     /// <summary>The card under the move list: name, type + category, numbers, effect, how it is learned.</summary>
+    // The card beside the list: the highlighted move's type, numbers, effect and how this Pokémon learns it.
     private static PickerPreview MovePreview(IReadOnlyDictionary<int, MoveChoice> moves, bool hasLearnData)
     {
-        var heading = InfoKit.Heading();
-        var badge = InfoKit.TypeBadge();
-        var category = new InfoKit.CategoryIcon();
-        var numbers = InfoKit.DetailLine();
-        var effect = InfoKit.Body();
-        effect.MaxLines = 3;
-        effect.LineBreakMode = LineBreakMode.TailTruncation;
-        var learn = InfoKit.Note();
-        var badges = new HorizontalStackLayout { Spacing = 4, Children = { badge, category } };
-        var card = InfoKit.Card(InfoKit.HeaderRow(heading, badges), numbers, effect, learn);
-        card.MinimumHeightRequest = 96;
-
-        void Show(PickItem? item)
+        PickItem? shown = null;
+        return new PickerPreview(null, item => shown = item)
         {
-            if (item is null || !moves.TryGetValue(item.Id, out var move))
-            {
-                heading.Text = item?.Name ?? "";
-                badges.IsVisible = numbers.IsVisible = learn.IsVisible = false;
-                effect.Text = "";
-                return;
-            }
-            badges.IsVisible = true;
-            heading.Text = item.Name;
-            InfoKit.SetType(badge, move.Type);
-            category.Category = move.Category;
-            numbers.Text = $"{TypeFacts.CategoryName(move.Category)} · Power {InfoKit.Power(move.Power)} · Accuracy {InfoKit.Accuracy(move.Accuracy)} · PP {move.PP}";
-            numbers.IsVisible = true;
-            effect.Text = move.Effect.Length > 0 ? move.Effect : "No description available.";
-            learn.IsVisible = hasLearnData;
-            learn.Text = move.Learn.Sentence;
-            learn.TextColor = InfoKit.ToneColor(move.Learn.IsLegal ? InfoKit.NoteTone.Good : InfoKit.NoteTone.Bad);
-        }
-
-        return new PickerPreview(card, Show);
+            Paint = (c, r, _) => MoveCard.Paint(c, r, shown?.Name ?? "",
+                shown is not null && moves.TryGetValue(shown.Id, out var move) ? move : null, hasLearnData),
+        };
     }
 
     /// <summary>Move rows for a Pokémon that does not exist yet: types, categories and numbers, no learn tags.</summary>
@@ -130,34 +103,6 @@ public static class InfoPickers
     }
 
     // ---------- Species card ----------
-
-    /// <summary>
-    /// The identity card shown before a Pokémon is created: typing, base stats with the
-    /// total, abilities with their slots and effects, and the gender ratio.
-    /// </summary>
-    public static View? SpeciesCard(IGameDataService data, ISaveEngineSession session, int species, int form, string name)
-    {
-        if (Info?.GetSpeciesCard(session, species, form) is not { } card) return null;
-        var children = new List<View>
-        {
-            InfoKit.HeaderRow(InfoKit.Heading($"#{species:000} {name}"), InfoKit.TypeRow(card.Types)),
-            InfoKit.BaseStatBars(card.BaseStats, card.Total),
-        };
-        foreach (var ability in card.Abilities)
-        {
-            var row = InfoKit.HeaderRow(
-                new Label { Text = NameOf(data.AbilityNames, ability.Id), FontSize = UiTokens.TextSmall, FontAttributes = FontAttributes.Bold, TextColor = UiTokens.Ink0 },
-                InfoKit.Tag(ability.Slot == "Hidden" ? "Hidden" : $"Slot {ability.Slot}",
-                    ability.Slot == "Hidden" ? Color.FromArgb("#B8860B") : UiTokens.Blueprint));
-            children.Add(row);
-            if (ability.Effect.Length > 0) children.Add(InfoKit.DetailLine(ability.Effect, maxLines: 2));
-        }
-        if (card.Gender is { } gender)
-            children.Add(InfoKit.HeaderRow(
-                new Label { Text = "Gender", FontFamily = DsChrome.PixelFont, FontSize = UiTokens.TextSmall, TextColor = UiTokens.InkSoft, VerticalTextAlignment = TextAlignment.Center },
-                new Label { Text = gender.Label, FontSize = UiTokens.TextSmall, FontAttributes = FontAttributes.Bold, TextColor = UiTokens.Ink0 }));
-        return InfoKit.Card([.. children]);
-    }
 
     // ---------- Abilities ----------
 
@@ -178,7 +123,7 @@ public static class InfoPickers
             Keywords = a.Slot,
         }).ToList();
         // HaX lifts the legality limit, not the format's: where only the slot is stored, any
-        // other pick silently fell back to the first ability on save.
+        // other pick would silently fall back to the first ability on save.
         if (!Services.HaXMode.IsOn || session is { StoresAnyAbility: false }) return items;
 
         var seen = own.Select(a => a.Id).ToHashSet();
@@ -243,7 +188,7 @@ public static class InfoPickers
                 TagColor = own ? UiTokens.Green : UiTokens.Blueprint,
             };
         }).ToList();
-        return PickerMenu.ShowAsync(host, "Tera type", items, current);
+        return PickerMenu.ShowAsync(host, "Tera Type", items, current);
     }
 
     /// <summary>What the Tera type does for this Pokémon, in one line.</summary>
@@ -252,25 +197,6 @@ public static class InfoPickers
         : matchesOwnType
             ? $"Matches its own type: {TypeFacts.Name(type)} STAB rises to 2×"
             : $"{TypeFacts.Name(type)} moves gain 1.5× STAB; keeps its own STAB";
-
-    /// <summary>
-    /// Hidden Power type chooser (types Fighting-Dark). Each row previews the IVs the
-    /// type needs from the current spread; null rows (impossible spreads) are muted.
-    /// </summary>
-    public static Task<PickItem?> ShowHiddenPowerAsync(Grid host, int? current, Func<int, IReadOnlyList<int>?> ivsFor)
-    {
-        var items = Enumerable.Range(1, 16).Select(type =>
-        {
-            var ivs = ivsFor(type);
-            return new PickItem(type, TypeFacts.Name(type), Detail: ivs is null ? "Not reachable from these IVs" : $"IVs {string.Join("/", ivs)}")
-            {
-                TypeId = type,
-                Tag = type == current ? "NOW" : null,
-                Muted = ivs is null,
-            };
-        }).ToList();
-        return PickerMenu.ShowAsync(host, "Hidden power", items, current);
-    }
 
     private static string? Blank(string? text) => string.IsNullOrWhiteSpace(text) ? null : text;
 }

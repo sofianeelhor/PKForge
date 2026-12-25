@@ -5,7 +5,6 @@ using Android.Graphics;
 using Android.OS;
 using Android.Widget;
 using PKForge.App.Services;
-using PKForge.App.Views;
 using PKForge.Chrome;
 using PKForge.Domain;
 using SkiaSharp;
@@ -15,10 +14,8 @@ namespace PKForge.App;
 
 /// <summary>
 /// Keeps the Poképark widget's snapshot: the roster, the newest journal lines and one standing
-/// sprite per resident, in the app's files. The widget used to show a camera crop of the live park
-/// written only while the park page was open; most of the time that crop held no Pokémon at all,
-/// and a widget added before the park was opened stayed empty for good (#52). The snapshot is
-/// written from the park's own stores, so the widget can fill itself without the park on screen.
+/// sprite per resident, in the app's files. Written from the park's own stores, so the widget
+/// fills itself without the park on screen (#52).
 /// </summary>
 public static class PokeparkWidgetPublisher
 {

@@ -194,8 +194,8 @@ public sealed class UnboundDataTablesTests
     [Fact]
     public void EchoedEditLeavesTheMonUntouched()
     {
-        // The editor echoes every field it was shown (in PKHeX ids). Before the bridge
-        // this rewrote species/moves/items raw: national 252 (Treecko) is ROM "Egg".
+        // The editor echoes every field it was shown (in PKHeX ids). Written raw, they are
+        // other species/moves/items: national 252 (Treecko) is ROM "Egg".
         using var session = UnboundSessionTestsAccess.Open();
         if (session is null) return;
         var before = session.ReadEntity(-1, 0);

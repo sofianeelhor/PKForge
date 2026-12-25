@@ -1,4 +1,5 @@
 using PKForge.App.Services;
+using PKForge.App.Theme;
 using PKForge.App.ViewModels;
 using PKForge.Chrome;
 using PKForge.Domain;
@@ -11,13 +12,13 @@ using SkiaSharp.Views.Maui.Controls;
 namespace PKForge.App.Views;
 
 /// <summary>
-/// The Item Bank as its own place (<see cref="ItemBankPaint"/>): the banked items on the left,
-/// any shelf game's bag on the right, and items sent either way with an amount. The game is
-/// read fresh for every move and written through the transfers' safe path (validate, restore
-/// point, atomic write); the bank goes back to what it held if that write fails. The rules are
-/// the bag's own (<see cref="ItemBankService"/>, <see cref="ItemBankTransfer"/>).
+/// The Bank's Items page (<see cref="ItemChip"/>): one line per item, what the Bank holds of it at
+/// one end and what any shelf game's bag holds at the other, and left or right to push it across.
+/// The game is read fresh for every move and written through the transfers' safe path (validate,
+/// restore point, atomic write); the bank goes back to what it held if that write fails. The rules
+/// are the bag's own (<see cref="ItemBankService"/>, <see cref="ItemBankTransfer"/>).
 /// </summary>
-public sealed class ItemBankPage : ContentPage, IPadHandler
+public sealed partial class ItemBankPage : ContentPage, IPadHandler
 {
     private readonly ItemBankStore? _store;
     private readonly TransferService? _transfer;
@@ -25,6 +26,11 @@ public sealed class ItemBankPage : ContentPage, IPadHandler
     private readonly ISaveSessionService? _sessions;
     private readonly BoxBrowserViewModel? _boxes;
     private readonly SKCanvasView _canvas = new() { EnableTouchEvents = true };
+    private readonly FrameInvalidator _frame;
+    private readonly ItemChip _chip;
+    private readonly ItemLower _lower;
+    private readonly StatusToast _toast = new();
+    private readonly Action? _livingDex;
     private readonly Grid _hostGrid;
 
     private ItemBank _bank = ItemBank.Empty;
@@ -38,26 +44,27 @@ public sealed class ItemBankPage : ContentPage, IPadHandler
 
     private List<string?> _tabs = [null];
     private int _tab;
-    private IReadOnlyList<ItemBankRow> _bankRows = [];
-    private List<BagRow> _bagRows = [];
-    private int _bankCursor, _bankScroll, _bagCursor, _bagScroll;
-    private bool _bankFocused = true;
-    private bool _menu;
-    private int _action;
-    private int _amount = 1;
+    private IReadOnlyList<ItemBankLine> _lines = [];
+    private IReadOnlyList<ItemView> _views = [];
+    private int _cursor;
+    // How many cross: to the game above 0, to the Bank below it. 0 is nothing on its way.
+    private int _push;
     private string _query = "";
     private ItemBankSort _sort = ItemBankSort.Name;
-    private string _status = "";
+    private string? _busyWith;
     private bool _busy;
 
-    private ItemBankHits? _hits;
-    private SKPoint? _pressedAt;
-    private bool _pressedOnBank;
-    private float _dragRows;
-    private bool _dragged;
-    private readonly Dictionary<string, SKImage?> _art = new(StringComparer.Ordinal);
-    private readonly HashSet<string> _artLoading = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, SKImage?> _icons = new(StringComparer.Ordinal);
+    private readonly FingerTracker _finger;
+    private readonly TouchScroller _scroller;
+    // How far the list stands from the cursor's line, in screen pixels, while a finger or its throw moves it.
+    private float _slide;
+    private VsyncLoop? _settle;
+    // What this touch does: it stopped the list, or it goes sideways to the next pouch.
+    private bool _stopped, _sideways;
+    // What each item does, from PokeAPI, asked for only when an item is under the cursor.
+    private readonly Dictionary<string, string?> _texts = new(StringComparer.Ordinal);
+    private SecondScreenClaim? _secondClaim;
+    private SecondScreenState? _second;
 
     // The generator (−, or the "Make items" plate): one game family's catalogue, searched by pouch.
     private bool _making;
@@ -67,15 +74,12 @@ public sealed class ItemBankPage : ContentPage, IPadHandler
     private int _makeTab;
     private string _makeQuery = "";
     private IReadOnlyList<ItemBankCatalogItem> _makeRows = [];
-    private int _makeCursor, _makeScroll;
-    private bool _makeMenu;
-    private int _makeAmount = 1;
+    private int _makeCursor;
+    private int _make;
     private string? _lastMade;
 
-    /// <summary>One item of the chosen game's bag, with why it stays when it may not leave.</summary>
-    private sealed record BagRow(string Pouch, int Id, int Count, string Name, string? Kept);
-
-    public ItemBankPage()
+    /// <param name="livingDex">Opens the Bank's third hall once this page is gone.</param>
+    public ItemBankPage(Action? livingDex = null)
     {
         var services = IPlatformApplication.Current?.Services;
         _store = services?.GetService<ItemBankStore>();
@@ -83,34 +87,21 @@ public sealed class ItemBankPage : ContentPage, IPadHandler
         _picker = services?.GetService<SavePickerViewModel>();
         _sessions = services?.GetService<ISaveSessionService>();
         _boxes = services?.GetService<BoxBrowserViewModel>();
+        _second = services?.GetService<SecondScreenState>();
+        _livingDex = livingDex;
         NavigationPage.SetHasNavigationBar(this, false);
+        if (ColorTheme.Current.Light) BackgroundColor = UiTokens.Housing;
 
+        _frame = new FrameInvalidator(_canvas);
+        _chip = new ItemChip(_frame.Request) { Pressed = PressedNow };
+        _finger = new FingerTracker(_canvas.InvalidateSurface);
+        _scroller = new TouchScroller(_canvas.Dispatcher, () => At * _chip.LinePitch + _slide, ScrollTo, () => Math.Max(0, Count - 1) * _chip.LinePitch,
+            () => ItemChip.Shown * _chip.LinePitch, () => new SKRect(float.MaxValue, 0, float.MaxValue, 1), FingerTracker.Slop(), grabWidth: 0,
+            at => !Moving && !_busy && _chip.OnLines(at));
+        _lower = new ItemLower(GoTo);
         _canvas.PaintSurface += PaintGuard.Wrap("ItemBankPage.OnPaint", OnPaint);
-        _canvas.Touch += OnTouch;
-        var footer = DsChrome.Footer(
-            ("A", "Choose", () => OnPadButton(PadButton.A)),
-            ("<>", "Pouch", () => OnPadButton(PadButton.Right)),
-            ("LR", "Side", () => OnPadButton(_bankFocused ? PadButton.R : PadButton.L)),
-            ("Y", "Search", () => OnPadButton(PadButton.Y)),
-            ("X", "Game", () => OnPadButton(PadButton.X)),
-            ("+", "Sort", () => OnPadButton(PadButton.Start)),
-            ("-", "Make items", () => OnPadButton(PadButton.Select)),
-            ("B", "Back", () => OnPadButton(PadButton.B)));
-        var body = new Grid
-        {
-            Padding = new Thickness(14, 12, 14, 8),
-            Children = { _canvas },
-        };
-        var bodyHost = new Grid { Children = { DsChrome.GridBackground(), body } };
-        var root = new Grid
-        {
-            RowDefinitions = [new(GridLength.Auto), new(GridLength.Auto), new(GridLength.Star), new(GridLength.Auto)],
-            Children = { DsChrome.TitleBar(), DsChrome.StatusStrip("Item Bank", "Open"), bodyHost, footer },
-        };
-        Grid.SetRow((View)root.Children[1], 1);
-        Grid.SetRow(bodyHost, 2);
-        Grid.SetRow(footer, 3);
-        _hostGrid = new Grid { Children = { root } };
+        _canvas.Touch += TouchGuard.Wrap("ItemBankPage.OnTouch", OnTouch);
+        _hostGrid = new Grid { Children = { _canvas, _toast } };
         Content = _hostGrid;
     }
 
@@ -120,7 +111,11 @@ public sealed class ItemBankPage : ContentPage, IPadHandler
     {
         base.OnAppearing();
         MusicMenu.Enter(MusicPlace.Bank);
+        TouchMode.Changed += OnStyleChanged;
         IPlatformApplication.Current?.Services.GetService<GamepadRouter>()?.Push(this);
+        _secondClaim ??= _second?.Routes.CreateClaim(SecondScreenOwner.ItemBank);
+        _secondClaim?.Activate();
+        if (_second is not null) _second.ItemLower = _lower;
         ReadBank();
         if (!_started)
         {
@@ -135,8 +130,13 @@ public sealed class ItemBankPage : ContentPage, IPadHandler
     protected override void OnDisappearing()
     {
         base.OnDisappearing();
+        Rest();
+        TouchMode.Changed -= OnStyleChanged;
+        DropTouch();
         MusicMenu.Leave(MusicPlace.Bank);
         IPlatformApplication.Current?.Services.GetService<GamepadRouter>()?.Remove(this);
+        _secondClaim?.Release();
+        if (_second is not null) _second.ItemLower = null;
     }
 
     protected override void OnNavigatedFrom(NavigatedFromEventArgs args)
@@ -151,15 +151,12 @@ public sealed class ItemBankPage : ContentPage, IPadHandler
     {
         _view?.Dispose();
         _view = null;
-        foreach (var image in _art.Values) image?.Dispose();
-        foreach (var image in _icons.Values) image?.Dispose();
-        _art.Clear();
-        _icons.Clear();
+        FreeTouch();
     }
 
     protected override bool OnBackButtonPressed()
     {
-        OnPadButton(PadButton.B);
+        if (TouchMode.On) Leave(); else OnPadButton(PadButton.B);
         return true;
     }
 
@@ -174,7 +171,7 @@ public sealed class ItemBankPage : ContentPage, IPadHandler
         try { _bank = ReadStore(); }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or System.Text.Json.JsonException)
         {
-            _status = $"The Item Bank could not be read. {Domain.ErrorText.Plain(error)}";
+            Report(Domain.ErrorText.After("The Item Bank couldn't be read.", error));
         }
     }
 
@@ -189,13 +186,14 @@ public sealed class ItemBankPage : ContentPage, IPadHandler
             if (!ItemBankService.IsSupported(session))
             {
                 session.Dispose();
-                Report($"{target.GameLabel}: the Item Bank cannot read this game's bag.");
+                Report($"{target.GameLabel}: the Item Bank can't read this game's bag.");
                 return;
             }
             _view?.Dispose();
             _view = session;
             _target = target;
             _targetTitle = target.GameLabel;
+            _trainer = Trainer(session);
             LoadView();
             // The maker follows the game chosen here: items made for another family would not
             // go into it. Picked again from this game the next time the maker opens.
@@ -204,14 +202,21 @@ public sealed class ItemBankPage : ContentPage, IPadHandler
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException
                                           or NotSupportedException or InvalidDataException or ArgumentException)
         {
-            Report($"{target.GameLabel} could not be opened. {Domain.ErrorText.Plain(error)}");
+            Report(Domain.ErrorText.After($"{target.GameLabel} couldn't be opened.", error));
             return;
         }
         _tab = Math.Max(0, _tabs.IndexOf(keep));
-        _bagCursor = 0;
-        _bagScroll = 0;
-        _status = "";
+        _cursor = 0;
+        _push = 0;
         Rebuild();
+    }
+
+    private string _trainer = "";
+
+    private static string Trainer(ISaveEngineSession session)
+    {
+        try { return session.GetTrainer().Name; }
+        catch (Exception error) when (error is InvalidOperationException or NotSupportedException) { return ""; }
     }
 
     private void LoadView()
@@ -239,7 +244,7 @@ public sealed class ItemBankPage : ContentPage, IPadHandler
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException or InvalidDataException)
             {
-                _status = $"{target.GameLabel} could not be read again. {Domain.ErrorText.Plain(error)}";
+                Report(Domain.ErrorText.After($"{target.GameLabel} couldn't be read again.", error));
             }
         }
         Rebuild();
@@ -247,24 +252,36 @@ public sealed class ItemBankPage : ContentPage, IPadHandler
 
     private string ItemName(int id) => id < _names.Count && _names[id].Length > 0 ? _names[id] : $"#{id}";
 
-    /// <summary>The lists for the tab, search and sort; cursors stay in range.</summary>
+    /// <summary>The list for the pouch, search and sort; the cursor stays in range.</summary>
     private void Rebuild()
     {
         if (_tab >= _tabs.Count) _tab = 0;
         var pouch = _tabs[_tab];
-        _bankRows = ItemBankShelf.Rows(_bank, pouch, _query, _sort,
+        var bank = ItemBankShelf.Rows(_bank, pouch, _query, _sort,
             _view is null ? null : key => _places.GetValueOrDefault(key), _family,
             (entry, place) => place is { } p ? ItemName(p.ItemId) : entry.Name);
-        _bagRows = [];
+        var bag = new List<ItemBagItem>();
         if (_view is { } session)
             foreach (var p in _bag.Where(p => pouch is null || p.Name == pouch))
                 foreach (var item in p.Items.Where(i => i.Count > 0))
-                    _bagRows.Add(new BagRow(p.Name, item.Id, item.Count, ItemName(item.Id), Kept(session, p.Name, item.Id)));
-        _bankCursor = Math.Clamp(_bankCursor, 0, Math.Max(0, _bankRows.Count - 1));
-        _bagCursor = Math.Clamp(_bagCursor, 0, Math.Max(0, _bagRows.Count - 1));
-        if (CurrentCount == 0) _menu = false;
-        KeepInView();
+                    bag.Add(new ItemBagItem(p.Name, item.Id, item.Count, ItemName(item.Id), Kept(session, p.Name, item.Id)));
+        _lines = ItemBankShelf.Lines(bank, bag, _query, _sort);
+        _views = [.. _lines.Select(l => new ItemView(l.Name, l.Bank?.Entry.Name ?? l.Name, l.Banked, l.InBag, Note(l),
+            l.Bank?.Reason is not null || l.Bank is null && l.Bag?.Kept is not null))];
+        _cursor = Math.Clamp(_cursor, 0, Math.Max(0, _lines.Count - 1));
+        _push = 0;
+        Rest();
         Invalidate();
+    }
+
+    /// <summary>In two words why a line is stuck on its side; the whole reason comes when one tries.</summary>
+    private string? Note(ItemBankLine line)
+    {
+        if (line.Bank is { Reason: not null } row)
+            return ItemBankKeys.IsMachineKey(row.Entry.Key) ? $"Only in {Short(ItemBankShelf.LatestGame(row.Entry))}" : $"Not in {Short(_targetTitle ?? "this game")}";
+        if (line.Bank is null && line.Bag is { Kept: not null } item)
+            return item.Pouch == "KeyItems" ? "Key item" : "Stays here";
+        return null;
     }
 
     private static string? Kept(ISaveEngineSession session, string pouch, int id)
@@ -273,242 +290,299 @@ public sealed class ItemBankPage : ContentPage, IPadHandler
         catch (InvalidOperationException error) { return error.Message; }
     }
 
-    private int CurrentCount => _bankFocused ? _bankRows.Count : _bagRows.Count;
-    private ItemBankRow? BankRow => _bankCursor < _bankRows.Count ? _bankRows[_bankCursor] : null;
-    private BagRow? BagItem => _bagCursor < _bagRows.Count ? _bagRows[_bagCursor] : null;
+    private ItemBankLine? Line => _cursor < _lines.Count ? _lines[_cursor] : null;
 
     // ── Painting ─────────────────────────────────────────────────────────────
 
-    private void Invalidate() => MainThread.BeginInvokeOnMainThread(_canvas.InvalidateSurface);
+    private void Invalidate() => _frame.Request();
 
     private void Report(string message)
     {
-        _status = message;
+        _busyWith = null;
+        MainThread.BeginInvokeOnMainThread(() => _toast.Show(message));
         Invalidate();
     }
 
-    private int VisibleRows => ItemBankPaint.VisibleRows(new SKSizeI((int)_canvas.CanvasSize.Width, (int)_canvas.CanvasSize.Height), _making);
+    /// <summary>What is going on, at the foot of the page until it ends.</summary>
+    private void Busy(string? message)
+    {
+        _busyWith = message;
+        Invalidate();
+    }
 
     private void OnPaint(object? sender, SKPaintSurfaceEventArgs args)
     {
         var c = args.Surface.Canvas;
         c.Clear(SKColors.Transparent);
-        var visible = ItemBankPaint.VisibleRows(new SKSizeI(args.Info.Width, args.Info.Height), _making);
-        var tabs = _tabs.Select(p => p is null
-            ? new BagScenePouch("All", Icon("item"), _bank.Entries.Count)
-            : new BagScenePouch(BagPouchLooks.Of(p).Title, Icon(BagPouchLooks.Of(p).Icon), _bag.FirstOrDefault(b => b.Name == p)?.Items.Count ?? 0)).ToList();
-        var all = _tabs[_tab] is null;
-        var bank = _bankRows.Select((row, i) => new ItemBankSceneRow(row.Name, row.Entry.Count,
-            Art(row.Name, i, _bankScroll, visible), BankNote(row), Dimmed: _view is not null && !row.CanWithdraw)).ToList();
-        var bag = _bagRows.Select((row, i) => new ItemBankSceneRow(row.Name, row.Count, Art(row.Name, i, _bagScroll, visible),
-            row.Kept ?? (all ? BagPouchLooks.Of(row.Pouch).Title : null), Dimmed: row.Kept is not null)).ToList();
-        var scene = new ItemBankScene(tabs, _tab, bank, _bankCursor, _bankScroll, _targetTitle, bag, _bagCursor, _bagScroll,
-            _bankFocused, _query, ItemBankShelf.Label(_sort), Detail(), _menu ? Menu() : null,
-            HardcoreMode.Guard.CanEditInventory, _status, Sections(), null, _making ? MakerScene(visible) : null);
-        _hits = ItemBankPaint.Paint(c, args.Info, scene, BoxBrowserPage.PixelTypeface());
-    }
-
-    /// <summary>The Bank's two halves, as the Pokémon Bank paints them: this page is "Items".</summary>
-    private IReadOnlyList<BankSection> Sections()
-    {
-        var mons = IPlatformApplication.Current?.Services.GetService<IBankService>()?.Count;
-        return
-        [
-            new BankSection("Pokémon", Icon("bank"), mons is { } count ? count.ToString(System.Globalization.CultureInfo.CurrentCulture) : null),
-            new BankSection("Items", Icon("bag"), _bank.Entries.Count.ToString(System.Globalization.CultureInfo.CurrentCulture)),
-        ];
-    }
-
-    private ItemMakerScene MakerScene(int visible)
-    {
-        var tabs = _makeTabs.Select((p, t) => p is null
-            ? new BagScenePouch("All", Icon("item"), _catalog.Count)
-            : new BagScenePouch(BagPouchLooks.Of(p).Title, Icon(BagPouchLooks.Of(p).Icon), _makeTabCounts.ElementAtOrDefault(t))).ToList();
-        var all = _makeTabs[_makeTab] is null;
-        var counts = BankCounts();
-        var rows = _makeRows.Select((item, i) => new ItemBankSceneRow(item.Recipe.Name, counts.GetValueOrDefault(item.Recipe.Key),
-            ArtFor(item.EnglishName, i >= _makeScroll && i <= _makeScroll + visible || i == _makeCursor),
-            all ? BagPouchLooks.Of(item.Pouch).Title : null)).ToList();
-        var facts = new List<string>();
-        if (MakeItem is { } chosen)
+        if (TouchMode.On)
         {
-            var banked = _bank.CountOf(chosen.Recipe.Key);
-            facts.Add($"{BagPouchLooks.Of(chosen.Pouch).Title} · Gen {chosen.Recipe.Generation}");
-            facts.Add($"Up to {chosen.Recipe.StackCap} in one stack in this game");
-            facts.Add(banked > 0 ? $"×{banked} already in the Item Bank" : "None in the Item Bank yet");
-            facts.Add(ItemBankKeys.IsMachineKey(chosen.Recipe.Key)
-                ? "Only for these games"
-                : "Any game that has it can take it");
+            PaintTouch(c, args.Info);
+            ShowBelow();
+            return;
         }
-        return new ItemMakerScene(_makeFamily?.Label ?? "", tabs, _makeTab, rows, _makeCursor, _makeScroll, _makeQuery, facts,
-            _makeMenu ? MakeMenu() : null);
+        var scene = _making ? MakerScene() : BankScene();
+        _chip.Paint(c, args.Info, scene);
+        ShowBelow();
     }
 
-    // The maker's counts, kept out of paint: each pouch's size per catalogue, and the bank's
-    // count per item key for the bank it was made from (an ItemBank never changes in place).
-    private int[] _makeTabCounts = [];
-    private ItemBank? _countsOf;
-    private Dictionary<string, int> _counts = new(StringComparer.Ordinal);
+    private IReadOnlyList<ItemView?> Around(IReadOnlyList<ItemView> views, int cursor) =>
+        [.. Enumerable.Range(cursor - ItemChip.Above, ItemChip.Shown).Select(i => i >= 0 && i < views.Count ? views[i] : null)];
 
-    private Dictionary<string, int> BankCounts()
+    /// <summary>The line just out of sight above or below, for a list on the move.</summary>
+    private static ItemView? Beside(IReadOnlyList<ItemView> views, int cursor, int way) =>
+        views.ElementAtOrDefault(way < 0 ? cursor - ItemChip.Above - 1 : cursor - ItemChip.Above + ItemChip.Shown);
+
+    private static int Pokemon => IPlatformApplication.Current?.Services.GetService<IBankService>()?.Count ?? 0;
+
+    private ItemPouch PouchOf(string? pouch, int count) =>
+        pouch is null ? new ItemPouch("all", "All", count) : new ItemPouch(BagPouchLooks.Of(pouch).Icon, BagPouchLooks.Of(pouch).Title, count);
+
+    private int CountIn(string? pouch, int index)
     {
-        if (ReferenceEquals(_countsOf, _bank)) return _counts;
-        _counts = new Dictionary<string, int>(StringComparer.Ordinal);
-        foreach (var entry in _bank.Entries) _counts.TryAdd(entry.Key, entry.Count);
-        _countsOf = _bank;
-        return _counts;
+        if (index == _tab) return _lines.Count;
+        if (pouch is null) return _bag.Sum(p => p.Items.Count(i => i.Count > 0)) + _bank.Entries.Count;
+        return _bag.Where(p => pouch is null || p.Name == pouch).Sum(p => p.Items.Count(i => i.Count > 0)) + _places.Count(p => p.Value.Pouch == pouch && _bank.CountOf(p.Key) > 0);
     }
 
-    private string BankNote(ItemBankRow row)
+    private ItemScene BankScene()
     {
-        if (row.Reason is { } reason) return reason;
-        var from = $"from {ItemBankShelf.LatestGame(row.Entry)}";
-        if (row.Place is not { } place) return from;
-        var held = _bag.FirstOrDefault(p => p.Name == place.Pouch)?.Items.FirstOrDefault(i => i.Id == place.ItemId)?.Count ?? 0;
-        return $"×{held} in {BagPouchLooks.Of(place.Pouch).Title} · {from}";
-    }
-
-    private string? Detail()
-    {
-        if (_bankFocused) return BankRow is { } row ? $"From {ItemBankShelf.Origins(row.Entry)}" : null;
-        return BagItem is { } item ? $"×{item.Count} in {BagPouchLooks.Of(item.Pouch).Title} · {_targetTitle}" : null;
-    }
-
-    private IReadOnlyList<string> Actions => _bankFocused
-        ? [_targetTitle is { } game ? $"Send to {game}" : "Send to a game", "Throw away"]
-        : ["To the Item Bank"];
-
-    private int MostAmount => _bankFocused ? BankRow?.Entry.Count ?? 1 : BagItem?.Count ?? 1;
-
-    /// <summary>Why the focused row's move cannot happen, or null when it can.</summary>
-    private string? Refusal()
-    {
-        if (_bankFocused)
+        var line = Line;
+        var game = Short(_targetTitle ?? "");
+        var (banked, held) = (line?.Banked ?? 0, line?.InBag ?? 0);
+        ItemTicks? ticks = _push == 0 ? null : _push > 0 ? new ItemTicks(banked - _push, _push, held) : new ItemTicks(banked, -_push, held + _push);
+        var refusal = _push == 0 ? null : Refusal();
+        List<(string, string)> keys = [];
+        if (_push != 0)
         {
-            if (_action != 0) return null;
-            if (_view is null) return "Choose a game first: X picks one from the shelf.";
-            if (!HardcoreMode.Guard.CanEditInventory) return HardcoreMode.StatusFor(SaveAction.EditInventory);
-            return BankRow is { CanWithdraw: false } row ? row.Reason ?? "This game cannot hold it." : null;
+            if (refusal is null) keys.Add(("A", $"{(_push > 0 ? "Send" : "Take")} {Math.Abs(_push)}"));
+            keys.Add(("LR", "10 at a time"));
+            keys.Add(("Y", "All"));
+            if (_push > 0) keys.Add(("X", "Throw away"));
+            keys.Add(("B", "Cancel"));
         }
-        if (!HardcoreMode.Guard.CanEditInventory) return HardcoreMode.StatusFor(SaveAction.EditInventory);
-        return BagItem?.Kept;
-    }
-
-    private ItemBankSceneMenu Menu() => new(Actions, _action, _amount, Refusal());
-
-    private SKImage? Icon(string name)
-    {
-        if (_icons.TryGetValue(name, out var known)) return known;
-        SKImage? image = null;
-        try
+        else
         {
-            using var bitmap = SKBitmap.Decode(PksmIcons.GetPng(name, PksmIcons.White));
-            image = bitmap is null ? null : SKImage.FromBitmap(bitmap);
+            if (held > 0 && line!.Bag!.Kept is null) keys.Add(("◀", "To the Bank"));
+            if (banked > 0) keys.Add(("▶", game.Length > 0 && line!.Bank!.Reason is null ? $"To {game}" : "Throw away"));
+            keys.Add(("B", _query.Length > 0 ? "Clear search" : "Back"));
         }
-        catch (Exception error) when (error is IOException or FileNotFoundException or ArgumentException) { }
-        _icons[name] = image;
-        return image;
+        var shut = !HardcoreMode.Guard.CanEditInventory;
+        return new ItemScene
+        {
+            Lines = Around(_views, _cursor), Slide = _slide, Before = Beside(_views, _cursor, -1), After = Beside(_views, _cursor, 1),
+            Pouches = [.. _tabs.Select((p, i) => PouchOf(p, CountIn(p, i)))],
+            Pouch = _tab,
+            Game = _targetTitle is null ? "No game" : game,
+            Under = _targetTitle is null ? "" : _trainer.Length > 0 ? $"{_trainer}'s bag" : "The bag",
+            Change = _targetTitle is null ? "Choose" : "Change",
+            GameIcon = _target is { } save ? AutopilotArt.Save(save, _frame.Request) : null,
+            Hero = _target is { } shown ? AutopilotArt.HeroOf(shown, _frame.Request) : null,
+            LeftLabel = "Bank",
+            RightLabel = _targetTitle is null ? "" : "In the bag",
+            LeftCount = banked - _push,
+            RightCount = held + _push,
+            Ticks = ticks,
+            Say = _push != 0
+                ? [refusal ?? (_push > 0 ? $"Send {_push} to {game}" : $"Take {-_push} from {game}")]
+                : line is null ? EmptyHint() : About(line.Bank?.Entry.Name ?? line.Name),
+            Empty = _query.Length > 0 ? $"No \"{_query}\"" : "Nothing here",
+            Legs = [new("key:+", "Make items"), new("key:-", "Search"), new("key:Y", _sort switch { ItemBankSort.Count => "By count", ItemBankSort.Recent => "Latest", ItemBankSort.Game => "By game", _ => "By name" })],
+            Leg = 0,
+            Keys = keys,
+            Left = _busyWith ?? (shut ? "Hardcore: bags can't change" : _query.Length > 0 ? $"\"{_query}\"" : null),
+            Pokemon = Pokemon,
+            Items = _bank.Entries.Count,
+        };
     }
 
-    /// <summary>The item's art from the bag's own source, fetched once, only for the rows on screen.</summary>
-    private SKImage? Art(string name, int index, int scroll, int visible) =>
-        ArtFor(name, index >= scroll && index <= scroll + visible || name == BankRow?.Name || name == BagItem?.Name);
+    private IReadOnlyList<string> EmptyHint() =>
+        _query.Length > 0 ? ["Try part of its name."] : _targetTitle is null ? ["Choose a game to take items from,", "or make some."] : [];
 
-    private SKImage? ArtFor(string name, bool onScreen)
+    /// <summary>What an item does, on the open line's two.</summary>
+    private IReadOnlyList<string> About(string english)
     {
-        if (_art.TryGetValue(name, out var image)) return image;
-        if (!onScreen) return null;
-        if (_artLoading.Add(name)) _ = LoadArtAsync(name);
+        if (Text(english) is not { } text) return [];
+        const float width = 208;
+        var lines = SummaryInk.Wrap(text, 12, width);
+        return lines.Count <= 2 ? lines : [lines[0], ChipArt.Fit(string.Join(' ', lines.Skip(1)), width)];
+    }
+
+    /// <summary>What the item does, fetched once; null until it arrives (or when there is none).</summary>
+    private string? Text(string name)
+    {
+        if (_texts.TryGetValue(name, out var known)) return known;
+        // Only where the list stops: a throw passes hundreds of them.
+        if (Rolling) return null;
+        _texts[name] = null;
+        _ = LoadTextAsync(name);
         return null;
     }
 
-    private async Task LoadArtAsync(string name)
+    private async Task LoadTextAsync(string name)
     {
-        var path = await ItemArt.GetAsync(name) ?? ItemArt.PlaceholderPath();
-        SKImage? image = null;
-        try
-        {
-            using var bitmap = SKBitmap.Decode(path);
-            image = bitmap is null ? null : SKImage.FromBitmap(bitmap);
-        }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+        var text = await ItemText.GetAsync(name);
+        if (text is null) return;
         MainThread.BeginInvokeOnMainThread(() =>
         {
-            _art[name] = image;
-            _canvas.InvalidateSurface();
+            _texts[name] = text;
+            Invalidate();
         });
+    }
+
+    /// <summary>The lower screen: the whole pouch, and where the item under the cursor goes and came from.</summary>
+    private void ShowBelow()
+    {
+        if (_making)
+        {
+            var item = MakeItem;
+            _lower.Show(PouchOf(_makeTabs[_makeTab], 0).Title, "In the Bank", "", _makeViews, _makeCursor,
+                item is null ? "" : $"{BagPouchLooks.Of(item.Pouch).Title} · up to {item.Recipe.StackCap}",
+                item is null ? "" : ItemBankKeys.IsMachineKey(item.Recipe.Key) ? "Goes to these games only" : $"Gen {item.Recipe.Generation} games and later",
+                item is null ? "" : Text(item.EnglishName) ?? "");
+            return;
+        }
+        var line = Line;
+        var pouch = line?.Bag?.Pouch ?? line?.Bank?.Place?.Pouch;
+        _lower.Show(PouchOf(_tabs[_tab], 0).Title, _targetTitle is null ? "In the Bank" : "Bank above", _targetTitle is null ? "" : $"{Short(_targetTitle)} below", _views, _cursor,
+            line is null ? "" : pouch is null ? line.Name : $"{line.Name} · {BagPouchLooks.Of(pouch).Title}",
+            line?.Bank is { } row ? $"From {ItemBankShelf.Origins(row.Entry)}" : "",
+            line is null ? "" : line.Bank?.Reason ?? line.Bag?.Kept ?? Text(line.Bank?.Entry.Name ?? line.Name) ?? "");
+    }
+
+    /// <summary>A tap below: the cursor goes there.</summary>
+    private void GoTo(int index)
+    {
+        if (_busy) return;
+        Rest();
+        if (_making) { _make = 0; _makeCursor = Math.Clamp(index, 0, Math.Max(0, _makeRows.Count - 1)); }
+        else { _push = 0; _cursor = Math.Clamp(index, 0, Math.Max(0, _lines.Count - 1)); }
+        Invalidate();
+    }
+
+    /// <summary>A game's name without the series' word, for a label: "Pokémon HeartGold" → "HeartGold".</summary>
+    private static string Short(string game) => game.StartsWith("Pokémon ", StringComparison.Ordinal) ? game["Pokémon ".Length..] : game;
+
+    private IReadOnlyList<ItemView> _makeViews = [];
+
+    private ItemScene MakerScene()
+    {
+        var item = MakeItem;
+        var banked = item is null ? 0 : _bank.CountOf(item.Recipe.Key);
+        var refusal = _make > 0 ? MakeRefusal() : null;
+        var label = (_makeFamily?.Label ?? "").Split(" / ");
+        List<(string, string)> keys = _make == 0 ? [("A", "Make"), ("B", _makeQuery.Length > 0 ? "Clear search" : "Back")]
+            : refusal is null ? [("A", $"Make {_make}"), ("LR", "10 at a time"), ("Y", "All"), ("B", "Cancel")] : [("B", "Cancel")];
+        return new ItemScene
+        {
+            Making = true,
+            Lines = Around(_makeViews, _makeCursor), Slide = _slide, Before = Beside(_makeViews, _makeCursor, -1), After = Beside(_makeViews, _makeCursor, 1),
+            Pouches = [.. _makeTabs.Select((p, t) => PouchOf(p, _makeTabCounts.ElementAtOrDefault(t)))],
+            Pouch = _makeTab,
+            Game = label[0],
+            Under = label.Length > 1 ? label[1] : "",
+            Change = "Change",
+            GameIcon = AutopilotArt.Game(label[0], _frame.Request),
+            LeftLabel = "Make",
+            RightLabel = "Bank",
+            LeftCount = _make,
+            RightCount = banked + _make,
+            Ticks = _make > 0 ? new ItemTicks(0, _make, banked) : null,
+            Say = _make > 0 ? [refusal ?? $"Make {_make} for the Bank"] : item is null ? ["Try part of its name."] : About(item.EnglishName),
+            Empty = _makeQuery.Length > 0 ? $"No \"{_makeQuery}\"" : "Nothing here",
+            Legs = [new("key:+", "Done"), new("key:-", "Search")],
+            Leg = 0,
+            Keys = keys,
+            Left = _busyWith ?? (_makeQuery.Length > 0 ? $"\"{_makeQuery}\"" : null),
+            Pokemon = Pokemon,
+            Items = _bank.Entries.Count,
+        };
+    }
+
+    // Each pouch's size in the catalogue, counted when it is read.
+    private int[] _makeTabCounts = [];
+
+    /// <summary>What each line of the catalogue shows: its name and how many the Bank holds.</summary>
+    private void ViewMaker()
+    {
+        var counts = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (var entry in _bank.Entries) counts.TryAdd(entry.Key, entry.Count);
+        _makeViews = [.. _makeRows.Select(i => new ItemView(i.Recipe.Name, i.EnglishName, 0, counts.GetValueOrDefault(i.Recipe.Key), null, false))];
+    }
+
+    /// <summary>Why what is on its way cannot arrive, or null when it can.</summary>
+    private string? Refusal()
+    {
+        if (!HardcoreMode.Guard.CanEditInventory) return HardcoreMode.StatusFor(SaveAction.EditInventory);
+        if (_push < 0) return Line?.Bag?.Kept;
+        if (_view is null) return "Choose a game to send it to.";
+        return Line?.Bank is { CanWithdraw: false } row ? row.Reason ?? "This game can't hold it." : null;
     }
 
     // ── Moving around ────────────────────────────────────────────────────────
 
-    private void KeepInView()
-    {
-        var visible = VisibleRows;
-        static int Fit(int cursor, int scroll, int count, int visible)
-        {
-            if (cursor < scroll) scroll = cursor;
-            else if (cursor >= scroll + visible) scroll = cursor - visible + 1;
-            return Math.Clamp(scroll, 0, Math.Max(0, count - visible));
-        }
-        _bankScroll = Fit(_bankCursor, _bankScroll, _bankRows.Count, visible);
-        _bagScroll = Fit(_bagCursor, _bagScroll, _bagRows.Count, visible);
-    }
-
     private void MoveCursor(int delta)
     {
-        if (CurrentCount == 0) return;
-        if (_bankFocused) _bankCursor = Math.Clamp(_bankCursor + delta, 0, _bankRows.Count - 1);
-        else _bagCursor = Math.Clamp(_bagCursor + delta, 0, _bagRows.Count - 1);
-        KeepInView();
+        if (_lines.Count == 0) return;
+        Rest();
+        _cursor = Math.Clamp(_cursor + delta, 0, _lines.Count - 1);
         Invalidate();
     }
 
     private void SwitchTab(int index)
     {
-        if (_tabs.Count == 0) return;
+        if (_tabs.Count < 2) return;
         _tab = ((index % _tabs.Count) + _tabs.Count) % _tabs.Count;
-        _bankCursor = _bagCursor = _bankScroll = _bagScroll = 0;
-        _menu = false;
+        _cursor = 0;
         Rebuild();
     }
 
-    private void Focus(bool bank)
+    /// <summary>
+    /// Pushes the item one way or the other. Back at nothing the line closes; an item that may not
+    /// leave its side says why and does not move.
+    /// </summary>
+    private void Push(int by)
     {
-        if (_bankFocused == bank) return;
-        _bankFocused = bank;
-        _menu = false;
-        Invalidate();
-    }
-
-    private void OpenMenu()
-    {
-        if (CurrentCount == 0) return;
-        _menu = true;
-        _action = 0;
-        _amount = 1;
-        _status = ""; // the last move's report belongs to another item
-        Invalidate();
-    }
-
-    private void ChangeAmount(int delta)
-    {
-        _amount = ItemBankShelf.Step(_amount, delta, MostAmount);
+        if (_busy || Line is not { } line) return;
+        if (by < 0 && _push <= 0)
+        {
+            if (line.Bag is null) { if (_push == 0) Report(_targetTitle is null ? "Choose a game to take items from." : $"{Short(_targetTitle)} has none."); return; }
+            if (line.Bag.Kept is { } kept) { Report(kept); return; }
+        }
+        if (by > 0 && _push >= 0 && line.Bank is null)
+        {
+            if (_push == 0) Report("The Bank has none.");
+            return;
+        }
+        if (_push == 0 && !HardcoreMode.Guard.CanEditInventory && by < 0) { Report(HardcoreMode.StatusFor(SaveAction.EditInventory)); return; }
+        var least = line.Bag is { Kept: null } bag ? -bag.Count : 0;
+        var to = Math.Clamp(_push + by, least, line.Banked);
+        // A jump of ten stops at nothing before it turns the other way.
+        if (Math.Sign(to) == -Math.Sign(_push) && _push != 0) to = 0;
+        Rest();
+        _push = to;
         Invalidate();
     }
 
     private async Task SearchAsync()
     {
-        var typed = await TextPopup.ShowLineAsync(_hostGrid, "Search the Item Bank", "Part of the item's name", _query, confirm: "Search");
+        var typed = await TextPopup.ShowLineAsync(_hostGrid, "Search items", "Part of the item's name", _query, confirm: "Search");
         if (typed is null) return;
-        _query = typed.Trim();
-        _bankCursor = _bankScroll = 0;
+        SetQuery(typed.Trim());
+    }
+
+    private void SetQuery(string query)
+    {
+        _query = query;
+        // A search looks through every pouch: the player may not know where the game keeps it.
+        if (_query.Length > 0) _tab = 0;
+        _cursor = 0;
         Rebuild();
     }
 
     private void CycleSort()
     {
         _sort = ItemBankShelf.Next(_sort);
-        _bankCursor = _bankScroll = 0;
+        _cursor = 0;
         Rebuild();
     }
 
@@ -524,9 +598,9 @@ public sealed class ItemBankPage : ContentPage, IPadHandler
         var open = _sessions?.Current?.Document.DocumentId;
         var labels = BankPage.TransferLabels(shelf);
         // Twin saves are long labels: the file and its folder underneath tell them apart at a glance.
-        var options = shelf.Select((save, i) => new PadOption(save.DocumentId == open ? $"{labels[i]} (open)" : labels[i], Glyph: "●",
-            Accent: SaveColors.For(save.Identity?.ColorKey, save.Generation),
-            Detail: SaveTargets.Detail(save))).ToArray();
+        var games = await GameIcons.OfAllAsync(shelf);
+        var options = shelf.Select((save, i) => new PadOption(save.DocumentId == open ? $"{labels[i]} (open)" : labels[i],
+            IconPath: "game", Detail: SaveTargets.Detail(save), Game: games[i])).ToArray();
         var start = _target is { } now ? Math.Max(0, shelf.ToList().FindIndex(s => s.DocumentId == now.DocumentId)) : 0;
         var choice = await PadMenu.ShowAtAsync(_hostGrid, "Trade items with", null, start, options);
         var index = Array.FindIndex(options, o => o.Label == choice);
@@ -538,28 +612,15 @@ public sealed class ItemBankPage : ContentPage, IPadHandler
 
     private async Task ActAsync()
     {
-        if (_busy) return;
+        if (_busy || _push == 0 || Line is not { } line) return;
         if (Refusal() is { } refusal) { Report(refusal); return; }
-        if (_bankFocused && BankRow is { } banked)
-        {
-            if (_action == 1) await DiscardAsync(banked);
-            else await WithdrawAsync(banked);
-        }
-        else if (!_bankFocused && BagItem is { } item) await DepositAsync(item);
-    }
-
-    private Task WithdrawAsync(ItemBankRow row)
-    {
-        var amount = _amount;
-        return MoveAsync($"{row.Name} ×{amount} from the Item Bank", (session, commit) =>
-            ItemBankTransfer.WithdrawAsync(session, _store!, commit, row.Entry.Key, amount, row.Name));
-    }
-
-    private Task DepositAsync(BagRow item)
-    {
-        var amount = _amount;
-        return MoveAsync($"{item.Name} ×{amount} sent to the Item Bank", (session, commit) =>
-            ItemBankTransfer.DepositAsync(session, _store!, commit, item.Pouch, item.Id, amount));
+        var amount = Math.Abs(_push);
+        if (_push > 0 && line.Bank is { } banked)
+            await MoveAsync($"{banked.Name} ×{amount} from the Item Bank", (session, commit) =>
+                ItemBankTransfer.WithdrawAsync(session, _store!, commit, banked.Entry.Key, amount, banked.Name));
+        else if (_push < 0 && line.Bag is { } item)
+            await MoveAsync($"{item.Name} ×{amount} sent to the Item Bank", (session, commit) =>
+                ItemBankTransfer.DepositAsync(session, _store!, commit, item.Pouch, item.Id, amount));
     }
 
     /// <summary>
@@ -572,28 +633,38 @@ public sealed class ItemBankPage : ContentPage, IPadHandler
         if (_store is null || _transfer is null || _target is not { } target) return;
         if (HardcoreMode.Blocks(SaveAction.EditInventory, out var hardcore)) { Report(hardcore); return; }
         _busy = true;
-        Report("Validating, backing up, writing…");
+        var said = "";
+        Busy("Saving…");
         try
         {
+            // An edit made in the boxes may still be on its way to the file.
+            if (_boxes is not null) await _boxes.SettledAsync();
             using var session = await _transfer.OpenGameAsync(target);
             var snapshot = session.Snapshot;
             // The game open in the boxes is written from its file, then the boxes reopen from what
             // was written: edits made there and not written yet would be dropped without a word.
             var isOpen = _sessions?.Current?.Document.DocumentId == target.DocumentId;
             if (isOpen && _sessions?.CurrentSession is { } live && !live.Serialize().Span.SequenceEqual(session.Serialize().Span))
-                _status = $"{target.FileName} has unsaved changes. Save or undo them first.";
+            {
+                if (_boxes is not null && _sessions.Current is { } open && !open.Snapshot.OriginalBytes.Span.SequenceEqual(snapshot.OriginalBytes.Span))
+                {
+                    // The game saved since it was opened: there is nothing to save or undo, it is read again.
+                    await _boxes.LoadChangedAsync(live);
+                    said = _boxes.Status;
+                }
+                else said = $"{target.FileName} has unsaved changes. Save or undo them first.";
+            }
             else
             {
                 var result = await move(session, () => _transfer.WriteGameAsync(target, snapshot, session, description));
                 // The live session was reopened from the written file: the boxes read it again.
                 if (isOpen) _boxes?.RefreshFromCurrentSession();
-                _status = result.Success ? $"{result.Message} Restart the game to see it." : result.Message;
-                if (result.Success) _menu = false;
+                said = result.Success ? $"{result.Message} Restart the game to see it." : result.Message;
             }
         }
         catch (Exception error)
         {
-            _status = $"Not saved. {Domain.ErrorText.Plain(error)}";
+            said = $"Not saved. {Domain.ErrorText.Plain(error)}";
             AppLog.Error("item-bank", "An Item Bank move failed", error);
         }
         finally
@@ -601,24 +672,23 @@ public sealed class ItemBankPage : ContentPage, IPadHandler
             _busy = false;
         }
         await ReloadAsync();
+        Report(said);
     }
 
-    private async Task DiscardAsync(ItemBankRow row)
+    private async Task DiscardAsync()
     {
-        if (_store is null) return;
-        var amount = Math.Min(_amount, row.Entry.Count);
+        if (_store is null || _push <= 0 || Line?.Bank is not { } row) return;
+        var amount = Math.Min(_push, row.Entry.Count);
         if (!await PadMenu.ConfirmAsync(_hostGrid, $"Throw away {row.Name} ×{amount}?",
             "Can't be undone.", "Throw away")) return;
         try
         {
-            var result = ItemBankTransfer.Discard(_store, row.Entry.Key, amount, row.Name);
-            _status = result.Message;
-            _menu = false;
+            Report(ItemBankTransfer.Discard(_store, row.Entry.Key, amount, row.Name).Message);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException
                                           or InvalidDataException or System.Text.Json.JsonException)
         {
-            _status = $"The Item Bank could not be written. {Domain.ErrorText.Plain(error)}";
+            Report(Domain.ErrorText.After("The Item Bank couldn't be written.", error));
         }
         ReadBank();
         Rebuild();
@@ -637,8 +707,6 @@ public sealed class ItemBankPage : ContentPage, IPadHandler
         return MakeItem is { } item ? ItemBankGenerator.Refusal(_bank, item.Recipe) : null;
     }
 
-    private ItemBankSceneMenu MakeMenu() => new(["Make and bank"], 0, _makeAmount, MakeRefusal());
-
     /// <summary>
     /// −, or the "Make items" plate: the generator, like the Pokémon Bank's "Create a Pokémon".
     /// The family is the chosen game's, else the open game's; with neither, the player picks one,
@@ -653,17 +721,22 @@ public sealed class ItemBankPage : ContentPage, IPadHandler
             ?? (_sessions?.CurrentSession is { } open ? ItemBankCatalog.FamilyOf(open) : null)
             ?? await PickFamilyAsync("They go into the Item Bank.");
         if (family is null) return;
-        _menu = false;
-        _status = "";
+        _push = 0;
         // The maker opens only on a catalogue: a failed or empty one says why on the bank instead.
-        if (await LoadFamilyAsync(family)) _making = true;
+        if (await LoadFamilyAsync(family))
+        {
+            _making = true;
+            MenuSounds.Play(MenuSound.Open);
+        }
         Invalidate();
     }
 
     private async Task<ItemBankFamily?> PickFamilyAsync(string? subtitle)
     {
         var families = ItemBankCatalog.Families;
-        var options = families.Select(f => new PadOption(f.Label, IconPath: "game", Detail: $"Gen {f.Generation} · {f.Games}")).ToArray();
+        // A group of games shows its own picture, else its first game's.
+        var games = await Task.WhenAll(families.Select(async f => await GameIcons.OfAsync(f.Label) ?? await GameIcons.OfAsync(f.Games.Split(", ")[0])));
+        var options = families.Select((f, i) => new PadOption(f.Label, IconPath: "game", Detail: $"Gen {f.Generation} · {f.Games}", Game: games[i])).ToArray();
         var start = _makeFamily is { } now ? Math.Max(0, families.ToList().FindIndex(f => f.Id == now.Id)) : families.Count - 1;
         var choice = await PadMenu.ShowAtAsync(_hostGrid, "Make items for which games?", subtitle, start, options);
         var index = Array.FindIndex(options, o => o.Label == choice);
@@ -675,19 +748,19 @@ public sealed class ItemBankPage : ContentPage, IPadHandler
     private async Task<bool> LoadFamilyAsync(ItemBankFamily family)
     {
         _busy = true;
-        Report($"Reading {family.Label}'s items…");
+        Busy($"Reading {family.Label}'s items…");
         IReadOnlyList<ItemBankCatalogItem> catalog;
         try { catalog = await Task.Run(() => ItemBankCatalog.Items(family)); }
         catch (Exception error)
         {
             AppLog.Error("item-bank", $"Reading {family.Label}'s items failed", error);
-            Report($"{family.Label}: its items could not be read. {Domain.ErrorText.Plain(error)}");
+            Report(Domain.ErrorText.After($"{family.Label}: its items couldn't be read.", error));
             return false;
         }
         finally { _busy = false; }
         if (catalog.Count == 0)
         {
-            Report($"{family.Label}: PKForge cannot read this family's items.");
+            Report($"{family.Label}: PKForge can't read this family's items.");
             return false;
         }
         var keep = _makeTabs.ElementAtOrDefault(_makeTab);
@@ -696,9 +769,8 @@ public sealed class ItemBankPage : ContentPage, IPadHandler
         _makeTabs = [null, .. catalog.Select(i => i.Pouch).Distinct().Select(p => (string?)p)];
         _makeTabCounts = [.. _makeTabs.Select(p => p is null ? catalog.Count : catalog.Count(i => i.Pouch == p))];
         _makeTab = Math.Max(0, _makeTabs.IndexOf(keep));
-        _makeCursor = _makeScroll = 0;
-        _makeMenu = false;
-        _status = "";
+        _makeCursor = 0;
+        Busy(null);
         RebuildMaker();
         return true;
     }
@@ -708,23 +780,17 @@ public sealed class ItemBankPage : ContentPage, IPadHandler
         if (_makeTab >= _makeTabs.Count) _makeTab = 0;
         _makeRows = ItemBankGenerator.Filter(_catalog, i => i.Recipe.Name, i => i.Pouch, _makeTabs[_makeTab], _makeQuery);
         _makeCursor = Math.Clamp(_makeCursor, 0, Math.Max(0, _makeRows.Count - 1));
-        if (_makeRows.Count == 0) _makeMenu = false;
-        _makeScroll = Fit(_makeCursor, _makeScroll, _makeRows.Count, VisibleRows);
+        _make = 0;
+        Rest();
+        ViewMaker();
         Invalidate();
-    }
-
-    private static int Fit(int cursor, int scroll, int count, int visible)
-    {
-        if (cursor < scroll) scroll = cursor;
-        else if (cursor >= scroll + visible) scroll = cursor - visible + 1;
-        return Math.Clamp(scroll, 0, Math.Max(0, count - visible));
     }
 
     private void MoveMakeCursor(int delta)
     {
         if (_makeRows.Count == 0) return;
+        Rest();
         _makeCursor = Math.Clamp(_makeCursor + delta, 0, _makeRows.Count - 1);
-        _makeScroll = Fit(_makeCursor, _makeScroll, _makeRows.Count, VisibleRows);
         Invalidate();
     }
 
@@ -732,31 +798,31 @@ public sealed class ItemBankPage : ContentPage, IPadHandler
     {
         if (_makeTabs.Count == 0) return;
         _makeTab = ((index % _makeTabs.Count) + _makeTabs.Count) % _makeTabs.Count;
-        _makeCursor = _makeScroll = 0;
-        _makeMenu = false;
+        _makeCursor = 0;
         RebuildMaker();
     }
 
-    private void OpenMakeMenu()
+    private void ChangeMake(int by)
     {
-        if (MakeItem is null) return;
-        _makeMenu = true;
-        _makeAmount = 1;
-        _status = "";
+        if (_busy || MakeItem is null) return;
+        Rest();
+        _make = Math.Clamp(_make + by, 0, MostMake);
         Invalidate();
     }
-
-    /// <summary>◀ ▶ step by one and wrap, like every count row; L R jump by ten and stop at the ends.</summary>
-    private static int Jump(int amount, int delta, int most) => Math.Clamp(amount + delta, 1, Math.Max(1, most));
 
     private async Task SearchMakerAsync()
     {
         var typed = await TextPopup.ShowLineAsync(_hostGrid, $"Search {_makeFamily?.Label}'s items", "Part of the item's name", _makeQuery, confirm: "Search");
         if (typed is null) return;
-        _makeQuery = typed.Trim();
+        SetMakeQuery(typed.Trim());
+    }
+
+    private void SetMakeQuery(string query)
+    {
+        _makeQuery = query;
         // A search looks through every pouch: the player may not know where the games keep it.
         if (_makeQuery.Length > 0) _makeTab = 0;
-        _makeCursor = _makeScroll = 0;
+        _makeCursor = 0;
         RebuildMaker();
     }
 
@@ -771,22 +837,23 @@ public sealed class ItemBankPage : ContentPage, IPadHandler
     /// The game gets them later through the bank's own transfer, its checks and its restore point.</summary>
     private void Make()
     {
-        if (_store is null || MakeItem is not { } item) return;
+        if (_store is null || _make == 0 || MakeItem is not { } item) return;
         if (MakeRefusal() is { } refusal) { Report(refusal); return; }
         if (HardcoreMode.Blocks(SaveAction.EditInventory, out var hardcore)) { Report(hardcore); return; }
         try
         {
-            var made = ItemBankGenerator.Make(ReadStore(), item.Recipe, _makeAmount);
+            var made = ItemBankGenerator.Make(ReadStore(), item.Recipe, _make);
             _store.Save(made);
             _bank = made;
             _lastMade = item.Recipe.Key;
-            _status = $"{item.Recipe.Name} ×{_makeAmount} added to the Item Bank.";
-            _makeMenu = false;
+            Report($"{item.Recipe.Name} ×{_make} added to the Item Bank.");
+            _make = 0;
+            ViewMaker();
         }
-        catch (InvalidOperationException refused) { _status = refused.Message; }
+        catch (InvalidOperationException refused) { Report(refused.Message); }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or System.Text.Json.JsonException)
         {
-            _status = $"The Item Bank could not be written. {Domain.ErrorText.Plain(error)}";
+            Report(Domain.ErrorText.After("The Item Bank couldn't be written.", error));
             AppLog.Error("item-bank", "Making items failed", error);
         }
         Invalidate();
@@ -796,32 +863,32 @@ public sealed class ItemBankPage : ContentPage, IPadHandler
     private void CloseMaker()
     {
         _making = false;
-        _makeMenu = false;
+        MenuSounds.Closed(this);
+        _make = 0;
         ReadBank();
         Rebuild();
-        if (_lastMade is { } key)
-        {
-            _bankFocused = true;
-            var at = _bankRows.ToList().FindIndex(r => r.Entry.Key == key);
-            if (at < 0 && _tab != 0) { _tab = 0; Rebuild(); at = _bankRows.ToList().FindIndex(r => r.Entry.Key == key); }
-            if (at >= 0) _bankCursor = at;
-            KeepInView();
-            Invalidate();
-        }
+        if (_lastMade is not { } key) return;
+        int Find() => _lines.ToList().FindIndex(l => l.Bank?.Entry.Key == key);
+        var at = Find();
+        if (at < 0 && (_tab != 0 || _query.Length > 0)) { _tab = 0; _query = ""; Rebuild(); at = Find(); }
+        if (at >= 0) _cursor = at;
+        _lastMade = null;
+        Invalidate();
     }
 
     private bool OnMakerButton(PadButton button)
     {
-        if (_makeMenu)
+        if (_make > 0)
         {
             switch (button)
             {
-                case PadButton.Left: _makeAmount = ItemBankShelf.Step(_makeAmount, -1, MostMake); Invalidate(); return true;
-                case PadButton.Right: _makeAmount = ItemBankShelf.Step(_makeAmount, 1, MostMake); Invalidate(); return true;
-                case PadButton.L: _makeAmount = Jump(_makeAmount, -10, MostMake); Invalidate(); return true;
-                case PadButton.R: _makeAmount = Jump(_makeAmount, 10, MostMake); Invalidate(); return true;
+                case PadButton.Left: ChangeMake(-1); return true;
+                case PadButton.Right: ChangeMake(1); return true;
+                case PadButton.L: ChangeMake(-10); return true;
+                case PadButton.R: ChangeMake(10); return true;
+                case PadButton.Y: ChangeMake(MostMake); return true;
                 case PadButton.A: Make(); return true;
-                case PadButton.B: _makeMenu = false; Invalidate(); return true;
+                case PadButton.B: _make = 0; Invalidate(); return true;
                 default: return true;
             }
         }
@@ -829,59 +896,46 @@ public sealed class ItemBankPage : ContentPage, IPadHandler
         {
             case PadButton.Up: MoveMakeCursor(-1); return true;
             case PadButton.Down: MoveMakeCursor(1); return true;
-            case PadButton.Left: SwitchMakeTab(_makeTab - 1); return true;
-            case PadButton.Right: SwitchMakeTab(_makeTab + 1); return true;
-            case PadButton.L: MoveMakeCursor(-Math.Max(1, VisibleRows)); return true;
-            case PadButton.R: MoveMakeCursor(Math.Max(1, VisibleRows)); return true;
-            case PadButton.A: OpenMakeMenu(); return true;
-            case PadButton.Y: _ = SearchMakerAsync(); return true;
+            case PadButton.L: SwitchMakeTab(_makeTab - 1); return true;
+            case PadButton.R: SwitchMakeTab(_makeTab + 1); return true;
+            case PadButton.A or PadButton.Right: ChangeMake(1); return true;
+            case PadButton.Select: _ = SearchMakerAsync(); return true;
             case PadButton.X: _ = ChangeFamilyAsync(); return true;
-            case PadButton.B or PadButton.Select: CloseMaker(); return true;
+            case PadButton.B when _makeQuery.Length > 0: SetMakeQuery(""); return true;
+            case PadButton.B or PadButton.Start: CloseMaker(); return true;
             default: return true;
         }
-    }
-
-    private void OnMakerTap(ItemBankHits hits, SKPoint at)
-    {
-        if (hits.Previous.Contains(at)) { SwitchMakeTab(_makeTab - 1); return; }
-        if (hits.Next.Contains(at)) { SwitchMakeTab(_makeTab + 1); return; }
-        if (hits.Search.Contains(at)) { _ = SearchMakerAsync(); return; }
-        if (hits.Game.Contains(at)) { _ = ChangeFamilyAsync(); return; }
-        for (var i = 0; i < hits.Tabs.Count; i++)
-            if (hits.Tabs[i].Contains(at)) { SwitchMakeTab(i); return; }
-        foreach (var (index, rect) in hits.BankRows)
-        {
-            if (!rect.Contains(at)) continue;
-            if (index == _makeCursor && !_makeMenu) { OpenMakeMenu(); return; }
-            _makeCursor = index;
-            _makeMenu = false;
-            _makeScroll = Fit(_makeCursor, _makeScroll, _makeRows.Count, VisibleRows);
-            Invalidate();
-            return;
-        }
-        if (hits.Minus.Contains(at)) { _makeAmount = ItemBankShelf.Step(_makeAmount, -1, MostMake); Invalidate(); return; }
-        if (hits.Plus.Contains(at)) { _makeAmount = ItemBankShelf.Step(_makeAmount, 1, MostMake); Invalidate(); return; }
-        // The menu's one row is already the selected action: a tap on it makes them.
-        if (hits.Actions.Any(a => a.Rect.Contains(at))) Make();
     }
 
     // ── Input ────────────────────────────────────────────────────────────────
 
     public bool OnPadButton(PadButton button)
     {
+        if (PadOverDigits(button)) return true;
+        var before = (_cursor, _push, _makeCursor, _make);
+        var taken = OnButton(button);
+        // No line and no amount changed: no tick.
+        if ((_cursor, _push, _makeCursor, _make) == before) IPlatformApplication.Current?.Services.GetService<GamepadRouter>()?.Still();
+        return taken;
+    }
+
+    private bool OnButton(PadButton button)
+    {
+        if (_busy) return true;
         if (_making) return OnMakerButton(button);
-        if (_menu)
+        if (_push != 0)
         {
             switch (button)
             {
-                case PadButton.Up: _action = Math.Max(0, _action - 1); _amount = Math.Min(_amount, MostAmount); Invalidate(); return true;
-                case PadButton.Down: _action = Math.Min(Actions.Count - 1, _action + 1); Invalidate(); return true;
-                case PadButton.Left: ChangeAmount(-1); return true;
-                case PadButton.Right: ChangeAmount(1); return true;
-                case PadButton.L: _amount = Jump(_amount, -10, MostAmount); Invalidate(); return true;
-                case PadButton.R: _amount = Jump(_amount, 10, MostAmount); Invalidate(); return true;
+                case PadButton.Left: Push(-1); return true;
+                case PadButton.Right: Push(1); return true;
+                case PadButton.L: Push(-10); return true;
+                case PadButton.R: Push(10); return true;
+                // Everything there is, the way it is already going.
+                case PadButton.Y: Push(_push > 0 ? int.MaxValue / 2 : int.MinValue / 2); return true;
+                case PadButton.X when _push > 0: _ = DiscardAsync(); return true;
                 case PadButton.A: _ = ActAsync(); return true;
-                case PadButton.B: _menu = false; _status = ""; Invalidate(); return true;
+                case PadButton.B: _push = 0; Invalidate(); return true;
                 default: return true;
             }
         }
@@ -889,100 +943,158 @@ public sealed class ItemBankPage : ContentPage, IPadHandler
         {
             case PadButton.Up: MoveCursor(-1); return true;
             case PadButton.Down: MoveCursor(1); return true;
-            case PadButton.Left: SwitchTab(_tab - 1); return true;
-            case PadButton.Right: SwitchTab(_tab + 1); return true;
-            case PadButton.L: Focus(true); return true;
-            case PadButton.R: Focus(false); return true;
-            case PadButton.A: OpenMenu(); return true;
-            case PadButton.Y: _ = SearchAsync(); return true;
+            case PadButton.Left: Push(-1); return true;
+            case PadButton.Right: Push(1); return true;
+            case PadButton.L: SwitchTab(_tab - 1); return true;
+            case PadButton.R: SwitchTab(_tab + 1); return true;
+            // A starts the one way there is to go: out of the Bank when it holds some, else into it.
+            case PadButton.A: Push(Line is { Banked: > 0 } ? 1 : -1); return true;
+            case PadButton.Select: _ = SearchAsync(); return true;
             case PadButton.X: _ = PickGameAsync(); return true;
-            case PadButton.Start: CycleSort(); return true;
-            case PadButton.Select: _ = OpenMakerAsync(); return true;
+            case PadButton.Y: CycleSort(); return true;
+            case PadButton.Start: _ = OpenMakerAsync(); return true;
+            case PadButton.B when _query.Length > 0: SetQuery(""); return true;
             case PadButton.B: _ = Navigation.PopAsync(false); return true;
             default: return false;
         }
     }
 
-    /// <summary>Taps land on what was painted: a tap selects, a second tap acts; a drag scrolls.</summary>
+    private int Count => _making ? _makeRows.Count : _lines.Count;
+
+    private int At => _making ? _makeCursor : _cursor;
+
+    /// <summary>Units are on their way across: the list keeps still.</summary>
+    private bool Moving => _push != 0 || _make != 0;
+
+    /// <summary>The list is still going: under the finger, thrown, or on its way to a line.</summary>
+    private bool Rolling => _finger.Moving || _scroller.Gliding || _slide != 0 || _shelf is { Rolling: true };
+
+    /// <summary>The lines follow the finger and keep going when thrown; the cursor's is the one that comes under the open line.</summary>
+    private void ScrollTo(float offset)
+    {
+        var pitch = _chip.LinePitch;
+        if (Moving || _busy || Count == 0 || pitch <= 0 || Math.Abs(offset - At * pitch - _slide) < 0.01f) return;
+        var line = Math.Clamp((int)MathF.Round(offset / pitch), 0, Count - 1);
+        if (_making) _makeCursor = line;
+        else _cursor = line;
+        _slide = offset - line * pitch;
+        Invalidate();
+    }
+
+    /// <summary>The list stands on its line at once.</summary>
+    private void Rest()
+    {
+        _scroller.Stop();
+        _settle?.Stop();
+        if (_slide == 0) return;
+        _slide = 0;
+        Invalidate();
+    }
+
+    /// <summary>Let go between two lines, the list goes the rest of the way once its throw is over.</summary>
+    private void Settle()
+    {
+        _settle ??= new VsyncLoop(elapsed =>
+        {
+            if (_scroller.Gliding) return true;
+            _slide *= MathF.Pow(0.78f, elapsed / 16f);
+            if (MathF.Abs(_slide) < 0.5f || !MotionSetting.Any) _slide = 0;
+            Invalidate();
+            return _slide != 0;
+        });
+        _settle.Start();
+    }
+
+    /// <summary>A tap lands on what was painted; a drag turns the list, a swipe across it the pouch.</summary>
     private void OnTouch(object? sender, SKTouchEventArgs args)
     {
         args.Handled = true;
-        if (_hits is not { } hits) return;
-        var at = args.Location;
-        switch (args.ActionType)
+        if (TouchMode.On) { TouchBoards(args); return; }
+        // Something opened over the page while the finger was down: that touch is over.
+        if (IPlatformApplication.Current?.Services.GetService<GamepadRouter>()?.IsTop(this) == false)
         {
-            case SKTouchAction.Pressed:
-                _pressedAt = at;
-                _pressedOnBank = hits.BankList.Contains(at);
-                _dragRows = 0;
-                _dragged = false;
-                return;
-            case SKTouchAction.Moved when _pressedAt is { } start && (hits.BankList.Contains(start) || hits.BagList.Contains(start)):
-                if (!_dragged && Math.Abs(start.Y - at.Y) < hits.RowHeight / 3) return;
-                _dragged = true;
-                var step = (int)((start.Y - at.Y) / hits.RowHeight - _dragRows);
-                if (step == 0) return;
-                _dragRows += step;
-                var visible = VisibleRows;
-                if (_making) _makeScroll = Math.Clamp(_makeScroll + step, 0, Math.Max(0, _makeRows.Count - visible));
-                else if (_pressedOnBank) _bankScroll = Math.Clamp(_bankScroll + step, 0, Math.Max(0, _bankRows.Count - visible));
-                else _bagScroll = Math.Clamp(_bagScroll + step, 0, Math.Max(0, _bagRows.Count - visible));
-                _canvas.InvalidateSurface();
-                return;
-            case SKTouchAction.Released:
-                var tapped = !_dragged;
-                _pressedAt = null;
-                if (tapped) OnTap(hits, at);
-                return;
-            case SKTouchAction.Cancelled:
-                _pressedAt = null;
-                return;
-        }
-    }
-
-    private void OnTap(ItemBankHits hits, SKPoint at)
-    {
-        // The Bank's section tabs: "Pokémon" goes back to the Pokémon Bank this page came from.
-        if (hits.Sections is { Count: > 0 } sections && sections[0].Contains(at)) { _ = Navigation.PopAsync(false); return; }
-        if (_making) { OnMakerTap(hits, at); return; }
-        if (hits.Make.Contains(at)) { _ = OpenMakerAsync(); return; }
-        if (hits.Previous.Contains(at)) { SwitchTab(_tab - 1); return; }
-        if (hits.Next.Contains(at)) { SwitchTab(_tab + 1); return; }
-        if (hits.Search.Contains(at)) { _ = SearchAsync(); return; }
-        if (hits.Sort.Contains(at)) { CycleSort(); return; }
-        if (hits.Game.Contains(at)) { _ = PickGameAsync(); return; }
-        for (var i = 0; i < hits.Tabs.Count; i++)
-            if (hits.Tabs[i].Contains(at)) { SwitchTab(i); return; }
-        if (TapRow(hits.BankRows, at, bank: true) || TapRow(hits.BagRows, at, bank: false)) return;
-        if (hits.Minus.Contains(at)) { ChangeAmount(-1); return; }
-        if (hits.Plus.Contains(at)) { ChangeAmount(1); return; }
-        foreach (var (index, rect) in hits.Actions)
-        {
-            if (!rect.Contains(at)) continue;
-            var again = _action == index;
-            _action = index;
-            Invalidate();
-            if (again) _ = ActAsync();
+            _finger.Drop();
+            _scroller.Handle(SKTouchAction.Cancelled, args.Location);
+            Rest();
             return;
         }
-        if (hits.BankList.Contains(at)) Focus(true);
-        else if (hits.BagList.Contains(at)) Focus(false);
+        if (args.ActionType == SKTouchAction.Pressed && args.Id == 0)
+        {
+            var caught = _chip.OnLines(args.Location);
+            (_stopped, _sideways) = (caught && _slide != 0, false);
+            if (caught) _settle?.Stop();
+        }
+        var result = _finger.Handle(_canvas, args);
+        if (result == FingerResult.Drag && !_sideways && _scroller.Pressed is not null && !Moving && !_busy && _chip.OnLines(_finger.Start)
+            && MathF.Abs(_finger.At.X - _finger.Start.X) > MathF.Abs(_finger.At.Y - _finger.Start.Y))
+        {
+            _sideways = true;
+            _scroller.Handle(SKTouchAction.Cancelled, args.Location);
+        }
+        var tapped = _sideways ? null : _scroller.Handle(args);
+        if (result is FingerResult.None or FingerResult.Drag) return;
+        if (_slide != 0 || _scroller.Gliding) Settle();
+        else Invalidate();
+        switch (result)
+        {
+            // One that stopped the list was not meant for the line under it.
+            case FingerResult.Tap when tapped is not null && !_stopped:
+                if (_chip.HitAt(_finger.Start) is { } hit) OnTap(hit);
+                break;
+            case FingerResult.SwipeLeft or FingerResult.SwipeRight when _sideways && !Moving && !_busy:
+                var way = result == FingerResult.SwipeLeft ? 1 : -1;
+                if (_making) SwitchMakeTab(_makeTab + way);
+                else SwitchTab(_tab + way);
+                break;
+        }
     }
 
-    private bool TapRow(IReadOnlyList<(int Index, SKRect Rect)> rows, SKPoint at, bool bank)
+    /// <summary>What the finger presses, when lifting there does something.</summary>
+    private SKPoint? PressedNow()
     {
-        foreach (var (index, rect) in rows)
+        if (_finger.Pressed is not { } at || _stopped || _busy || _scroller.Pressed is null || _chip.HitAt(at) is not { } hit) return null;
+        return hit.Kind switch
         {
-            if (!rect.Contains(at)) continue;
-            var cursor = bank ? _bankCursor : _bagCursor;
-            if (_bankFocused == bank && index == cursor && !_menu) { OpenMenu(); return true; }
-            _bankFocused = bank;
-            _menu = false;
-            if (bank) _bankCursor = index; else _bagCursor = index;
-            KeepInView();
-            Invalidate();
-            return true;
+            "game" or "pouch" or "line" => !Moving,
+            "section" => hit.Index != 1,
+            _ => true,
+        } ? at : null;
+    }
+
+    private void OnTap(ChipHit hit)
+    {
+        if (_busy) return;
+        if (hit.Kind.StartsWith("key:", StringComparison.Ordinal))
+        {
+            // The legs answer their own key wherever the page is; the rest is what the bar says.
+            OnPadButton(hit.Kind[4..] switch
+            {
+                "LR" when hit.Index < 0 => PadButton.L,
+                "A" => PadButton.A, "B" => PadButton.B, "X" => PadButton.X, "Y" => PadButton.Y, "+" => PadButton.Start, "-" => PadButton.Select,
+                "◀" => PadButton.Left, "▶" => PadButton.Right, "L" => PadButton.L, _ => PadButton.R,
+            });
+            return;
         }
-        return false;
+        switch (hit.Kind)
+        {
+            case "section" when hit.Index == 0: _ = Navigation.PopAsync(false); break;
+            case "section" when hit.Index == 2: _ = ToLivingDexAsync(); break;
+            case "game" when !Moving: OnPadButton(PadButton.X); break;
+            case "pouch" when !Moving:
+                if (_making) SwitchMakeTab(hit.Index); else SwitchTab(hit.Index);
+                break;
+            case "left": OnPadButton(PadButton.Left); break;
+            case "right": OnPadButton(PadButton.Right); break;
+            case "beam": OnPadButton(PadButton.A); break;
+            case "line" when !Moving:
+                if (_making) MoveMakeCursor(hit.Index); else MoveCursor(hit.Index);
+                break;
+        }
+    }
+
+    private async Task ToLivingDexAsync()
+    {
+        await Navigation.PopAsync(false);
+        _livingDex?.Invoke();
     }
 }

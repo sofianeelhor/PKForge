@@ -20,14 +20,14 @@ public static class EventResetEditor
         {
             var events = EventResetService.GetEvents(session);
             var options = events.Select(e => new PadOption(e.Title,
-                Accent: e.Done ? null : UiTokens.Green, IconPath: e.Done ? "restore" : "check",
-                Detail: $"{e.Where} · {(e.Done ? "used up - can reset" : "still available")}")).ToArray();
+                Accent: e.Done ? null : UiTokens.Green, IconPath: e.Done ? "restore" : "legal",
+                Detail: $"{e.Where} · {(e.Done ? "used up, can come back" : "still available")}")).ToArray();
             var choice = await EditorMenu.ShowAsync(host, "Re-arm one-time encounters", Warning, options);
             var index = Array.FindIndex(options, o => o.Label == choice);
             if (index < 0) return;
             var picked = events[index];
 
-            var detail = $"{picked.Where}{Environment.NewLine}{(picked.Done ? "Used up." : "Still waiting in the game - nothing to reset.")}";
+            var detail = $"{picked.Where}{Environment.NewLine}{(picked.Done ? "Used up." : "Still waiting for you in the game.")}";
             if (await WorldEventsMenu.BlockedAsync(host, picked.Title, detail)) continue;
             if (!picked.Done)
             {

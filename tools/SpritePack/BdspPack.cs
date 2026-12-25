@@ -8,8 +8,6 @@ using PKForge.Domain;
 /// Builds the BDSP-style icon add-on: Team Luminescent's bdsp-shiny-icons (MIT) at a pinned
 /// commit, normal icons (reference_textures/*/icon/) and shiny ones (shiny_icons/), each
 /// re-encoded as lossless WebP under PKForge's cache name (see <see cref="BdspIcons"/>).
-/// A separate archive from the main pack, so players who already have the pack only fetch
-/// this, and neither ever has to be downloaded again for the other to change.
 /// </summary>
 internal static class BdspPack
 {

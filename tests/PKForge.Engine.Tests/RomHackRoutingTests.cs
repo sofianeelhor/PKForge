@@ -4,7 +4,7 @@ using Xunit;
 namespace PKForge.Engine.Tests;
 
 /// <summary>
-/// The 3.2 save pipeline end to end for the Recharged Yellow, Quetzal, Soul Gold and
+/// The save pipeline end to end for the Recharged Yellow, Quetzal, Soul Gold and
 /// pokeemerald-expansion engines: the documented routing order, the shelf description
 /// (name, trainer id, "h:mm:ss" play time), the identity sheet's family and choices, the
 /// format-pinned open that refuses a wrong route, and the write-safety contract (no layout

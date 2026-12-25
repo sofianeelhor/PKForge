@@ -31,6 +31,9 @@ internal static class SramPadding
         return paddingLength == 0 ? data : data[..^paddingLength];
     }
 
+    /// <summary>The same bytes seen without their padding: nothing is copied.</summary>
+    internal static ReadOnlySpan<byte> Trim(ReadOnlySpan<byte> data) => data[..^PaddingLength(data)];
+
     /// <summary>
     /// mGBA stores a real-time-clock cartridge's RTC state as 16 bytes appended to the flash
     /// dump (Unbound, Emerald and Ruby/Sapphire carry an RTC). Unlike padding it is live

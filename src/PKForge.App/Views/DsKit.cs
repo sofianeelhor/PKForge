@@ -1,4 +1,3 @@
-using Microsoft.Maui.Controls.Shapes;
 using PKForge.App.Theme;
 using PKForge.Chrome;
 using SkiaSharp;
@@ -7,353 +6,23 @@ using SkiaSharp.Views.Maui.Controls;
 namespace PKForge.App.Views;
 
 /// <summary>
-/// A PKSM menu row rebuilt as layered navy chrome with a cyan/cobalt focus state.
-/// Draws its own chrome in Skia; the label (and optional icon) ride on top.
-/// </summary>
-public sealed class DsFolderButton : Grid
-{
-    private static Color ChipInk => UiTokens.EditorChipInk;
-    private readonly SKCanvasView _bg;
-    private readonly Label _label;
-    private readonly Label? _detail;
-    private readonly Image? _icon;
-    private readonly Grid _labelViewport;
-    private readonly string _iconName = "";
-    private bool _selected;
-    private int _marqueeGeneration;
-    private readonly List<Label> _gliding = [];
-
-    public Action? Tapped { get; set; }
-
-    public DsFolderButton(PadOption option, double height = 50)
-    {
-        HeightRequest = height;
-        ColumnDefinitions = [new(new GridLength(30)), new(new GridLength(30)), new(GridLength.Star)];
-
-        _bg = new SKCanvasView { InputTransparent = true };
-        _bg.PaintSurface += PaintGuard.Wrap("DsKit _bg", (_, args) => DrawRow(args.Surface.Canvas, args.Info, _selected));
-
-        // The icon column: a bundled PKSM pixel icon when the option carries a semantic
-        // name, else the accent glyph. White on blue buttons, indigo when selected.
-        View iconHost;
-        if (!string.IsNullOrEmpty(option.IconPath) && !option.IconPath.Contains('/'))
-        {
-            _iconName = option.IconPath;
-            var native = PksmIcons.IsNative(_iconName);
-            _icon = new Image
-            {
-                // Cyan, as the footer keys and the section chips.
-                Source = PksmIcons.Source(option.IconPath, native ? PksmIcons.Native : PksmIcons.Cyan),
-                WidthRequest = 22,
-                HeightRequest = 22,
-                HorizontalOptions = LayoutOptions.Center,
-                VerticalOptions = LayoutOptions.Center,
-                InputTransparent = true,
-            };
-            iconHost = _icon;
-        }
-        else if (option.Glyph is not null)
-        {
-            iconHost = new Label
-            {
-                Text = option.Glyph,
-                FontFamily = "Rounded",
-                FontSize = 18,
-                TextColor = option.Accent ?? UiTokens.IndigoInk,
-                HorizontalTextAlignment = TextAlignment.Center,
-                VerticalTextAlignment = TextAlignment.Center,
-            };
-        }
-        else
-        {
-            iconHost = new BoxView { InputTransparent = true, WidthRequest = 0 };
-        }
-
-        _label = new Label
-        {
-            Text = option.Label,
-            FontFamily = DsChrome.PixelFont,
-            FontSize = 15,
-            TextColor = UiTokens.Ink0,
-            VerticalTextAlignment = TextAlignment.Center,
-            LineBreakMode = LineBreakMode.NoWrap,
-            HorizontalOptions = LayoutOptions.Start,
-        };
-        _labelViewport = new Grid { IsClippedToBounds = true, Margin = new Thickness(0, 0, 8, 0) };
-        if (string.IsNullOrEmpty(option.Detail))
-            _labelViewport.Children.Add(_label);
-        else
-        {
-            // Label over its detail line; the pair stays centred in the row.
-            _detail = new Label
-            {
-                Text = option.Detail,
-                FontSize = UiTokens.TextSmall,
-                TextColor = UiTokens.InkSoft,
-                LineBreakMode = LineBreakMode.TailTruncation,
-                HorizontalOptions = LayoutOptions.Start,
-                InputTransparent = true,
-            };
-            _label.VerticalTextAlignment = TextAlignment.End;
-            _labelViewport.Children.Add(new VerticalStackLayout
-            {
-                Spacing = 0,
-                VerticalOptions = LayoutOptions.Center,
-                Children = { _label, _detail },
-            });
-            HeightRequest = Math.Max(height, 54);
-        }
-
-        Children.Add(_bg);
-        Grid.SetColumnSpan(_bg, 3);
-        Children.Add(iconHost);
-        Children.Add(_labelViewport);
-        Grid.SetColumn(iconHost, 1);
-        Grid.SetColumn(_labelViewport, 2);
-
-        var tap = new TapGestureRecognizer();
-        tap.Tapped += (_, _) => Tapped?.Invoke();
-        GestureRecognizers.Add(tap);
-    }
-
-    public bool Selected
-    {
-        get => _selected;
-        set
-        {
-            if (_selected == value) return;
-            _selected = value;
-            _label.TextColor = value ? ChipInk : UiTokens.Ink0;
-            if (_detail is not null) _detail.TextColor = value ? ChipInk : UiTokens.InkSoft;
-            _bg.InvalidateSurface();
-            if (value) StartMarquee();
-            else StopMarquee();
-        }
-    }
-
-    /// <summary>Long selected labels and detail lines pause, glide left at reading speed,
-    /// pause, then return; each line on its own. Lines that fit allocate no animation.</summary>
-    private async void StartMarquee()
-    {
-        var generation = ++_marqueeGeneration;
-        _label.TranslationX = 0;
-        // A label that scrolls is a loop: it stays cut short unless decorative motion is on.
-        if (!Services.MotionSetting.Decorative) return;
-        try { await Task.Delay(700); }
-        catch (Exception error)
-        {
-            // async void: as in Glide, a window closing meanwhile must not take the app down.
-            Services.AppLog.Warn("ui", $"A scrolling label stopped: {error.Message}");
-            return;
-        }
-        if (!_selected || generation != _marqueeGeneration || _labelViewport.Width <= 0) return;
-        Glide(_label, generation);
-        if (_detail is not null) Glide(_detail, generation);
-    }
-
-    private async void Glide(Label line, int generation)
-    {
-        try
-        {
-            // A line narrower than the button fits: leave it alone (measuring it outside the
-            // layout pass can shift it out of place).
-            if (line.Width < _labelViewport.Width - 4) return;
-            var measured = line.Measure(double.PositiveInfinity, HeightRequest).Width;
-            var overflow = measured - _labelViewport.Width;
-            if (overflow <= 4) return;
-            // At rest a detail line ends in "…"; while it scrolls it shows in full.
-            line.LineBreakMode = LineBreakMode.NoWrap;
-            line.WidthRequest = measured;
-            _gliding.Add(line);
-
-            // The loop ends with the button: deselected, taken off screen (a menu closed) or gone
-            // with its window (the app was left), so it never animates a view nothing shows.
-            while (_selected && generation == _marqueeGeneration && line.Handler is not null)
-            {
-                var duration = (uint)Math.Clamp(overflow * 45, 1800, 6500);
-                await line.TranslateToAsync(-overflow, 0, duration, Easing.Linear);
-                if (!_selected || generation != _marqueeGeneration) return;
-                await Task.Delay(900);
-                if (!_selected || generation != _marqueeGeneration) return;
-                line.TranslationX = 0;
-                await Task.Delay(700);
-            }
-        }
-        catch (Exception error) when (error is ObjectDisposedException or InvalidOperationException)
-        {
-            // The window closed between two steps (its services are disposed): nothing is left to
-            // animate. Escaping an async void would take the whole app down instead.
-        }
-    }
-
-    private void StopMarquee()
-    {
-        _marqueeGeneration++;
-        _label.TranslationX = 0;
-        // Only the lines that scrolled were widened; the others keep their layout untouched.
-        foreach (var line in _gliding)
-        {
-            line.CancelAnimations();
-            line.TranslationX = 0;
-            line.WidthRequest = -1;
-        }
-        _gliding.Clear();
-        if (_detail is not null) _detail.LineBreakMode = LineBreakMode.TailTruncation;
-    }
-
-    /// <summary>
-    /// Draws a flat list row (a fact row inside a panel, not a button): soft stripe resting,
-    /// the selected-button look under the cursor.
-    /// </summary>
-    internal static void DrawListRow(SKCanvas canvas, SKImageInfo info, bool selected)
-    {
-        canvas.Clear(SKColors.Transparent);
-        var d = (float)DeviceDisplay.MainDisplayInfo.Density;
-        canvas.Save();
-        canvas.Scale(d);
-        PksmPaint.StripeRow(canvas, new SKRect(0.5f, 1, info.Width / d - 0.5f, info.Height / d - 1), selected);
-        canvas.Restore();
-    }
-
-    /// <summary>Draws the row chrome: the resting menu button, or the cobalt selected look.</summary>
-    internal static void DrawRow(SKCanvas canvas, SKImageInfo info, bool selected)
-    {
-        // Radius and edges scale with density so the row matches the MAUI-drawn buttons.
-        canvas.Clear(SKColors.Transparent);
-        var d = (float)DeviceDisplay.MainDisplayInfo.Density;
-        canvas.Save();
-        canvas.Scale(d);
-        var r = new SKRect(0.5f, 0.5f, info.Width / d - 0.5f, info.Height / d - 0.5f);
-        // At rest, a dark band with a quiet edge; selected, the section chip's look (its blue
-        // gradient and a cyan rim), the same as a focused editor field.
-        using var fill = new SKPaint
-        {
-            IsAntialias = true,
-            Shader = selected
-                ? SKShader.CreateLinearGradient(new SKPoint(0, r.Top), new SKPoint(0, r.Bottom), [EditorPaint.ChipTop, EditorPaint.ChipBottom], SKShaderTileMode.Clamp)
-                : null,
-            Color = EditorPaint.Band.WithAlpha(200),
-        };
-        canvas.DrawRoundRect(r, 6, 6, fill);
-        using var rim = new SKPaint
-        {
-            IsAntialias = true,
-            Style = SKPaintStyle.Stroke,
-            StrokeWidth = selected ? 2f : 1.2f,
-            Color = selected ? EditorPaint.Cyan : StoragePaint.WellEdge,
-        };
-        canvas.DrawRoundRect(SKRect.Inflate(r, -0.6f, -0.6f), 6, 6, rim);
-        canvas.Restore();
-    }
-}
-
-/// <summary>The drawn pixel-icon set for concepts PKSM has no asset for. 16x16 grid, outline + highlight.</summary>
-public enum DsIcon { Storage, Bank, Events, Pokedex, Trainer, Settings }
-
-public static class DsIcons
-{
-    // Each row is 16 chars; a space is transparent. Palettes are per-icon.
-    private static readonly Dictionary<DsIcon, (string[] Map, Dictionary<char, SKColor> Pal)> Data = new()
-    {
-        [DsIcon.Storage] = (new[]{
-            "                ","   oooooooooo   ","  ohhhhhhhhhho  ","  owwwwwwwwwwo  ","  owwwwwwwwwwo  ",
-            "  ooooooooooo o ","  owwwwwwwwwwo  ","  owwwoooowwwo  ","  owwoddddowwo  ","  owwoddddowwo  ",
-            "  owwoooooowwo  ","  owwwwwwwwwwo  ","  ooooooooooo   ","                ","                ","                "},
-            Pal('o',"#3a2f2a",'w',"#c98f52",'d',"#a06a34",'h',"#e6b877")),
-        [DsIcon.Pokedex] = (new[]{
-            "                ","   oooooooooo   ","  orrrrrrrrrro  ","  orwwrrrrrrro  ","  orrrrrrrrrro  ",
-            "  orkkkkkkkkro  ","  orkggggggkro  ","  orkggggggkro  ","  orkkkkkkkkro  ","  orrrrrrrrrro  ",
-            "  orwwrrrrwwro  ","  orrrrrrrrrro  ","   oooooooooo   ","                ","                ","                "},
-            Pal('o',"#5a1414",'r',"#d23b3b",'k',"#2a2a2a",'g',"#5fd06a",'w',"#f4d84a")),
-        [DsIcon.Bank] = (new[]{
-            "                ","   oooooooooo   ","  obbbbbbbbbbo  ","  obcccccccccbo "," obcrrrrrrrrcbo ",
-            " obcrrkkkkrrcbo "," obcrkwwwwkrcbo "," obcrkwrrwkrcbo ","  obcrrkkkkrrcbo","  obcrrrrrrrrcbo",
-            "  obcccccccccbo","  obbbbbbbbbbo  ","   oooooooooo   ","                ","                ","                "},
-            Pal('o',"#1d3a5a",'b',"#3a6ea5",'c',"#7fc3e0",'w',"#f4f4f4",'r',"#e2453e",'k',"#111111")),
-        [DsIcon.Trainer] = (new[]{
-            "                ","                ","  oooooooooooo  ","  oyyyyyyyyyyo  ","  oywwwoyyyyyo  ",
-            "  oybbwoykkkyo  ","  oywwwoyyyyyo  ","  oyyyyoykkkyo  ","  oyyyyoyyyyyo  ","  oyyyyoykkkyo  ",
-            "  oyyyyyyyyyyo  ","  oooooooooooo  ","                ","                ","                ","                "},
-            Pal('o',"#7a4e10",'y',"#e0a03c",'w',"#ffffff",'b',"#3a6ea5",'k',"#5a3a0a")),
-        [DsIcon.Events] = (new[]{
-            "       yy       ","     yywwyy     ","      ywwy      ","   oooooooooo   ","  orrryyyrrrro  ",
-            "  orrryyyrrrro  ","  ooooyyyooooo  ","  orrryyyrrrro  ","  orrryyyrrrro  ","  orrryyyrrrro  ",
-            "  orrryyyrrrro  ","  oooooooooooo  ","                ","                ","                ","                "},
-            Pal('o',"#5a1414",'r',"#e2453e",'y',"#f4d84a",'w',"#ffe9a8")),
-        [DsIcon.Settings] = (new[]{
-            "      oooo      ","   o oggggo o   ","   oggggggggo   ","  oggghhhhgggo  "," oggghkkkkhgggo ",
-            " ogghkkwwkkhggo ","  ggkkw  wkkgg  "," ogghkkwwkkhggo "," oggghkkkkhgggo ","  oggghhhhgggo  ",
-            "   oggggggggo   ","   o oggggo o   ","      oooo      ","                ","                ","                "},
-            Pal('o',"#1f5a2a",'g',"#4fbf5f",'h',"#bfeec6",'k',"#12401c",'w',"#ffffff")),
-    };
-
-    private static Dictionary<char, SKColor> Pal(params object[] pairs)
-    {
-        var d = new Dictionary<char, SKColor>();
-        for (var i = 0; i < pairs.Length; i += 2) d[(char)pairs[i]] = SKColor.Parse((string)pairs[i + 1]);
-        return d;
-    }
-
-    public static void Draw(SKCanvas canvas, SKImageInfo info, DsIcon icon)
-    {
-        canvas.Clear(SKColors.Transparent);
-        if (!Data.TryGetValue(icon, out var d)) return;
-        var s = Math.Min(info.Width, info.Height) / 16f;
-        var ox = (info.Width - 16 * s) / 2f;
-        var oy = (info.Height - 16 * s) / 2f;
-        using var paint = new SKPaint { IsAntialias = false };
-        for (var r = 0; r < d.Map.Length; r++)
-        {
-            var rowText = d.Map[r];
-            for (var q = 0; q < rowText.Length; q++)
-            {
-                if (!d.Pal.TryGetValue(rowText[q], out var col)) continue;
-                paint.Color = col;
-                canvas.DrawRect(ox + q * s, oy + r * s, s + 0.6f, s + 0.6f, paint);
-            }
-        }
-    }
-}
-
-/// <summary>
 /// A PKSM icon card: layered navy tile, bundled pixel icon as hero, pixel label beneath.
 /// </summary>
 public sealed class DsCard : Grid
 {
     private readonly SKCanvasView _bg;
-    private readonly SKCanvasView _iconCanvas;
-    private readonly Label _label;
-    private readonly DsIcon? _drawnIcon;
-    private readonly string? _assetIcon;
     private bool _selected;
 
     public Action? Tapped { get; set; }
 
-    public DsCard(DsIcon icon, string label, double height = 88)
-        : this((DsIcon?)icon, null, label, height) { }
-
-    public DsCard(string pksmAssetIcon, string label, double height = 88)
-        : this(null, pksmAssetIcon, label, height) { }
-
-    private DsCard(DsIcon? drawn, string? asset, string label, double height)
+    public DsCard(string icon, string label, double height = 88)
     {
-        _drawnIcon = drawn;
-        _assetIcon = asset;
         HeightRequest = height;
 
         _bg = new SKCanvasView { InputTransparent = true };
         _bg.PaintSurface += PaintGuard.Wrap("DsKit _bg", (_, a) => DrawTile(a.Surface.Canvas, a.Info, _selected));
 
-        _iconCanvas = new SKCanvasView { InputTransparent = true, WidthRequest = 36, HeightRequest = 36 };
-        _iconCanvas.PaintSurface += PaintGuard.Wrap("DsKit _iconCanvas", (_, a) =>
-        {
-            if (_drawnIcon is { } di) DsIcons.Draw(a.Surface.Canvas, a.Info, di);
-        });
-        View iconView = _iconCanvas;
-        if (asset is not null)
-            iconView = PksmIcons.Icon(asset, 36, PksmIcons.Ink);
-
-        _label = new Label
+        var text = new Label
         {
             Text = label, FontFamily = DsChrome.PixelFont, FontSize = 15, TextColor = UiTokens.Ink0,
             VerticalTextAlignment = TextAlignment.Center, LineBreakMode = LineBreakMode.WordWrap, MaxLines = 2,
@@ -363,14 +32,14 @@ public sealed class DsCard : Grid
         var row = new VerticalStackLayout
         {
             Padding = new Thickness(12, 9, 12, 11), Spacing = 7, VerticalOptions = LayoutOptions.Center,
-            Children = { iconView, _label },
+            Children = { PksmIcons.Icon(icon, 36, PksmIcons.Ink), text },
         };
 
         Children.Add(_bg);
         Children.Add(row);
 
         var tap = new TapGestureRecognizer();
-        tap.Tapped += (_, _) => Tapped?.Invoke();
+        tap.Tapped += (_, _) => TouchGuard.Run("DsKit.Tile", () => Tapped?.Invoke());
         GestureRecognizers.Add(tap);
     }
 
@@ -391,6 +60,31 @@ public sealed class DsCard : Grid
         }
     }
 
+    private NewsTag? _news;
+
+    /// <summary>The gold tag in the top-left corner: what waits behind the tile, or nothing.</summary>
+    public void ShowNews(string? text)
+    {
+        if (_news is null)
+        {
+            if (string.IsNullOrEmpty(text)) return;
+            _news = new NewsTag { Margin = new Thickness(6, 6, 0, 0) };
+            Children.Add(_news);
+        }
+        _news.Text = text;
+    }
+
+    /// <summary>Shows the pad key that opens this tile in its top-right corner.</summary>
+    public void ShowKey(string glyph)
+    {
+        var key = Kit.GlyphKey(glyph);
+        key.InputTransparent = true;
+        key.HorizontalOptions = LayoutOptions.End;
+        key.VerticalOptions = LayoutOptions.Start;
+        key.Margin = new Thickness(0, 6, 6, 0);
+        Children.Add(key);
+    }
+
     /// <summary>The resting menu tile; the cobalt selected look when chosen.</summary>
     internal static void DrawTile(SKCanvas canvas, SKImageInfo info, bool selected)
     {
@@ -402,6 +96,227 @@ public sealed class DsCard : Grid
         if (selected) PksmPaint.SelectedButton(canvas, r, 6);
         else PksmPaint.BlackButton(canvas, r, 6);
         canvas.Restore();
+    }
+}
+
+/// <summary>A gold slanted tag that says something waits behind what it sits on: "3 new", "Egg".</summary>
+public sealed class NewsTag : SKCanvasView
+{
+    private const float Tall = 18f, TextSize = 12f, Slant = 4f, Room = 9f;
+    // A sticker: the same bright gold and near-black ink in every theme, light ones included.
+    private static readonly SKColor Gold = new(0xFF, 0xCE, 0x46), Ink = new(0x14, 0x16, 0x22);
+    private string? _text;
+
+    public NewsTag()
+    {
+        InputTransparent = true;
+        IsVisible = false;
+        HorizontalOptions = LayoutOptions.Start;
+        VerticalOptions = LayoutOptions.Start;
+        HeightRequest = Tall;
+        PaintSurface += PaintGuard.Wrap("NewsTag", (_, a) => Paint(a.Surface.Canvas, a.Info));
+    }
+
+    public string? Text
+    {
+        get => _text;
+        set
+        {
+            if (_text == value) return;
+            _text = value;
+            IsVisible = !string.IsNullOrEmpty(value);
+            if (!IsVisible) return;
+            WidthRequest = Math.Ceiling(SummaryInk.Width(value!, TextSize) + 2 * Room);
+            InvalidateSurface();
+        }
+    }
+
+    private void Paint(SKCanvas c, SKImageInfo info)
+    {
+        c.Clear(SKColors.Transparent);
+        if (string.IsNullOrEmpty(_text)) return;
+        var u = info.Height / Tall;
+        c.Save();
+        c.Scale(u);
+        var w = info.Width / u;
+        const float rim = 1.5f;
+        using var path = new SKPath();
+        path.MoveTo(rim / 2 + Slant, rim / 2);
+        path.LineTo(w - rim / 2, rim / 2);
+        path.LineTo(w - rim / 2 - Slant, Tall - rim / 2);
+        path.LineTo(rim / 2, Tall - rim / 2);
+        path.Close();
+        using var fill = new SKPaint { IsAntialias = true, Color = Gold };
+        using var edge = new SKPaint { IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = rim, StrokeJoin = SKStrokeJoin.Miter, Color = Ink };
+        c.DrawPathPx(path, fill);
+        c.DrawPathPx(path, edge);
+        SummaryInk.Draw(c, _text, w / 2, SummaryInk.Center(Tall / 2, TextSize), TextSize, Ink, align: SKTextAlign.Center);
+        c.Restore();
+    }
+}
+
+/// <summary>The status strip's time, in the device's 12 or 24 hour style, kept to the minute.</summary>
+public sealed class StatusClock : Label
+{
+    private bool _shown;
+
+    public StatusClock()
+    {
+        FontFamily = DsChrome.PixelFont;
+        FontSize = UiTokens.TextBody;
+        TextColor = UiTokens.Ink0;
+        VerticalTextAlignment = TextAlignment.Center;
+        Refresh();
+        Loaded += (_, _) =>
+        {
+            _shown = true;
+            Refresh();
+            // Every few seconds, so a new minute shows within moments of starting.
+            Dispatcher.StartTimer(TimeSpan.FromSeconds(5), () =>
+            {
+                if (_shown) Refresh();
+                return _shown;
+            });
+        };
+        Unloaded += (_, _) => _shown = false;
+    }
+
+    private void Refresh()
+    {
+        var text = Format(DateTime.Now);
+        if (Text != text) Text = text;
+    }
+
+    /// <summary>A time of day as the phone shows it, 12 or 24 hours.</summary>
+    internal static string Format(DateTime at) =>
+        at.ToString(TwentyFourHours() ? "HH:mm" : "h:mm tt", System.Globalization.CultureInfo.InvariantCulture);
+
+    private static bool TwentyFourHours()
+    {
+#if ANDROID
+        try { return Android.Text.Format.DateFormat.Is24HourFormat(Android.App.Application.Context); }
+        catch (Java.Lang.Exception) { }
+#endif
+        return !System.Globalization.CultureInfo.CurrentCulture.DateTimeFormat.ShortTimePattern.Contains('t');
+    }
+}
+
+/// <summary>The ▶ (or ◀) at a shelf's edge while more of it waits that way.</summary>
+public sealed class ShelfArrow : SKCanvasView
+{
+    private readonly int _direction;
+
+    public ShelfArrow(int direction)
+    {
+        _direction = direction;
+        WidthRequest = 14;
+        HeightRequest = 24;
+        IsVisible = false;
+        PaintSurface += PaintGuard.Wrap("ShelfArrow", (_, a) => Paint(a.Surface.Canvas, a.Info));
+    }
+
+    private void Paint(SKCanvas c, SKImageInfo info)
+    {
+        c.Clear(SKColors.Transparent);
+        var u = info.Width / 14f;
+        var (back, tip) = _direction > 0 ? (2.5f * u, 11.5f * u) : (11.5f * u, 2.5f * u);
+        using var path = new SKPath();
+        path.MoveTo(back, 2.5f * u);
+        path.LineTo(tip, info.Height / 2f);
+        path.LineTo(back, info.Height - 2.5f * u);
+        path.Close();
+        using var fill = new SKPaint { IsAntialias = true, Color = Pksm.SelectBorder };
+        using var rim = new SKPaint { IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = 3f * u, StrokeJoin = SKStrokeJoin.Round, Color = MenuPaint.Outline };
+        c.DrawPathPx(path, rim);
+        c.DrawPathPx(path, fill);
+    }
+}
+
+/// <summary>
+/// The status strip's battery: the device's own charge, read when it shows and once a minute
+/// after. Red when low and not charging; full where the level can't be read. Drawn smooth in
+/// both looks, like a phone's own battery.
+/// </summary>
+public sealed class BatteryGauge : SKCanvasView
+{
+    private double _level = 1;
+    private bool _low;
+    private bool _shown;
+
+    public BatteryGauge()
+    {
+        WidthRequest = 26;
+        HeightRequest = 13;
+        InputTransparent = true;
+        PaintSurface += PaintGuard.Wrap("BatteryGauge", (_, a) => Paint(a.Surface.Canvas, a.Info));
+        Refresh();
+        Loaded += (_, _) =>
+        {
+            _shown = true;
+            Refresh();
+            Dispatcher.StartTimer(TimeSpan.FromMinutes(1), () =>
+            {
+                if (_shown) Refresh();
+                return _shown;
+            });
+        };
+        Unloaded += (_, _) => _shown = false;
+    }
+
+    private void Refresh()
+    {
+        var (level, charging) = Read();
+        var low = level <= 0.15 && !charging;
+        if (Math.Abs(level - _level) < 0.005 && low == _low) return;
+        (_level, _low) = (level, low);
+        InvalidateSurface();
+    }
+
+    private void Paint(SKCanvas c, SKImageInfo info)
+    {
+        c.Clear(SKColors.Transparent);
+        Paint(c, info.Height, _level, _low);
+    }
+
+    /// <summary>The battery as it is now, in a place 26 wide and 13 high.</summary>
+    internal static void PaintNow(SKCanvas c)
+    {
+        var (level, charging) = Read();
+        Paint(c, 13, level, level <= 0.15 && !charging);
+    }
+
+    private static void Paint(SKCanvas c, float height, double level, bool low)
+    {
+        var unit = height / 13f;
+        var stroke = 1.5f * unit;
+        using var line = new SKPaint { IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = stroke, Color = SkiaSharp.Views.Maui.Extensions.ToSKColor(UiTokens.InkSoft) };
+        using var fill = new SKPaint { IsAntialias = true, Color = SkiaSharp.Views.Maui.Extensions.ToSKColor(UiTokens.InkSoft) };
+        var body = new SKRect(stroke / 2, stroke / 2, 23 * unit - stroke / 2, height - stroke / 2);
+        c.DrawRoundRect(body, 3.5f * unit, 3.5f * unit, line);
+        c.DrawRoundRect(new SKRect(23.5f * unit, 4 * unit, 25.5f * unit, 9 * unit), unit, unit, fill);
+        var inner = new SKRect(body.Left + 2.25f * unit, body.Top + 2.25f * unit, body.Right - 2.25f * unit, body.Bottom - 2.25f * unit);
+        fill.Color = SkiaSharp.Views.Maui.Extensions.ToSKColor(low ? UiTokens.Bad : UiTokens.Green);
+        var width = Math.Max(1.5f * unit, inner.Width * (float)level);
+        c.DrawRoundRect(new SKRect(inner.Left, inner.Top, inner.Left + width, inner.Bottom), 1.5f * unit, 1.5f * unit, fill);
+    }
+
+    /// <summary>The charge from 0 to 1, and whether it's plugged in.</summary>
+    internal static (double Level, bool Charging) Read()
+    {
+#if ANDROID
+        try
+        {
+            // The system's last battery broadcast: no receiver, no permission.
+            using var filter = new Android.Content.IntentFilter(Android.Content.Intent.ActionBatteryChanged);
+            using var state = Android.App.Application.Context.RegisterReceiver(null, filter);
+            var level = state?.GetIntExtra(Android.OS.BatteryManager.ExtraLevel, -1) ?? -1;
+            var scale = state?.GetIntExtra(Android.OS.BatteryManager.ExtraScale, -1) ?? -1;
+            var plugged = state?.GetIntExtra(Android.OS.BatteryManager.ExtraPlugged, 0) ?? 0;
+            if (level >= 0 && scale > 0) return (Math.Clamp(level / (double)scale, 0, 1), plugged != 0);
+        }
+        catch (Java.Lang.Exception) { }
+#endif
+        return (1, false);
     }
 }
 
@@ -434,8 +349,10 @@ public static class DsChrome
         return bar;
     }
 
-    /// <summary>Dark status strip: a title on the left, status words + a battery on the right.</summary>
-    public static View StatusStrip(string left, params string[] flags)
+    /// <summary>The Home strip: its title on the left, the time and the battery on the right.</summary>
+    public static View StatusStripWithClock(string left) => StatusStrip(left, clock: true);
+
+    private static View StatusStrip(string left, bool clock, params string[] flags)
     {
         var row = new HorizontalStackLayout { Spacing = 15, VerticalOptions = LayoutOptions.Center };
         row.Children.Add(new Label { Text = left, FontFamily = PixelFont, FontSize = 14, TextColor = UiTokens.Ink0, VerticalTextAlignment = TextAlignment.Center });
@@ -445,12 +362,13 @@ public static class DsChrome
             row.Children.Add(new Label { Text = f, FontFamily = PixelFont, FontSize = UiTokens.TextBody, TextColor = UiTokens.InkSoft, VerticalTextAlignment = TextAlignment.Center });
         }
 
-        var batt = new Border
-        {
-            WidthRequest = 22, HeightRequest = 12, StrokeThickness = 2, Stroke = UiTokens.InkSoft,
-            StrokeShape = new RoundRectangle { CornerRadius = 2 }, HorizontalOptions = LayoutOptions.End, VerticalOptions = LayoutOptions.Center,
-            Content = new BoxView { Color = UiTokens.Green, Margin = new Thickness(1, 1, 6, 1) },
-        };
+        View batt = new BatteryGauge { HorizontalOptions = LayoutOptions.End, VerticalOptions = LayoutOptions.Center };
+        if (clock)
+            batt = new HorizontalStackLayout
+            {
+                Spacing = 12, HorizontalOptions = LayoutOptions.End, VerticalOptions = LayoutOptions.Center,
+                Children = { new StatusClock(), batt },
+            };
         var grid = new Grid
         {
             BackgroundColor = UiTokens.Paper, Padding = new Thickness(12, 4),

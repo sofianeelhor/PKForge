@@ -36,15 +36,23 @@ nicknames on both sides of every gap leave one species for each id in it:
 - 1354-1360: national 1011-1017.
 - 1361-1363: Bloodmoon Ursaluna (knows Blood Moon), Artisan Poltchageist (Poltchageist's moves)
   and Masterpiece Sinistcha.
+- 1364-1366: three Ogerpon, named so in one save, and the stored stats of a party 1365 are Ogerpon's.
+  Which mask each wears isn't known (that 1365 holds the Cornerstone Mask, the others hold nothing), so
+  they are read as Ogerpon with no mask named.
 - 1374: Raging Bolt. It has no name, and knows Draco Meteor, Volt Switch, Thunderbolt and
   Solar Beam, which only Mew, Miraidon and Raging Bolt all learn in the official games.
+- 1373, 1375, 1376: Gouging Fire, Iron Boulder and Iron Crown, named by a player who has them (issue 113).
+  They are around Raging Bolt in national order, as here.
 - 1469: Partner Pikachu. A party one has Let's Go's stats (45/80/50/75/60/120), another knows
   Splishy Splash.
+- 1471-1519: the Megas of Legends: Z-A, then those of its Mega Dimension, each group in national
+  order. A finished 9.1 save with permanent Megas names 1476 Feraligatr, 1489 Floette, 1513 Zeraora
+  and 1519 Baxcalibur; 1494 is named Zygarde and 1512 knows Fleur Cannon (Magearna). Between those,
+  the official Megas are exactly as many as the ids, and the next one, 1520, is Browt. The party's
+  stored stats equal the formula on Legends: Z-A's base stats. Their abilities are not known.
 
 ## Not listed
 
 - 1238-1240: three ids for the two Hisui forms left (Avalugg, Decidueye).
 - 1340-1350: Paldea's other forms; no sample is nicknamed.
-- 1364-1366: three Ogerpon; nothing tells which mask each wears.
-- 1367 onwards, but for 1374 and 1469: 1494 is a Zygarde of unknown form, 1520 (Browt) and
-  1524 are generation 10 species PKHeX does not have.
+- 1367 onwards, but for 1373-1376, 1469 and the Megas: 1520 (Browt) and 1524 are generation 10 species PKHeX does not have.

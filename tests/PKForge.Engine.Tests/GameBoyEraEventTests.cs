@@ -9,10 +9,9 @@ namespace PKForge.Engine.Tests;
 public sealed class LegalityEraCollection;
 
 /// <summary>
-/// Report: official Game Boy distributions (Gen 2 PCNY eggs, Pokémon Stadium gifts) were
-/// flagged. PKHeX holds them (event1.pkl / event2.pkl) but only consults them under the
-/// cartridge era, which PKForge never set, so every GB Pokémon was checked under the 3DS
-/// Virtual Console rules.
+/// Official Game Boy distributions (Gen 2 PCNY eggs, Pokémon Stadium gifts) are legal. PKHeX
+/// holds them (event1.pkl / event2.pkl) but only consults them under the cartridge era: without
+/// it every GB Pokémon is checked under the 3DS Virtual Console rules.
 /// </summary>
 [Collection(nameof(LegalityEraCollection))]
 public sealed class GameBoyEraEventTests

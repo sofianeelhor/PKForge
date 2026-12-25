@@ -8,19 +8,17 @@ using SkiaSharp;
 using SkiaSharp.Views.Maui;
 using SkiaSharp.Views.Maui.Controls;
 
-using static PKForge.App.Views.EditorRows;
 
 namespace PKForge.App.Views;
 
 /// <summary>
-/// The Bank: the app's own cross-game vault in the PKSM storage world. Each box page
-/// is a saturated wallpaper flat with the dot lattice;
-/// the second screen shows the highlighted mon. A grabs/places, START opens the
-/// mon menu, L/R turn pages. Y marks slots for the organizer, X opens the bank's
-/// actions (bulk moves, releases, sorting), and the readout under the grid carries the
-/// mark count. Every write is an index write: the bank never touches a save itself.
+/// The Bank: the app's own cross-game vault, drawn as one storage component by
+/// <see cref="BankChip"/>. A grabs what is under the cursor, or everything marked, and puts it
+/// down; Y selects several; X opens the Pokémon's actions and + the Bank's own menu, both in the
+/// Pokémon's file, the box still in sight. Left of the box are the Bank's halls, under it its
+/// tools. Every write is an index write: the bank never touches a save itself.
 /// </summary>
-public sealed class BankPage : ContentPage, IPadPagingHandler
+public sealed partial class BankPage : ContentPage, IPadPagingHandler, IPadRightStickHandler, IPadReleaseHandler
 {
     private const int Columns = 6;
     private const int Rows = 5;
@@ -33,27 +31,37 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
     private readonly SKCanvasView _canvas;
     private readonly FrameInvalidator _frame;
     private readonly Grid _hostGrid;
-    private readonly SKCanvasView _boxBar;
-    // The Bank's section tabs ("Pokémon | Items") over the side panel, beside the box banner.
-    private readonly SKCanvasView _sections;
-    private IReadOnlyList<SKRect> _sectionHits = [];
-    // True while the pad cursor stands on the section tabs (Up from the box's top row).
-    private bool _onSections;
-    private readonly SKCanvasView _panel;
-    // The cry chip under the panel's portrait (canvas pixels; empty when none shows) and its sound-waves frame.
-    private SKRect _panelCryChip;
-    private Guid _panelWavesFor;
-    private long _panelWavesUntil;
-    private readonly ContentView _footerHost = new();
-    private string _boxTitle = "";
-    private Label _statusLine = null!;
-
+    private readonly BankChip _chip;
+    // Where the pad cursor stands: the box, the Bank's halls beside it or its tools below.
+    private BankZone _zone;
+    private int _zoneAt;
+    // The menu open in the Pokémon's file, and the tool it belongs to.
+    private ChipMenu? _menu;
+    private int _menuTool = -1;
+    // The card's tab (Info, Stats, Moves, Sprites); the Sprites tab is the sprite picker, which takes the pad.
+    private int _cardTab;
+    private bool _picking;
+    private Guid _pickFor;
+    private int _pickCursor;
+    private bool _pickShiny, _pickFemale;
+    // The cry under way: whose, and since when.
+    private Guid _cryFor;
+    private long _crySince;
+    private string _boxTitle = "", _boxUnder = "";
+    private readonly StatusToast _toast = new(foot: true);
+    // What UpdateStatus last said about the cursor: no notice for it.
+    private string? _quietStatus;
     private int _boxIndex;
     private int _selectedSlot;
-    private Guid? _carryId;
+    // What is in hand: one Pokémon, or everything that was marked, in slot order.
+    private readonly List<BankEntry> _hand = [];
     private readonly HashSet<(int Box, int Slot)> _marked = [];
     // The last slot Y marked: the far end of "mark range to here".
     private (int Box, int Slot)? _anchor;
+    /// <summary>The selection mode is open: A marks. Once it is left, what was marked stays, and A takes it all.</summary>
+    private bool _selecting;
+    /// <summary>A held down while selecting: from which slot, whether it marks, and what was marked before.</summary>
+    private (int From, bool Mark, HashSet<(int Box, int Slot)> Before)? _sweep;
 
     // The current box's slot->entry map, rebuilt only when the box or bank changes.
     private Dictionary<int, BankEntry> _boxEntries = new();
@@ -72,146 +80,78 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
         if (ColorTheme.Current.Light) BackgroundColor = UiTokens.Housing;
 
         _canvas = new SKCanvasView { EnableTouchEvents = true };
-        _frame = new FrameInvalidator(_canvas, () => _panelDirty = true);
-        _motion = new FrameInvalidator(_canvas);
+        _frame = new FrameInvalidator(_canvas);
+        _chip = new BankChip(sprites, _frame.Request) { Pressed = PressedNow };
+        _finger = new FingerTracker(_canvas.InvalidateSurface);
+        _slide = new BoxSlider(_canvas.InvalidateSurface);
         _canvas.PaintSurface += PaintGuard.Wrap("BankPage.Paint", Paint);
-        _canvas.Touch += Touch;
+        _canvas.Touch += TouchGuard.Wrap("BankPage.Touch", Touch);
 
-        // The box header over the well, as in the storage screen: the chevrons page the
-        // boxes, the banner opens the box overview.
-        _boxBar = new SKCanvasView { HeightRequest = Design(72), Margin = new Thickness(0, 0, 0, Design(28)) };
-        _boxBar.PaintSurface += PaintGuard.Wrap("BankPage.PaintBoxBar", PaintBoxBar);
-        var boxBarTap = new TapGestureRecognizer();
-        boxBarTap.Tapped += (_, args) => TapBoxBar(args.GetPosition(_boxBar)?.X ?? _boxBar.Width / 2);
-        _boxBar.GestureRecognizers.Add(boxBarTap);
-
-        // The sections, level with the box banner as the bag's pouch tabs sit beside its banner:
-        // "Items" is the Item Bank, the Bank's other half.
-        _sections = new SKCanvasView { HeightRequest = Design(72), Margin = new Thickness(0, 0, 0, Design(28)), EnableTouchEvents = true };
-        _sections.PaintSurface += PaintGuard.Wrap("BankPage.PaintSections", PaintSections);
-        _sections.Touch += TouchSections;
-
-        // The side panel: the selected Pokémon in the editor panel's look, the Bank's tools under it.
-        // Touchable only for its cry chip.
-        _panel = new SKCanvasView { EnableTouchEvents = true };
-        _panel.PaintSurface += PaintGuard.Wrap("BankPage.PaintPanel", PaintPanel);
-        _panel.Touch += TouchPanel;
-        Button Tool(string text, Action action)
-        {
-            var button = EditorTool(text);
-            button.HeightRequest = Design(60);
-            button.FontSize = EditorText * 0.82;
-            button.Padding = new Thickness(Design(6), 0);
-            button.Clicked += (_, _) => action();
-            return button;
-        }
-        // One compact row, so the panel above keeps room for the facts.
-        var tools = new Grid
-        {
-            ColumnSpacing = Design(12),
-            Margin = new Thickness(0, Design(18), 0, 0),
-            ColumnDefinitions = [new(GridLength.Star), new(GridLength.Star), new(new GridLength(1.4, GridUnitType.Star)), new(GridLength.Star), new(GridLength.Star)],
-        };
-        tools.Add(Tool("Boxes", () => _ = OpenBoxOverviewAsync()), 0, 0);
-        tools.Add(Tool("Search", () => _ = OpenSearchAsync()), 1, 0);
-        tools.Add(Tool("Living dex", () => _ = OpenLivingDexAsync()), 2, 0);
-        tools.Add(Tool("Import", () => _ = ImportArchiveAsync()), 3, 0);
-        tools.Add(Tool("Export", () => _ = ExportArchiveAsync()), 4, 0);
-
-        var left = new Grid
-        {
-            RowDefinitions = [new(GridLength.Auto), new(GridLength.Star)],
-            Children = { _boxBar, _canvas },
-        };
-        Grid.SetRow(_canvas, 1);
-        var right = new Grid
-        {
-            RowDefinitions = [new(GridLength.Auto), new(GridLength.Star), new(GridLength.Auto)],
-            Children = { _sections, _panel, tools },
-        };
-        Grid.SetRow(_panel, 1);
-        Grid.SetRow(tools, 2);
-        var content = new Grid
-        {
-            Padding = new Thickness(Design(48), Design(32), Design(28), Design(20)),
-            ColumnSpacing = Design(32),
-            ColumnDefinitions = [new(new GridLength(1072, GridUnitType.Star)), new(new GridLength(740, GridUnitType.Star))],
-            Children = { left, right },
-        };
-        Grid.SetColumn(right, 1);
-        var bodyHost = new Grid { Children = { DsChrome.GridBackground(scene: true), content } };
-
-        // The bank's own readout: the organizer's mark count and every action's report.
-        // It mirrors the shared view-model status, so the vault and the boxes agree.
-        _statusLine = Kit.LcdLabel(UiTokens.TextBody);
-        _statusLine.FontFamily = DsChrome.PixelFont;
-        _statusLine.SetBinding(Label.TextProperty, new Binding(nameof(BoxBrowserViewModel.Status), converter: Kit.TidyText));
-        _statusLine.BindingContext = _boxViewModel;
-        var statusHost = Kit.LcdPanel(_statusLine, padding: 6);
-        statusHost.Margin = new Thickness(12, 0, 12, 6);
-
-        RefreshFooter();
-        var footer = _footerHost;
-
-        var root = new Grid
-        {
-            RowDefinitions =
-            [
-                new(GridLength.Auto), new(GridLength.Auto),
-                new(GridLength.Star), new(GridLength.Auto), new(GridLength.Auto),
-            ],
-            Children = { DsChrome.TitleBar(), DsChrome.StatusStrip("Bank", "Open"), bodyHost, statusHost, footer },
-        };
-        Grid.SetRow((View)root.Children[1], 1);
-        Grid.SetRow(bodyHost, 2);
-        Grid.SetRow(statusHost, 3);
-        Grid.SetRow(footer, 4);
-
-        _hostGrid = new Grid { Children = { root } };
+        _hostGrid = new Grid { Children = { _canvas, _toast } };
         Content = _hostGrid;
         UpdatePageLabel();
         UpdateStatus();
     }
 
-    /// <summary>The hints; R3's cry shows only while cries are on (settings may have changed meanwhile).</summary>
-    private void RefreshFooter()
+    // The bank's reports (marks, every action's result) come as the screen's notice at the top;
+    // the cursor's own description stays quiet: the card already says it.
+    private void Reported(object? sender, System.ComponentModel.PropertyChangedEventArgs args)
     {
-        var hints = new List<(string, string, Action?)>
-        {
-            ("A", "Grab", () => OnPadButton(PadButton.A)),
-            ("Y", "Mark", ToggleCursorMark),
-            ("X", "Actions", () => _ = ShowBankActionsAsync()),
-            ("B", "Back", () => OnPadButton(PadButton.B)),
-            ("LR", "Box", () => OnPadButton(PadButton.R)),
-            // SELECT (-): a dual-screen device turns the inspector's page below; a single
-            // screen opens the full-screen summary instead.
-            ("-", HasSecondScreen ? "Page" : "Summary", () => OnPadButton(PadButton.Select)),
-            ("+", "Menu", () => _ = OpenCursorMenuAsync()),
-        };
-        // Every face button is taken here: the right stick's press plays the cry.
-        if (IPlatformApplication.Current?.Services.GetService<CryService>()?.Enabled == true)
-            hints.Add(("R3", "♪ Cry", PlayPanelCry));
-        _footerHost.Content = DsChrome.Footer(hints.ToArray());
+        if (args.PropertyName is nameof(BoxBrowserViewModel.Status) && _boxViewModel.Status != _quietStatus)
+            _toast.Show(_boxViewModel.Status, _boxViewModel.StatusTone);
+    }
+
+    /// <summary>What a button asked for stopped on an error: said at once, not left to look like a dead button.</summary>
+    private void ReportError(Exception error) => _toast.Show(ErrorText.Plain(error), NoticeTone.Problem);
+
+    /// <summary>Why nothing came of a press. The same words twice raise no notice of their own: a second try would seem to do nothing.</summary>
+    private void Tell(string said)
+    {
+        if (_boxViewModel.Status == said) _toast.Show(said, _boxViewModel.StatusTone);
+        else _boxViewModel.Status = said;
+    }
+
+    /// <summary>The keys of the bar at the page's foot, for what they do right now.</summary>
+    private IReadOnlyList<(string Key, string Text)> Keys()
+    {
+        if (_menu is { } menu) return [("A", menu.Verb), ("B", "Close")];
+        if (_hand.Count > 0) return [("A", Drop().Trades.Count > 0 ? "Swap" : "Put down"), ("LR", "Box"), ("B", "Put back")];
+        if (_picking) return [("A", "Set"), ("◀▶", "Game"), ("B", "Back")];
+        if (_zone != BankZone.Box) return [("A", "Open"), ("B", "To the box")];
+        if (_selecting)
+            return [("A", _marked.Contains((_boxIndex, _selectedSlot)) ? "Unmark" : "Mark"), ("-", BoxAllMarked ? "Clear box" : "Whole box"), ("LR", "Box"), ("X", "Actions"), ("B", "Done")];
+        if (_marked.Count > 0)
+            return [("A", $"Grab {_marked.Count}"), ("Y", "Select"), ("X", "Actions"), ("LR", "Box"), ("+", "Menu"), ("B", "Clear")];
+        return EntryAt(_selectedSlot) is null
+            ? [("A", "Add"), ("Y", "Select"), ("-", "Search"), ("+", "Menu"), ("B", "Back")]
+            : [("A", "Grab"), ("Y", "Select"), ("X", "Actions"), ("-", "Search"), ("+", "Menu"), ("B", "Back")];
     }
 
     protected override void OnAppearing()
     {
         base.OnAppearing();
-        RefreshFooter();
+        // Only while the page is in front: the reports outlive it.
+        _boxViewModel.PropertyChanged -= Reported;
+        _boxViewModel.PropertyChanged += Reported;
+        TouchMode.Changed -= OnStyleChanged;
+        TouchMode.Changed += OnStyleChanged;
+        HomeNews.BankSeen();
         MusicMenu.Enter(MusicPlace.Bank);
         IPlatformApplication.Current?.Services.GetService<GamepadRouter>()?.Push(this);
         PortalOverlay.Warm(_hostGrid);
         // The lower screen belongs to the Bank's inspector while this page is in front.
         _secondClaim ??= IPlatformApplication.Current?.Services.GetService<SecondScreenState>()?.Routes.CreateClaim(SecondScreenOwner.Bank);
+        if (IPlatformApplication.Current?.Services.GetService<SecondScreenState>() is { } lower) lower.BankLower = Lower;
         _secondClaim?.Activate();
         var host = IPlatformApplication.Current?.Services.GetService<ISecondaryDisplayHost>();
-        if (host?.IsAvailable == true) { try { _ = host.ShowAsync(); } catch { } }
+        if (host?.IsAvailable == true) { try { _ = host.ShowAsync(); } catch (Exception error) { AppLog.Warn("second", $"The lower screen could not be shown: {error.Message}"); } }
         RefreshBoxEntries();
         UpdatePreview();
         UpdateStatus();
         ReadItemKinds(); // the Items count may have changed in the Item Bank
-        _sections.InvalidateSurface();
+        RepaintGrid();
         StartFactRotation();
+        StartMotion();
     }
 
     protected override void OnDisappearing()
@@ -220,39 +160,67 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
         PortalOverlay.Stop();
         StageOverlay.Stop();
         base.OnDisappearing();
+        _boxViewModel.PropertyChanged -= Reported;
+        TouchMode.Changed -= OnStyleChanged;
+        DropTouch();
+        HomeNews.BankSeen();
         MusicMenu.Leave(MusicPlace.Bank);
         _factTimer?.Stop();
+        _motion?.Stop();
+        StandStill();
         IPlatformApplication.Current?.Services.GetService<GamepadRouter>()?.Remove(this);
         _inspectCancel?.Cancel();
         // Releasing the claim hands the lower screen back (and drops any overlay opened on it).
         _secondClaim?.Release();
         var state = IPlatformApplication.Current?.Services.GetService<SecondScreenState>();
-        if (state is not null) state.Inspected = null;
+        if (state is not null) (state.Inspected, state.BankLower) = (null, null);
         // Lazy held-item migration: persist what this visit probed from old entries' bytes.
         var facts = _facts;
         _ = Task.Run(facts.FlushHeldItemBackfill);
     }
 
-    private SecondScreenClaim? _secondClaim;
-
-    /// <summary>The Item Bank screen: banked items on one side, any game's bag on the other. It
-    /// comes in without a slide, under the same section tabs, so it reads as the Bank's other tab.</summary>
-    private Task OpenItemBankAsync()
+    /// <summary>Popped (a page pushed on top keeps it): what it painted goes with it.</summary>
+    protected override void OnNavigatedFrom(NavigatedFromEventArgs args)
     {
-        LeaveSections();
-        return Navigation.PushAsync(new ItemBankPage(), false);
+        base.OnNavigatedFrom(args);
+        if (args.NavigationType is not (NavigationType.Pop or NavigationType.PopToRoot or NavigationType.Remove)) return;
+        _chip.Free();
+        _lower?.Free();
+        _board?.Free();
     }
 
-    private void PaintSections(object? sender, SKPaintSurfaceEventArgs args)
+    private SecondScreenClaim? _secondClaim;
+    private BankLower? _lower;
+    private BankLower Lower => _lower ??= new BankLower(_sprites, _bank, LowerTap);
+
+    /// <summary>A box tapped on the lower screen: the Bank turns to it, or puts what is in hand in its free slots.</summary>
+    private void LowerTap(int box)
     {
-        var canvas = args.Surface.Canvas;
-        canvas.Clear(SKColors.Transparent);
-        var culture = System.Globalization.CultureInfo.CurrentCulture;
-        _sectionHits = BankSectionPaint.Paint(canvas, new SKRect(0, 0, args.Info.Width, args.Info.Height),
-        [
-            new BankSection("Pokémon", SectionIcon("bank"), _bank.Count.ToString(culture)),
-            new BankSection("Items", SectionIcon("bag"), _itemKinds.ToString(culture)),
-        ], 0, _onSections ? 1 : null, BoxBrowserPage.PixelTypeface());
+        if (_menu is not null || _next || _grasp is not null || _boxHeld is not null || IPlatformApplication.Current?.Services.GetService<GamepadRouter>()?.IsTop(this) != true) return;
+        if (_zone != BankZone.Box) LeaveZone();
+        if (_hand.Count == 0)
+        {
+            if (box != _boxIndex) ChangeTo(box);
+            return;
+        }
+        var places = BankPlacement.FromCursor([.. _hand.Select(e => e.Id)], box, 0, _bank.GetAll());
+        if (box != _boxIndex) ChangeTo(box);
+        if (places.Count == 0)
+        {
+            // Full: the page turns to it, still in hand, and shows who would swap. A does it.
+            RepaintGrid();
+            return;
+        }
+        _selectedSlot = places[0].Slot;
+        PutDown();
+    }
+
+    /// <summary>The Item Bank screen: banked items on one side, any game's bag on the other. It
+    /// comes in without a slide: it is another of the Bank's halls.</summary>
+    private async Task OpenItemBankAsync()
+    {
+        LeaveZone();
+        await Navigation.PushAsync(new ItemBankPage(() => OpenLivingDexAsync().Observe("bank", ReportError)), false);
     }
 
     // The Item Bank's kinds, read when the page shows (the Item Bank is its own page), never in paint.
@@ -264,63 +232,49 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or System.Text.Json.JsonException) { }
     }
 
-    private static readonly Dictionary<string, SKImage?> SectionIcons = new(StringComparer.Ordinal);
+    // ── The halls beside the box, the tools under it ───────────────────────
 
-    private static SKImage? SectionIcon(string name)
+    private void EnterZone(BankZone zone, int at)
     {
-        if (SectionIcons.TryGetValue(name, out var known)) return known;
-        SKImage? image = null;
-        try
-        {
-            using var bitmap = SKBitmap.Decode(PksmIcons.GetPng(name, PksmIcons.White));
-            image = bitmap is null ? null : SKImage.FromBitmap(bitmap);
-        }
-        catch (Exception error) when (error is IOException or ArgumentException) { }
-        SectionIcons[name] = image;
-        return image;
-    }
-
-    /// <summary>A tap on "Items" opens the Item Bank; "Pokémon" is where the player already is.</summary>
-    private void TouchSections(object? sender, SKTouchEventArgs args)
-    {
-        args.Handled = true;
-        if (args.ActionType != SKTouchAction.Released) return;
-        if (_sectionHits.Count > 1 && _sectionHits[1].Contains(args.Location)) _ = OpenItemBankAsync();
-        else if (_onSections) LeaveSections();
-    }
-
-    /// <summary>Up from the box's top row: the cursor climbs onto the section tabs, as the games'
-    /// PC cursor climbs onto the box name.</summary>
-    private void EnterSections()
-    {
-        _onSections = true;
-        _boxViewModel.Status = "Items: the Item Bank, the bank's other half. A opens it, Down comes back.";
-        _sections.InvalidateSurface();
+        (_zone, _zoneAt) = (zone, at);
         RepaintGrid();
     }
 
-    private void LeaveSections()
+    private void LeaveZone()
     {
-        if (!_onSections) return;
-        _onSections = false;
-        UpdateStatus();
-        _sections.InvalidateSurface();
+        if (_zone == BankZone.Box) return;
+        _zone = BankZone.Box;
         RepaintGrid();
     }
 
-    /// <summary>The pad while on the section tabs: A or Right opens the Item Bank, Down or B comes back.</summary>
-    private bool OnSectionsButton(PadButton button)
+    /// <summary>The pad off the box. False when the button belongs to the box: the cursor is back there and it acts.</summary>
+    private bool OnZoneButton(PadButton button)
     {
+        var halls = _zone == BankZone.Sections;
         switch (button)
         {
-            case PadButton.A or PadButton.Right: _ = OpenItemBankAsync(); return true;
-            case PadButton.Down or PadButton.B: LeaveSections(); return true;
-            case PadButton.Up or PadButton.Left: return true;
+            case PadButton.A when halls: OpenSection(_zoneAt); return true;
+            case PadButton.A: RunTool(_zoneAt); return true;
+            case PadButton.B: LeaveZone(); return true;
+            case PadButton.Up when halls: EnterZone(_zone, Math.Max(0, _zoneAt - 1)); return true;
+            case PadButton.Down when halls: EnterZone(_zone, Math.Min(BankChip.Sections.Length - 1, _zoneAt + 1)); return true;
+            case PadButton.Right when halls: LeaveZone(); return true;
+            case PadButton.Left when halls: return true;
+            case PadButton.Left: EnterZone(_zone, Math.Max(0, _zoneAt - 1)); return true;
+            case PadButton.Right: EnterZone(_zone, Math.Min(BankChip.Tools.Length - 1, _zoneAt + 1)); return true;
+            case PadButton.Up: LeaveZone(); return true;
+            case PadButton.Down: return true;
             default:
-                // Any other button belongs to the box: the cursor goes back down and it acts there.
-                LeaveSections();
+                LeaveZone();
                 return false;
         }
+    }
+
+    private void OpenSection(int index)
+    {
+        if (index == 1) OpenItemBankAsync().Observe("bank", ReportError);
+        else if (index == 2) { LeaveZone(); OpenLivingDexAsync().Observe("bank", ReportError); }
+        else LeaveZone();
     }
 
     private async Task OpenLivingDexAsync()
@@ -328,7 +282,7 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
         var services = IPlatformApplication.Current?.Services;
         var data = services?.GetService<IGameDataService>();
         if (data is null) return;
-        await CollectionDexPage.ShowAsync(_hostGrid, _boxViewModel, data, _sprites);
+        if (await CollectionDexPage.ShowAsync(_hostGrid, _boxViewModel, data, _sprites, (_bank.Count, _itemKinds)) == 1) await OpenItemBankAsync();
     }
 
     private async Task OpenSearchAsync()
@@ -337,12 +291,22 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
         if (data is null) return;
         try
         {
-            await BankSearchPage.ShowAsync(_hostGrid, _bank, data, _sprites, JumpTo, MarkResults);
+            await BankSearchPage.ShowAsync(_hostGrid, _bank, data, _sprites, JumpTo, MarkResults, _boxIndex, _itemKinds, ShowBelow);
+            UpdatePreview(); // the lower screen followed the search
         }
         catch (Exception error)
         {
             _boxViewModel.Status = $"Search closed. {Domain.ErrorText.Plain(error)}";
         }
+    }
+
+    /// <summary>The lower screen follows the search's cursor while it is open.</summary>
+    private void ShowBelow(MonSummary? summary, BankEntry entry)
+    {
+        if (!HasSecondScreen) return;
+        Lower.Show(summary, false, entry.Box, []);
+        if (summary is not null && IPlatformApplication.Current?.Services.GetService<SecondScreenState>() is { } state)
+            state.Inspected = new InspectorContent(summary, summary.Legal is null, $"Bank · Box {entry.Box + 1:00} · slot {entry.Slot + 1:00}");
     }
 
     /// <summary>Opens on this box with the cursor on this slot (the Poképark's "Find in its box").</summary>
@@ -368,6 +332,7 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
     /// the vault lands on the first of them so X acts on the whole set straight away.</summary>
     private void MarkResults(IReadOnlyList<BankEntry> results)
     {
+        (_selecting, _sweep) = (false, null);
         _marked.Clear();
         foreach (var entry in results) _marked.Add((entry.Box, entry.Slot));
         _anchor = null;
@@ -385,41 +350,39 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
         return true;
     }
 
-    /// <summary>Menu copy plus the Hardcore line while it is on.</summary>
-    private static string? Note(string? message) =>
-        HardcoreMode.IsOn
-            ? string.IsNullOrEmpty(message) ? HardcoreMode.StatusLine : $"{message}\n{HardcoreMode.StatusLine}"
-            : message;
-
     private static bool Allowed(SaveAction action) => HardcoreMode.Guard.Allows(action);
 
+    /// <summary>What the page calls the Pokémon taken together.</summary>
+    private static string Picked => TouchMode.On ? "chosen" : "marked";
+
+    /// <summary>Export: what, crossed with as what, each with its count.</summary>
     private async Task ExportArchiveAsync()
     {
-        var format = await PadMenu.ShowAsync(_hostGrid, "Export",
-            null,
-            new PadOption("Folder of .pk files", IconPath: "folder", Detail: "For PKHeX and PKForge."),
-            new PadOption("PKSM bank for the 3DS (.bnk)", IconPath: "bank"));
-        if (format is null) return;
-        if (format.StartsWith("PKSM", StringComparison.Ordinal))
+        RefreshBoxEntries();
+        var all = _bank.GetAll();
+        var marked = _marked.Count > 0 ? Selection() : [];
+        var rows = new List<(string Id, string Name, IReadOnlyList<BankEntry> Entries)>();
+        if (marked.Count > 0) rows.Add(("marked", $"{marked.Count} {Picked}", marked));
+        rows.Add(("box", $"Box {_boxIndex + 1:00}", [.. all.Where(e => e.Box == _boxIndex)]));
+        rows.Add(("bank", "Whole bank", all));
+        ChipItem[] Counts(string format) => [.. rows.Select(r => new ChipItem($"{format}:{r.Id}", $"{r.Entries.Count}"))];
+        var at = rows.FindIndex(r => r.Entries.Count > 0);
+        var choice = await MenuAsync(new ChipMenu([new(".pk files", Counts("pk"), "for PKHeX"), new(".bnk", Counts("bnk"), "for PKSM")], 0, Math.Max(0, at))
         {
-            await ExportPksmAsync(null);
-            return;
-        }
-        var choice = await PadMenu.ShowAsync(_hostGrid, "Export archive",
-            "For PKHeX and PKForge.",
-            new PadOption("Whole bank", IconPath: "bank"),
-            new PadOption("This box only", IconPath: "box"));
+            Rows = [.. rows.Select(r => r.Name)], Title = "Export",
+            Verbs = item => item.Id.StartsWith("pk:", StringComparison.Ordinal) ? $"Export {item.Label} file{(item.Label == "1" ? "" : "s")}" : $"Export {item.Label} Pokémon",
+        }, tool: 3);
         if (choice is null) return;
-
-        var candidates = choice == "This box only"
-            ? _bank.GetAll().Where(e => e.Box == _boxIndex).ToArray()
-            : null;
-        if (candidates is { Length: 0 })
+        var parts = choice.Id.Split(':');
+        var row = rows.First(r => r.Id == parts[1]);
+        if (row.Entries.Count == 0)
         {
-            _boxViewModel.Status = "Nothing to export — this box is empty.";
+            _boxViewModel.Status = parts[1] == "box" ? "Nothing to export: this box is empty." : "Nothing to export: the Bank is empty.";
             return;
         }
-        await ExportToFolderAsync(candidates, choice == "This box only" ? "this box" : "the whole bank");
+        var label = row.Id switch { "marked" => $"{marked.Count} {Picked}", "box" => $"box {_boxIndex + 1:00}", _ => "the whole Bank" };
+        if (parts[0] == "bnk") await ExportPksmAsync(row.Entries, row.Id == "marked" ? PksmExportLayout.Pack : PksmExportLayout.KeepPositions, label);
+        else await ExportToFolderAsync(row.Id == "bank" ? null : row.Entries, label);
     }
 
     /// <summary>Writes .pk files plus the manifest into a picked folder - the archive path
@@ -438,12 +401,12 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
         {
             var exported = await Task.Run(() => BankArchive.ExportAsync(_bank, files, folder.TreeId, candidates));
             _boxViewModel.Status = exported == 0
-                ? "Nothing to export — the bank is empty."
+                ? "Nothing to export: the Bank is empty."
                 : $"Archive written: {exported} Pokémon from {label} → {folder.DisplayName}.";
         }
         catch (Exception error)
         {
-            _boxViewModel.Status = $"Export failed. {Domain.ErrorText.Plain(error)}";
+            Tell($"Export failed. {Domain.ErrorText.Plain(error)}");
         }
         finally
         {
@@ -460,7 +423,7 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
     {
         if (entries.Count == 0)
         {
-            _boxViewModel.Status = "Nothing to save — that box is empty.";
+            _boxViewModel.Status = "Nothing to save: that box is empty.";
             return;
         }
         var services = IPlatformApplication.Current?.Services;
@@ -483,7 +446,7 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
         }
         catch (Exception error)
         {
-            _boxViewModel.Status = $"Saving failed. {Domain.ErrorText.Plain(error)}";
+            Tell($"Saving failed. {Domain.ErrorText.Plain(error)}");
         }
         finally
         {
@@ -505,7 +468,7 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
     public bool ToggleBoxLock(int box)
     {
         var locking = !IsLocked(box);
-        if (locking && CarriedEntry() is { } carried && carried.Box == box)
+        if (locking && _hand.Find(e => e.Box == box) is { } carried)
         {
             // A lock would keep the Pokémon in hand from ever leaving its box: it is dropped first.
             _boxViewModel.Status = $"Drop {carried.Info.Nickname} first: it is in hand from box {box + 1:00}.";
@@ -515,39 +478,21 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
         {
             _bank.SetBoxLocked(box, locking);
         }
-        catch (Exception error) when (error is InvalidOperationException or IOException)
+        catch (Exception error) when (error is InvalidOperationException or IOException or UnauthorizedAccessException)
         {
-            _boxViewModel.Status = Domain.ErrorText.Plain(error);
+            Tell(Domain.ErrorText.Plain(error));
             return false;
         }
         _boxViewModel.Status = locking
             ? $"Box {box + 1:00} locked."
             : $"Box {box + 1:00} unlocked.";
-        _boxBar.InvalidateSurface();
+        RepaintGrid();
         return true;
     }
 
-    /// <summary>PKSM bank export: the whole bank or this box keep their layout; a selection is packed.</summary>
-    private async Task ExportPksmAsync(List<BankEntry>? selection)
+    /// <summary>PKSM bank export: the whole bank or a box keep their layout; a selection is packed.</summary>
+    private async Task ExportPksmAsync(IReadOnlyList<BankEntry> entries, PksmExportLayout layout, string label)
     {
-        IReadOnlyList<BankEntry> entries;
-        PksmExportLayout layout;
-        string label;
-        if (selection is not null)
-        {
-            (entries, layout, label) = (selection, PksmExportLayout.Pack, $"{selection.Count} selected");
-        }
-        else
-        {
-            var scope = await PadMenu.ShowAsync(_hostGrid, "Export PKSM bank",
-                "PKSM can't hold Gen 9, BDSP and Legends Pokémon: they are left out.",
-                new PadOption("Whole bank", IconPath: "bank"),
-                new PadOption("This box only", IconPath: "box"));
-            if (scope is null) return;
-            var box = scope == "This box only";
-            entries = box ? _bank.GetAll().Where(e => e.Box == _boxIndex).ToArray() : _bank.GetAll();
-            (layout, label) = (PksmExportLayout.KeepPositions, box ? $"box {_boxIndex + 1:00}" : "the whole bank");
-        }
         var status = await PksmTransferFlow.ExportAsync(_hostGrid, _bank, entries, layout, label);
         if (status is not null) _boxViewModel.Status = status;
     }
@@ -563,18 +508,34 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
         RepaintGrid();
     }
 
-    private async Task ImportArchiveAsync()
+    /// <summary>Import: one Pokémon made or read, or many at once.</summary>
+    private async Task ImportAsync(bool oneOnly = false)
     {
-        var format = await PadMenu.ShowAsync(_hostGrid, "Import",
-            "From a 3DS: copy /3ds/PKSM/banks/ (or /3ds/PKSM/dumps/) off the SD card to this device, then pick the files.",
-            new PadOption("PKSM bank, dumps zip or .pk files", IconPath: "bank", Detail: "Copied off your 3DS."),
-            new PadOption("Folder of .pk files", IconPath: "folder", Detail: "Exact copies are skipped."));
-        if (format is null) return;
-        if (format.StartsWith("PKSM", StringComparison.Ordinal))
+        var note = $"{(HardcoreMode.IsOn ? HardcoreMode.StatusLine : $"It goes to box {_boxIndex + 1:00}, or the next one with room.")}";
+        var one = new ChipColumn("One Pokémon",
+        [
+            new("Create a Pokémon", "Create it"),
+            new("Paste a Showdown set", "Showdown set"),
+            new("Import .pk file", ".pk file"),
+            new("Scan a .pk QR", "QR code"),
+        ]);
+        var many = new ChipColumn("Many at once",
+        [
+            new("pksm", "PKSM bank or dumps", Note: "From /3ds/PKSM on the 3DS's SD card."),
+            new("folder", "Folder of .pk", Note: "Exact copies are skipped."),
+        ]);
+        var choice = await MenuAsync(new ChipMenu(oneOnly ? [one] : [one, many]) { RowHeight = 26, Note = note, Title = "Import" }, tool: oneOnly ? -1 : 2);
+        switch (choice?.Id)
         {
-            await ImportPksmAsync();
-            return;
+            case null: return;
+            case "pksm": await ImportPksmAsync(); return;
+            case "folder": await ImportFolderAsync(); return;
+            default: await AddAsync(choice.Id); return;
         }
+    }
+
+    private async Task ImportFolderAsync()
+    {
         var services = IPlatformApplication.Current?.Services;
         var picker = services?.GetService<IFolderPicker>();
         var files = services?.GetService<IFolderFileAccess>();
@@ -586,7 +547,7 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
         var folder = await picker.PickFolderAsync();
         if (folder is null) return;
         var confirmed = await PadMenu.ConfirmAsync(_hostGrid, "Import from folder?",
-            $"Every .pk file in {folder.DisplayName} joins the bank. Exact copies are skipped.",
+            $"Every .pk file in {folder.DisplayName} joins the Bank. Exact copies are skipped.",
             "Import");
         if (!confirmed) return;
 
@@ -598,16 +559,16 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
                 files, folder.TreeId, (done, total) => overlay.Report(done, total), overlay.Cancellation.Token));
             _boxViewModel.Status = summary.Imported == 0 && summary.SkippedDuplicates == 0
                 ? "No recognizable Pokémon in that folder."
-                : $"{summary.Imported} imported · {summary.SkippedDuplicates} duplicate(s) skipped"
+                : $"{summary.Imported} imported · {Words.Count(summary.SkippedDuplicates, "duplicate")} skipped"
                   + (summary.Rejected > 0 ? $" · {summary.Rejected} unreadable" : "") + ".";
         }
         catch (OperationCanceledException)
         {
-            _boxViewModel.Status = "Import cancelled.";
+            _boxViewModel.Status = "Import canceled.";
         }
         catch (Exception error)
         {
-            _boxViewModel.Status = $"Import failed. {Domain.ErrorText.Plain(error)}";
+            Tell($"Import failed. {Domain.ErrorText.Plain(error)}");
         }
         finally
         {
@@ -621,23 +582,16 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
 
     private void UpdatePageLabel()
     {
-        // Within a group, the banner counts the group's boxes and names the group.
-        if (ScopeMembers() is { } members && members.Contains(_boxIndex))
-        {
-            var place = $"{_groupScope} {members.ToList().IndexOf(_boxIndex) + 1}/{members.Count}";
-            _boxTitle = BankBoxDecor.Names.Get(_boxIndex) is { } named ? $"{place} · {named}" : $"{place} · Box {_boxIndex + 1:00}";
-        }
-        else
-        {
-            _boxTitle = BankBoxDecor.Names.Get(_boxIndex) is { } name
-                ? $"{_boxIndex + 1:00} / {_bank.BoxCount:00} · {name}"
-                : $"Box {_boxIndex + 1:00} / {_bank.BoxCount:00}";
-        }
-        _boxBar.InvalidateSurface();
+        _boxTitle = BankBoxDecor.Names.Get(_boxIndex) ?? "Box";
+        // Within a group, L/R stay among its boxes: its name stands under the box's.
+        _boxUnder = ScopeMembers() is { } members && members.Contains(_boxIndex)
+            ? $"{_groupScope} {members.ToList().IndexOf(_boxIndex) + 1}/{members.Count}" : "";
+        RepaintGrid();
     }
 
     private void ChangeBox(int delta)
     {
+        StandStill();
         // Scoped to a group, L/R and the chevrons step through its boxes, wrapping.
         if (delta != 0 && ScopeMembers() is { } members && BankBoxGroups.Step(members, _boxIndex, delta) is { } next)
             delta = next - _boxIndex;
@@ -655,16 +609,22 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
     {
         var map = new Dictionary<int, BankEntry>();
         var live = new HashSet<(int Box, int Slot)>();
+        var held = _hand.Select(e => e.Id).ToHashSet();
+        var now = new Dictionary<Guid, BankEntry>();
         foreach (var entry in _bank.GetAll())
         {
             live.Add((entry.Box, entry.Slot));
             if (entry.Box == _boxIndex) map[entry.Slot] = entry;
+            if (held.Contains(entry.Id)) now[entry.Id] = entry;
         }
         _boxEntries = map;
+        // What is in hand may have moved with its box (the overview opens with a hand full): whoever
+        // makes room for it goes where it is now, not where it was picked up.
+        _hand.RemoveAll(e => !now.ContainsKey(e.Id));
+        for (var i = 0; i < _hand.Count; i++) _hand[i] = now[_hand[i].Id];
         // Never keep a mark on a slot the bank no longer holds (release, move, sort).
         _marked.IntersectWith(live);
-        // The "Pokémon N" tab counts the bank: it repaints with every change of contents (a send included).
-        _sections?.InvalidateSurface();
+        CountBoxes();
     }
 
     private BankEntry? EntryAt(int slot) => _boxEntries.GetValueOrDefault(slot);
@@ -679,7 +639,9 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
     /// </summary>
     private void UpdatePreview()
     {
+        if (_picking && EntryAt(_selectedSlot)?.Id != _pickFor) StopPicking();
         RequestPanelSummary();
+        if (TouchMode.On && _hand.Count > 0) return; // the file and the lower screen are about who is in hand
         var services = IPlatformApplication.Current?.Services;
         // The inspected Pokémon's cry once the cursor rests on it (each Pokémon once per visit).
         if (EntryAt(_selectedSlot) is { } inspected && inspected.Id != _criedFor)
@@ -735,13 +697,6 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
         }
     }
 
-    /// <summary>SELECT on a dual-screen device: turn the inspector's page.</summary>
-    private void TurnInspectorPage()
-    {
-        var state = IPlatformApplication.Current?.Services.GetService<SecondScreenState>();
-        if (state is not null) state.InspectorPage = SummaryNavigation.Turn(state.InspectorPage, 1);
-    }
-
     private static bool HasSecondScreen =>
         IPlatformApplication.Current?.Services.GetService<ISecondaryDisplayHost>()?.IsAvailable == true;
 
@@ -750,7 +705,7 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
     /// occupied slots and carry the cursor along; X hands over to the bank editor when
     /// editing is allowed (Hardcore keeps the summary, drops the shortcut).
     /// </summary>
-    private async Task OpenSummaryAsync()
+    private async Task OpenSummaryAsync(SummaryPage? on = null)
     {
         RefreshBoxEntries();
         if (EntryAt(_selectedSlot) is null) { _boxViewModel.Status = "Nothing to summarize in an empty slot."; return; }
@@ -777,7 +732,7 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
                 UpdateStatus();
                 RepaintGrid();
             });
-        var page = services.GetService<SecondScreenState>()?.InspectorPage ?? SummaryPage.Info;
+        var page = on ?? services.GetService<SecondScreenState>()?.InspectorPage ?? SummaryPage.Info;
         var result = await MonSummaryScreen.ShowAsync(_hostGrid, _sprites, deck, page);
         if (result.EditRequested && entries.TryGetValue(result.Slot, out var chosen))
             await EditEntryAsync(chosen);
@@ -789,24 +744,47 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
     /// mon under the cursor. The same words reach the shared status the boxes show.</summary>
     private void UpdateStatus()
     {
-        if (_marked.Count > 0)
-        {
-            _boxViewModel.Status = $"{_marked.Count} marked · X actions · B clears";
-            return;
-        }
         var entry = EntryAt(_selectedSlot);
-        _boxViewModel.Status = entry is null
-            ? $"Box {_boxIndex + 1:00} slot {_selectedSlot + 1:00} empty" + (HardcoreMode.IsOn ? $" · {HardcoreMode.Marker}" : " · A adds")
-            : $"{Describe(entry)} · Y mark · X actions";
+        _quietStatus = entry is null
+            ? $"Box {_boxIndex + 1:00} slot {_selectedSlot + 1:00} empty" + (HardcoreMode.IsOn ? $" · {HardcoreMode.Marker}" : TouchMode.On ? "" : " · A adds")
+            : TouchMode.On ? Describe(entry) : $"{Describe(entry)} · Y mark · X actions";
+        _boxViewModel.Status = _quietStatus;
     }
 
-    /// <summary>Where <paramref name="entry"/> lives, for <see cref="CompareFlow"/>: its id follows it from box to box.</summary>
-    private static string ComparePlace(BankEntry entry) => $"bank:{entry.Id}";
+    private void RunTool(int index)
+    {
+        if (_hand.Count > 0) return;
+        switch (index)
+        {
+            case 0 when TouchMode.On: OpenMap(); break;
+            case 0: OpenBoxOverviewAsync().Observe("bank", ReportError); break;
+            case 1: OpenSearchAsync().Observe("bank", ReportError); break;
+            case 2: ImportAsync().Observe("bank", ReportError); break;
+            default: ExportArchiveAsync().Observe("bank", ReportError); break;
+        }
+    }
+
+    /// <summary>Opens a menu in the Pokémon's file and waits for its answer.</summary>
+    private async Task<ChipItem?> MenuAsync(ChipMenu menu, int tool = -1)
+    {
+        _menu?.Close();
+        (_menu, _menuTool) = (menu, tool);
+        MenuSounds.Play(MenuSound.Open);
+        RepaintGrid();
+        var chosen = await menu.Chosen;
+        if (ReferenceEquals(_menu, menu))
+        {
+            (_menu, _menuTool) = (null, -1);
+            MenuSounds.Closed(menu);
+        }
+        RepaintGrid();
+        return chosen;
+    }
 
     private string Describe(BankEntry entry)
     {
         var species = _facts.SpeciesName(entry.Info.Species);
-        var nickname = BankFilter.IsDefaultNamed(entry.Info.Nickname, species) ? "" : $" “{entry.Info.Nickname}”";
+        var nickname = BankFilter.IsDefaultNamed(entry.Info.Nickname, species) ? "" : $" \"{entry.Info.Nickname}\"";
         return $"#{entry.Info.Species:000} {species}{nickname} Lv.{entry.Info.Level} · Gen {entry.Info.Generation} · {entry.Info.SourceName}";
     }
 
@@ -838,6 +816,62 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
         _anchor = null;
         UpdateStatus();
         RepaintGrid();
+    }
+
+    private bool BoxAllMarked => _boxEntries.Count > 0 && _boxEntries.Values.All(e => _marked.Contains((e.Box, e.Slot)));
+
+    /// <summary>Selecting: A marks or unmarks (held while steering, it sweeps an area), − the whole box, B or Y
+    /// leaves with everything still marked. False for the keys that mean what they always do.</summary>
+    private bool OnSelectButton(PadButton button)
+    {
+        switch (button)
+        {
+            case PadButton.Up: MoveCursor(0, -1); Sweep(); return true;
+            case PadButton.Down: MoveCursor(0, 1); Sweep(); return true;
+            case PadButton.Left: MoveCursor(-1, 0); Sweep(); return true;
+            case PadButton.Right: MoveCursor(1, 0); Sweep(); return true;
+            case PadButton.A:
+                if (_sweep is not null) return true; // key repeat while held
+                var here = (_boxIndex, _selectedSlot);
+                _sweep = (_selectedSlot, !_marked.Contains(here), [.. _marked]);
+                if (EntryAt(_selectedSlot) is not null) ToggleCursorMark();
+                return true;
+            case PadButton.Select:
+                _sweep = null;
+                if (BoxAllMarked) foreach (var entry in _boxEntries.Values) _marked.Remove((entry.Box, entry.Slot));
+                else MarkThisBox();
+                UpdateStatus();
+                RepaintGrid();
+                return true;
+            case PadButton.B or PadButton.Y: StopSelecting(); return true;
+            case PadButton.X or PadButton.Start when _marked.Count == 0: return true;
+            case PadButton.X or PadButton.Start: StopSelecting(); return false;
+            default: _sweep = null; return false; // L/R keep every mark
+        }
+    }
+
+    private void StopSelecting()
+    {
+        (_selecting, _sweep) = (false, null);
+        RepaintGrid();
+    }
+
+    /// <summary>A is still down: the area from where it went down to the cursor takes its mark.</summary>
+    private void Sweep()
+    {
+        if (_sweep is not { } sweep) return;
+        _marked.Clear();
+        _marked.UnionWith(sweep.Before);
+        foreach (var entry in _boxEntries.Values)
+            if (StorageRectangle.Contains(sweep.From, _selectedSlot, entry.Slot, Columns))
+                if (sweep.Mark) _marked.Add((entry.Box, entry.Slot)); else _marked.Remove((entry.Box, entry.Slot));
+        UpdateStatus();
+        RepaintGrid();
+    }
+
+    public void OnPadReleased(PadButton button)
+    {
+        if (button == PadButton.A) _sweep = null;
     }
 
     private void MarkThisBox()
@@ -880,33 +914,63 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
 
     public bool OnPadButton(PadButton button)
     {
-        if (_onSections && OnSectionsButton(button)) return true;
+        var before = CursorAt;
+        var taken = OnTouchButton(button) || OnButton(button);
+        // Nothing moved: no tick.
+        if (CursorAt == before) IPlatformApplication.Current?.Services.GetService<GamepadRouter>()?.Still();
+        return taken;
+    }
+
+    /// <summary>Where the cursor is: in the box, the halls or tools around it, the sprite picker, an open menu.</summary>
+    private (int, int, BankZone, int, int, int?, int?) CursorAt => (_boxIndex, _selectedSlot, _zone, _zoneAt, _pickCursor, _menu?.Column, _menu?.Row);
+
+    private bool OnButton(PadButton button)
+    {
+        if (_menu is { } menu)
+        {
+            menu.OnPadButton(button);
+            RepaintGrid();
+            return true;
+        }
+        if (_zone != BankZone.Box && OnZoneButton(button)) return true;
+        if (_picking && OnPickerButton(button)) return true;
+        var carrying = _hand.Count > 0;
+        if (_selecting && !carrying && OnSelectButton(button)) return true;
         switch (button)
         {
-            // Up from the top row climbs onto the section tabs (not while a Pokémon is in hand).
-            case PadButton.Up when _selectedSlot < Columns && _carryId is null: EnterSections(); return true;
+            // Off the box's left edge are the Bank's halls, under it its tools (not with a hand full).
+            case PadButton.Left when _selectedSlot % Columns == 0 && !carrying: EnterZone(BankZone.Sections, 0); return true;
+            case PadButton.Down when _selectedSlot / Columns == Rows - 1 && !carrying: EnterZone(BankZone.Tools, Math.Min(BankChip.Tools.Length - 1, _selectedSlot % Columns * 2 / 3)); return true;
             case PadButton.Up: return MoveCursor(0, -1);
             case PadButton.Down: return MoveCursor(0, 1);
             case PadButton.Left: return MoveCursor(-1, 0);
             case PadButton.Right: return MoveCursor(1, 0);
             case PadButton.L: ChangeBox(-1); return true;
             case PadButton.R: ChangeBox(1); return true;
-            case PadButton.A: _ = ConfirmAsync(); return true;
-            case PadButton.Y: ToggleCursorMark(); return true;
-            case PadButton.X: _ = ShowBankActionsAsync(); return true;
+            case PadButton.A: ConfirmAsync().Observe("bank", ReportError); return true;
             case PadButton.B:
+                if (carrying) { _hand.Clear(); UpdatePreview(); UpdateStatus(); RepaintGrid(); return true; }
                 if (_marked.Count > 0) { ClearMarks(); return true; }
-                if (_carryId is not null) { _carryId = null; RepaintGrid(); return true; }
-                if (CompareFlow.Cancel() is { } cancelled) { _boxViewModel.Status = cancelled; return true; }
+                if (CompareFlow.Cancel() is { } cancelled) { _boxViewModel.Status = cancelled; RepaintGrid(); return true; }
                 _ = Navigation.PopAsync();
                 return true;
-            case PadButton.Start: _ = OpenCursorMenuAsync(); return true;
-            case PadButton.Select:
-                if (HasSecondScreen) TurnInspectorPage(); else _ = OpenSummaryAsync();
-                return true;
+            case PadButton.Y or PadButton.X or PadButton.Start or PadButton.Select when carrying: return true;
+            case PadButton.Y: _selecting = true; RepaintGrid(); return true;
+            case PadButton.X: OpenCursorMenuAsync().Observe("bank", ReportError); return true;
+            case PadButton.Start: ShowBankActionsAsync().Observe("bank", ReportError); return true;
+            case PadButton.Select: OpenSearchAsync().Observe("bank", ReportError); return true;
             case PadButton.R3: PlayPanelCry(); return true;
             default: return false;
         }
+    }
+
+    private readonly StickFlick _flick = new();
+
+    /// <summary>The right stick leafs through the card's tabs, as on a save's boxes.</summary>
+    public void OnRightStick(float x, float y)
+    {
+        var way = _flick.Read(x, y);
+        if (way != 0 && _menu is null && _hand.Count == 0) TurnCardTab(way);
     }
 
     private bool MoveCursor(int dx, int dy)
@@ -915,44 +979,90 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
         var row = Math.Clamp(_selectedSlot / Columns + dy, 0, Rows - 1);
         _selectedSlot = row * Columns + col;
         UpdatePreview();
-        if (_marked.Count == 0) UpdateStatus();
+        UpdateStatus();
         RepaintGrid();
         return true;
     }
 
     private async Task ConfirmAsync()
     {
-        if (_carryId is { } carrying)
-        {
-            if (RefuseLocked(_boxIndex)) return; // still in hand: drop it in an unlocked box
-            try { _bank.Move(carrying, _boxIndex, _selectedSlot); }
-            catch (Exception error) when (error is InvalidOperationException or IOException)
-            {
-                // Its own box was locked meanwhile, say: the reason, and it stays in hand.
-                _boxViewModel.Status = Domain.ErrorText.Plain(error);
-                return;
-            }
-            _carryId = null;
-            RefreshBoxEntries();
-            // The panel and the lower screen still describe what the slot held before the drop.
-            UpdatePreview();
-            UpdateStatus();
-            RepaintGrid();
-            return;
-        }
-        var entry = EntryAt(_selectedSlot);
-        if (entry is not null)
-        {
-            if (RefuseLocked(entry.Box)) return;
-            _carryId = entry.Id;
-            RepaintGrid();
-            return;
-        }
+        if (_hand.Count > 0) { PutDown(); return; }
+        if (_marked.Count > 0) { Grab(Selection()); return; }
+        if (EntryAt(_selectedSlot) is { } entry) { Grab([entry]); return; }
         await OpenEmptySlotMenuAsync();
     }
 
-    private async Task OpenCursorMenuAsync()
+    /// <summary>Takes these in hand; the ones in a locked box stay.</summary>
+    private void Grab(List<BankEntry> entries)
     {
+        if (entries.Count == 0) return;
+        var (free, held) = BankBoxLocks.Split(entries, _bank.LockedBoxes);
+        if (free.Count == 0) { _boxViewModel.Status = BankBoxLocks.Refusal(entries[0].Box); return; }
+        if (held > 0) _boxViewModel.Status = $"{held} in a locked box stay where they are.";
+        if (_picking) StopPicking();
+        (_selecting, _sweep) = (false, null);
+        _hand.Clear();
+        _hand.AddRange(free);
+        RequestPanelSummary();
+        RepaintGrid();
+    }
+
+    /// <summary>Where the hand lands in this box from the cursor on, and who makes room for it.</summary>
+    private GroupDrop Drop()
+    {
+        if (_hand.Count == 0) return GroupDrop.None;
+        var taken = _bank.GetAll().Select(e => new SlotRef(e.Box, e.Slot)).ToHashSet();
+        return GroupDrop.Plan([.. _hand.Select(e => new SlotRef(e.Box, e.Slot))], _boxIndex, IBankService.SlotsPerBox, _selectedSlot, taken.Contains);
+    }
+
+    private void PutDown()
+    {
+        if (RefuseLocked(_boxIndex)) return; // still in hand: put it down in an unlocked box
+        try
+        {
+            var drop = Drop();
+            if (drop.Landing.Count == 0) { _boxViewModel.Status = $"A box holds {IBankService.SlotsPerBox}: you're carrying {_hand.Count}."; return; }
+            var there = _bank.GetAll().ToDictionary(e => new SlotRef(e.Box, e.Slot), e => e.Id);
+            _bank.Place([.. _hand.Select((e, i) => (e.Id, _boxIndex, drop.Landing[i])), .. drop.Trades.Select(t => (there[t.From], t.To.Box, t.To.Slot))]);
+        }
+        catch (Exception error) when (error is InvalidOperationException or IOException or UnauthorizedAccessException)
+        {
+            // A box was locked meanwhile, say: the reason, and it stays in hand.
+            Tell(Domain.ErrorText.Plain(error));
+            return;
+        }
+        _hand.Clear();
+        ForgetHand();
+        _marked.Clear();
+        _anchor = null;
+        RefreshBoxEntries();
+        UpdatePageLabel();
+        // The panel and the lower screen still describe what the slot held before.
+        UpdatePreview();
+        UpdateStatus();
+        RepaintGrid();
+    }
+
+    /// <summary>Works on the Bank's files; false when they could not be read or written: nothing changed then, and the page says why.</summary>
+    private bool TryBank(Action work)
+    {
+        try
+        {
+            work();
+            return true;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            Tell($"Nothing was changed. {Domain.ErrorText.Plain(error)}");
+            return false;
+        }
+    }
+
+    /// <summary>X: everything the Pokémon under the cursor can do; with marks, what they can do.</summary>
+    /// <param name="taken">What was chosen elsewhere on the page: it is done without asking.</param>
+    private async Task OpenCursorMenuAsync(string? taken = null)
+    {
+        if (_marked.Count > 0) { await ShowBankActionsAsync(onMarked: true); return; }
         RefreshBoxEntries(); // never decide the menu from a stale slot map
         var entry = EntryAt(_selectedSlot);
         if (entry is null)
@@ -963,30 +1073,32 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
 
         // Hardcore mode keeps every move and drops every copy: the read-only Summary is always
         // offered, the editor only when editing is allowed; Duplicate and Copy to game are not offered at all.
-        var options = new List<PadOption> { new("Summary", IconPath: "info"), CompareFlow.Option(ComparePlace(entry)) };
-        if (Allowed(SaveAction.EditMon))
-        {
-            options.Add(new PadOption("Edit", IconPath: "editor"));
-            options.Add(new PadOption("Evolve…", IconPath: "evolve"));
-        }
-        options.Add(new PadOption("Send to Poképark", IconPath: "park", Detail: "It stays in the bank too."));
-        options.Add(new PadOption("Set as widget partner", IconPath: "park", Detail: "Shown by the home-screen widget."));
-        if (Allowed(SaveAction.Duplicate)) options.Add(new PadOption("Duplicate", IconPath: "copy", Detail: "Into the first free slot."));
+        var (edits, copies) = (Allowed(SaveAction.EditMon), Allowed(SaveAction.Duplicate));
         var held = IsLocked(entry.Box); // a locked box keeps it: nothing that takes it out or moves it
-        if (!held) options.Add(new PadOption("Send to game…", IconPath: "send", Detail: "It leaves the bank."));
-        if (Allowed(SaveAction.Duplicate)) options.Add(new PadOption("Copy to game…", IconPath: "copy", Detail: "The original stays in the bank."));
-        if (!held) options.Add(new PadOption("Move (carry)", IconPath: "move"));
-        options.Add(new PadOption("Export .pk file", IconPath: "export"));
-        options.Add(new PadOption("Save .pk file to a folder", IconPath: "folder"));
-        if (!held)
+        var see = new List<ChipItem>();
+        if (edits) { see.Add(new("Edit", "Edit")); see.Add(new("Evolve…", "Evolve")); }
+        see.Add(new("Summary", "Summary"));
+        if (ReadablePlaceOf(entry) is { } place)
         {
-            options.Add(new PadOption("Release from bank", IconPath: "release", Detail: "Can't be undone."));
-            options.Add(new PadOption("Release to the Wilds", IconPath: "release", Detail: "It may visit your Poképark."));
+            var comparing = CompareFlow.Option(place);
+            see.Add(new(CompareFlow.Choice, comparing.Name, Note: comparing.Why.Length > 0 ? $"{comparing.Why}." : null));
         }
-        var choice = await PadMenu.ShowAsync(_hostGrid, entry.Info.Nickname,
-            Note($"From {entry.Info.SourceName} · Gen {entry.Info.Generation} · deposited {entry.AddedUtc:yyyy-MM-dd}"
-                + (held ? $" · box {entry.Box + 1:00} is locked" : "")),
-            options.ToArray());
+        var send = new List<ChipItem>();
+        if (!held) send.Add(new("Send to game…", "To a game", Note: "It leaves the Bank."));
+        if (copies) send.Add(new("Copy to game…", "Copy to game", Note: "The original stays in the Bank."));
+        send.Add(new("Send to Poképark", "To Poképark", Note: "It stays in the Bank too."));
+        var file = new List<ChipItem>();
+        if (copies) file.Add(new("Duplicate", "Duplicate", Note: "Into the first free slot."));
+        file.Add(new("Export .pk file", "Export .pk", Note: "Shares the file."));
+        file.Add(new("Save .pk file to a folder", "To folder", Note: "Saves its .pk file."));
+        file.Add(new("Set as widget partner", "Widget", Note: "Your partner on the home screen."));
+        var columns = new List<ChipColumn> { new("Pokémon", see), new("Send", send), new("Keep", file) };
+        if (!held)
+            columns.Add(new("Let go", [new("Release from bank", "Release", Note: "Can't be undone."), new("Release to the Wilds", "To Wilds", Note: "It may visit your Poképark.")]));
+        var note = HardcoreMode.IsOn ? HardcoreMode.StatusLine : held ? $"Box {entry.Box + 1:00} is locked."
+            : $"From {entry.Info.SourceName}, {entry.AddedUtc.ToLocalTime():yyyy-MM-dd}.";
+        if (taken is "Release from bank" or "Release to the Wilds" && RefuseLocked(entry.Box)) return;
+        var choice = taken ?? (await MenuAsync(new ChipMenu(columns) { RowHeight = 26, Note = note, Title = NameOf(entry) }))?.Id;
         switch (choice)
         {
             case "Send to Poképark":
@@ -1003,10 +1115,8 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
             case "Summary":
                 await OpenSummaryAsync();
                 return;
-            case var compare when CompareFlow.Is(compare):
-                _boxViewModel.Status = await CompareFlow.ChooseAsync(_hostGrid, _sprites, () => SummaryLoaders.FromBank(_bank,
-                    IPlatformApplication.Current!.Services.GetRequiredService<ISaveEngine>(), IPlatformApplication.Current.Services.GetRequiredService<IMonSummaryService>(),
-                    entry, true), $"Bank · Box {entry.Box + 1:00}", ComparePlace(entry));
+            case CompareFlow.Choice:
+                await CompareEntryAsync(entry);
                 return;
             case "Edit":
                 await EditEntryAsync(entry);
@@ -1018,13 +1128,14 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
                 if (await DeniedAsync(SaveAction.Duplicate)) return;
                 using (var scene = TransferScene.DuplicateInBank([Slot(entry, entry.Slot)], _sprites))
                 {
-                    var clone = _bank.Add(_bank.GetData(entry.Id), entry.Info);
+                    BankEntry? clone = null;
+                    if (!TryBank(() => clone = _bank.Add(_bank.GetData(entry.Id), entry.Info)) || clone is null) return;
                     _boxIndex = clone.Box;
                     _selectedSlot = clone.Slot;
                     RefreshBoxEntries();
                     UpdatePageLabel();
                     UpdatePreview();
-                    _boxViewModel.Status = $"{entry.Info.Nickname} duplicated in the bank.";
+                    _boxViewModel.Status = $"{entry.Info.Nickname} duplicated in the Bank.";
                     RepaintGrid();
                     await scene.PlayAsync(_hostGrid, _boxViewModel.Status);
                 }
@@ -1036,10 +1147,6 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
                 if (await DeniedAsync(SaveAction.Duplicate)) return;
                 await SendToGamePickerAsync(entry, keepOriginal: true);
                 return;
-            case "Move (carry)":
-                _carryId = entry.Id;
-                RepaintGrid();
-                return;
             case "Export .pk file":
                 await ExportAsync(entry);
                 return;
@@ -1047,11 +1154,10 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
                 await SavePkFilesAsync([entry], entry.Info.Nickname);
                 return;
             case "Release from bank":
-                var confirmed = await PadMenu.ConfirmAsync(_hostGrid, "Release from bank?",
+                var confirmed = await PadMenu.ConfirmAsync(_hostGrid, "Release from the Bank?",
                     $"Release {entry.Info.Nickname}? A Bank release can't be undone.",
                     "Release");
-                if (!confirmed) return;
-                _bank.Remove(entry.Id);
+                if (!confirmed || !TryBank(() => _bank.Remove(entry.Id))) return;
                 RefreshBoxEntries();
                 UpdatePreview();
                 RepaintGrid();
@@ -1066,7 +1172,8 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
     {
         var services = IPlatformApplication.Current?.Services;
         if (services?.GetService<PokeparkWildsStore>() is not { } wilds) return;
-        var data = _bank.GetData(entry.Id);
+        byte[] data = [];
+        if (!TryBank(() => data = _bank.GetData(entry.Id))) return;
         var trainer = PKForge.Engine.EntityBytes.Parse(entry, data)?.OriginalTrainerName ?? "";
         var residentId = $"bank:{entry.Id:N}";
         var park = services.GetService<PokeparkService>();
@@ -1075,7 +1182,7 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
             lived ? residentId : null, Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(data)));
         await WildsFarewell.RunAsync(_hostGrid, friend, () =>
         {
-            _bank.Remove(entry.Id);
+            if (!TryBank(() => _bank.Remove(entry.Id))) return Task.FromResult(false);
             if (lived) park?.RemoveVisitor(residentId);
             RefreshBoxEntries();
             UpdatePreview();
@@ -1087,58 +1194,59 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
     // ── The organizer's actions: bulk moves, keepsakes, releases, sorting ─────
 
     /// <summary>
-    /// X: everything the marked selection can do, plus the vault's own organizer tools.
-    /// With nothing marked the cursor's mon is the selection, so X always acts on something.
+    /// +: marking, what the marked can do, sorting, and this box. With nothing marked the cursor's
+    /// Pokémon is the selection.
     /// </summary>
-    private async Task ShowBankActionsAsync()
+    /// <param name="taken">What was chosen elsewhere on the page: it is done without asking.</param>
+    private async Task ShowBankActionsAsync(bool onMarked = false, string? taken = null)
     {
         RefreshBoxEntries(); // never decide the menu from a stale slot map
         var selection = Selection();
-        var noun = _marked.Count > 0 ? $"{_marked.Count} marked"
-            : selection.Count > 0 ? $"slot {_selectedSlot + 1:00}"
-            : "Nothing selected";
         var targets = TransferTargets();
-
-        var options = new List<PadOption> { new("Boxes…", IconPath: "box") };
-        options.Add(new PadOption("Item Bank…", IconPath: "bag"));
+        var many = _marked.Count > 0;
+        var mark = new List<ChipItem>();
+        if (_anchor is not null && _anchor != (_boxIndex, _selectedSlot)) mark.Add(new("Mark range to here", "Up to here", Note: "Everything from your last mark."));
+        mark.Add(new("Mark everything in this box", "This box"));
+        mark.Add(new("Mark the whole bank", "The Bank"));
+        mark.Add(new("Mark by filter…", "By filter", Note: "What a search finds."));
+        mark.Add(new("Invert marks in this box", "Invert", Note: "In this box."));
+        if (many) mark.Add(new("Clear marks", "Clear"));
+        var columns = new List<ChipColumn> { new("Mark", mark) };
         if (selection.Count > 0)
         {
-            options.Add(new PadOption("Move to another box…", IconPath: "move", Detail: "Into its empty slots."));
-            options.Add(new PadOption("Move to a position…", IconPath: "move", Detail: "What is there slides back."));
-            if (Allowed(SaveAction.Duplicate))
-                options.Add(new PadOption(selection.Count == 1 ? "Duplicate" : "Duplicate all", IconPath: "copy", Detail: selection.Count == 1 ? "Into the first free slot." : "Into the first free slots."));
-            options.Add(new PadOption("Send to Poképark", IconPath: "park", Detail: selection.Count == 1 ? "It stays in the bank too." : "They stay in the bank too."));
-            options.Add(new PadOption(selection.Count == 1 ? "Export .pk file" : "Export .pk files", IconPath: "export"));
-            options.Add(new PadOption("Export as a PKSM bank", IconPath: "export"));
-            if (targets.ConnectedLabel is not null || targets.Detected.Length > 0)
-                options.Add(new PadOption("Send to a game…", IconPath: "send", Detail: selection.Count == 1 ? "It leaves the bank." : "They leave the bank."));
-            options.Add(new PadOption("Release from bank…", IconPath: "release", Detail: "Can't be undone."));
+            var act = new List<ChipItem>
+            {
+                new("Move to another box…", "To a box", Note: "Into its empty slots."),
+                new("Move to a position…", "To a place", Note: "What is there slides back."),
+            };
+            if (Allowed(SaveAction.Duplicate)) act.Add(new("Duplicate", "Duplicate", Note: "Into the first free slots."));
+            if (targets.ConnectedLabel is not null || targets.Detected.Length > 0) act.Add(new("Send to a game…", "To a game", Note: many ? "They leave the Bank." : "It leaves the Bank."));
+            if (_marked.Count is > 1 and <= CompareTray.Most) act.Add(new(CompareFlow.Choice, "Compare", Note: "Side by side."));
+            act.Add(new("Send to Poképark", "Poképark", Note: many ? "They stay in the Bank too." : "It stays in the Bank too."));
+            act.Add(new("Export", "Export", Note: "As .pk files or a PKSM bank."));
+            act.Add(new("Release from bank…", "Release", Note: "Can't be undone."));
+            columns.Add(new(many ? $"The {Picked}" : "This one", act));
         }
-        if (_anchor is not null && _anchor != (_boxIndex, _selectedSlot))
-            options.Add(new PadOption("Mark range to here", IconPath: "range", Detail: "From your last mark."));
-        options.Add(new PadOption("Mark everything in this box", IconPath: "selectall"));
-        options.Add(new PadOption("Invert marks in this box", IconPath: "invert"));
-        options.Add(new PadOption("Mark the whole bank", IconPath: "selectall"));
-        options.Add(new PadOption("Mark by filter…", IconPath: "filter"));
-        if (_marked.Count > 0) options.Add(new PadOption("Clear marks", IconPath: "deselect"));
-        options.Add(new PadOption($"Sort box {_boxIndex + 1:00}…", IconPath: "sort"));
-        options.Add(new PadOption("Sort the whole bank…", IconPath: "sort"));
-        if (_marked.Count > 1) options.Add(new PadOption("Sort the marked into boxes…", IconPath: "sort", Detail: "Into new boxes at the end."));
-        options.Add(new PadOption("Close the gaps in the bank", IconPath: "compact"));
-        var boxLocked = IsLocked(_boxIndex);
-        options.Add(new PadOption(boxLocked ? $"Unlock box {_boxIndex + 1:00}" : $"Lock box {_boxIndex + 1:00}", IconPath: "padlock",
-            Detail: "Nothing moves in or out."));
-        options.Add(new PadOption($"Save box {_boxIndex + 1:00} as .pk files…", IconPath: "folder"));
-        options.Add(new PadOption($"Rename box {_boxIndex + 1:00}…", IconPath: "rename"));
-        options.Add(new PadOption($"Wallpaper for box {_boxIndex + 1:00}…", IconPath: "fashion"));
-        if (_bank.BoxCount > 1 && !boxLocked)
-            options.Add(new PadOption($"Delete box {_boxIndex + 1:00}…", IconPath: "delete", Detail: "Its Pokémon move to other boxes."));
-
-        var choice = await PadMenu.ShowAsync(_hostGrid, $"Bank actions · {noun}",
-            Note(_marked.Count > 0
-                ? "Marks stay when you change box."
-                : ""),
-            options.ToArray());
+        var sort = new List<ChipItem> { new("Sort box", "This box"), new("Sort the whole bank…", "All boxes") };
+        if (_marked.Count > 1) sort.Add(new("Sort the marked into boxes…", "Marked", Note: "Into new boxes at the end."));
+        sort.Add(new("Close the gaps in the bank", "Close gaps", Note: "Every box fills up, in order."));
+        columns.Add(new("Sort", sort));
+        var locked = IsLocked(_boxIndex);
+        var box = new List<ChipItem>
+        {
+            new("Rename box", "Rename"),
+            new("Wallpaper for box", "Wallpaper"),
+            new("Lock box", locked ? "Unlock" : "Lock", Note: "Nothing moves in or out of a locked box."),
+            new("Save box", "As .pk"),
+        };
+        if (_bank.BoxCount > 1 && !locked) box.Add(new("Delete box", "Delete", Note: "Its Pokémon move to other boxes."));
+        columns.Add(new($"Box {_boxIndex + 1:00}", box));
+        var choice = taken ?? (await MenuAsync(new ChipMenu(columns, (onMarked || many) && selection.Count > 0 ? 1 : 0)
+        {
+            // As high as its longest column needs, so the last row stays clear of the line at the foot.
+            Title = many ? $"{_marked.Count} {Picked}" : "The Bank",
+            Top = MathF.Min(136, 290 - 22 * columns.Max(c => c.Items.Count)), RowHeight = 22, Note = HardcoreMode.IsOn ? HardcoreMode.StatusLine : many ? "Marks stay when you change box." : null,
+        }))?.Id;
         // Moves, sends and releases leave a locked box's Pokémon where they are.
         if (choice is "Move to another box…" or "Move to a position…" or "Send to a game…" or "Release from bank…")
         {
@@ -1155,14 +1263,10 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
         {
             case null:
                 return;
-            case "Item Bank…":
-                await OpenItemBankAsync();
-                return;
-            case string label when label.StartsWith("Lock box ", StringComparison.Ordinal)
-                                   || label.StartsWith("Unlock box ", StringComparison.Ordinal):
+            case "Lock box":
                 ToggleBoxLock(_boxIndex);
                 return;
-            case string label when label.StartsWith("Save box ", StringComparison.Ordinal):
+            case "Save box":
                 await SavePkFilesAsync([.. _bank.GetAll().Where(e => e.Box == _boxIndex).OrderBy(e => e.Slot)], $"box {_boxIndex + 1:00}");
                 return;
             case "Move to another box…":
@@ -1171,18 +1275,21 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
             case "Move to a position…":
                 await MoveSelectionToPositionAsync(selection);
                 return;
-            case "Duplicate" or "Duplicate all":
+            case "Duplicate":
                 if (await DeniedAsync(SaveAction.Duplicate)) return;
                 await DuplicateSelectionAsync(selection);
                 return;
             case "Send to Poképark":
                 await SendToParkAsync(selection);
                 return;
-            case "Export .pk file" or "Export .pk files":
-                await SavePkFilesAsync(selection, selection.Count == 1 ? selection[0].Info.Nickname : $"{selection.Count} selected");
+            case "Export" when _marked.Count > 0:
+                await ExportArchiveAsync();
                 return;
-            case "Export as a PKSM bank":
-                await ExportPksmAsync(selection);
+            case "Export":
+                await SavePkFilesAsync(selection, selection[0].Info.Nickname);
+                return;
+            case CompareFlow.Choice:
+                await CompareMarkedAsync(selection);
                 return;
             case "Send to a game…":
                 await SendSelectionToGameAsync(selection);
@@ -1208,7 +1315,7 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
             case "Clear marks":
                 ClearMarks();
                 return;
-            case string label when label.StartsWith("Sort box ", StringComparison.Ordinal):
+            case "Sort box":
                 await SortAsync(_boxIndex);
                 return;
             case "Sort the whole bank…":
@@ -1220,16 +1327,13 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
             case "Close the gaps in the bank":
                 await CompactAsync();
                 return;
-            case "Boxes…":
-                await OpenBoxOverviewAsync();
-                return;
-            case string label when label.StartsWith("Rename box ", StringComparison.Ordinal):
+            case "Rename box":
                 await RenameBoxAsync(_boxIndex);
                 return;
-            case string label when label.StartsWith("Wallpaper for box ", StringComparison.Ordinal):
+            case "Wallpaper for box":
                 await PickWallpaperAsync(_boxIndex);
                 return;
-            case string label when label.StartsWith("Delete box ", StringComparison.Ordinal):
+            case "Delete box":
                 await DeleteBoxAsync(_boxIndex);
                 return;
         }
@@ -1240,7 +1344,7 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
     {
         var boxes = Enumerable.Range(1, _bank.BoxCount).Select(n => $"Box {n:00}").ToArray();
         var target = await PadMenu.ShowAsync(_hostGrid, "Move to which box?",
-            $"{selection.Count} selected · the box's empty slots take them in order.", boxes);
+            $"{selection.Count} {Picked} · the box's empty slots take them in order.", boxes);
         if (target is null) return;
         var box = Array.IndexOf(boxes, target);
         if (RefuseLocked(box)) return;
@@ -1251,7 +1355,8 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
             _boxViewModel.Status = $"Nothing moved: box {box + 1:00} is full.";
             return;
         }
-        var moved = _bank.Place(placements);
+        var moved = 0;
+        if (!TryBank(() => moved = _bank.Place(placements))) return;
         RemapMarks(before, placements);
         var waiting = selection.Count(e => e.Box != box) - moved;
         FinishOrganizer($"{moved} moved into box {box + 1:00}"
@@ -1263,7 +1368,7 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
     private async Task MoveSelectionToPositionAsync(List<BankEntry> selection)
     {
         var boxes = Enumerable.Range(1, _bank.BoxCount).Select(n => $"Box {n:00}").ToArray();
-        var target = await PadMenu.ShowAsync(_hostGrid, "Move to which box?", $"{selection.Count} selected.", boxes);
+        var target = await PadMenu.ShowAsync(_hostGrid, "Move to which box?", $"{selection.Count} {Picked}.", boxes);
         if (target is null) return;
         var box = Array.IndexOf(boxes, target);
         if (RefuseLocked(box)) return;
@@ -1282,7 +1387,8 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
         }
         var ids = selection.Select(e => e.Id).ToHashSet();
         var landed = placements.Count(p => ids.Contains(p.Id));
-        var moved = _bank.Place(placements);
+        var moved = 0;
+        if (!TryBank(() => moved = _bank.Place(placements))) return;
         RemapMarks(before, placements);
         FinishOrganizer($"{landed} placed from box {box + 1:00} slot {start + 1:00} · {moved} slots changed"
             + (landed < selection.Count ? $" · {selection.Count - landed} had no room." : "."));
@@ -1297,12 +1403,12 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
         try { _bank.AddMany([.. selection.Select(e => new BankDeposit(_bank.GetData(e.Id), e.Info))]); }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException)
         {
-            _boxViewModel.Status = $"Nothing was duplicated. {Domain.ErrorText.Plain(error)}";
+            Tell($"Nothing was duplicated. {Domain.ErrorText.Plain(error)}");
             return;
         }
         var line = selection.Count == 1
-            ? $"{selection[0].Info.Nickname} duplicated in the bank."
-            : $"{selection.Count} Pokémon duplicated in the bank.";
+            ? $"{selection[0].Info.Nickname} duplicated in the Bank."
+            : $"{selection.Count} Pokémon duplicated in the Bank.";
         FinishOrganizer(line);
         await scene.PlayAsync(_hostGrid, line);
     }
@@ -1320,90 +1426,15 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
 
     private async Task ReleaseSelectionAsync(List<BankEntry> selection)
     {
-        var confirmed = await PadMenu.ConfirmAsync(_hostGrid, "Release from the bank?",
+        var confirmed = await PadMenu.ConfirmAsync(_hostGrid, "Release from the Bank?",
             selection.Count == 1
                 ? $"Release {selection[0].Info.Nickname}? A Bank release can't be undone."
-                : $"Release all {selection.Count} selected Pokémon? A Bank release can't be undone.",
+                : $"Release {selection.Count} Pokémon? A Bank release can't be undone.",
             selection.Count == 1 ? "Release" : "Release all");
         if (!confirmed) return;
-        var released = _bank.RemoveMany(selection.Select(e => e.Id).ToArray());
-        FinishOrganizer($"Released {released} Pokémon from the bank.");
-    }
-
-    /// <summary>
-    /// Sends the whole selection to one game, all or none. The connected save or any other
-    /// detected game takes every one in a single safe write (validate → backup → atomic), previewed
-    /// once, or nothing is written when one cannot enter; only then does the selection leave the
-    /// bank in one index write, and if the bank cannot let go the game gives them back.
-    /// </summary>
-    private async Task SendSelectionToGameAsync(List<BankEntry> selection)
-    {
-        var services = IPlatformApplication.Current?.Services;
-        var transfer = services?.GetService<Services.TransferService>();
-        if (transfer is null) return;
-
-        var picked = await PickDestinationAsync($"{selection.Count} selected → pick the destination");
-        if (picked is not { } destinationPick) return;
-
-        var items = selection.Select(e => new PKForge.Engine.TransferItem(_bank.GetData(e.Id), e.Info.Format, e.Info.Nickname)).ToArray();
-        var ids = selection.Select(e => e.Id).ToArray();
-        var leaving = PortalSources(selection);
-        var subject = selection.Count == 1 ? selection[0].Info.Nickname : $"{selection.Count} Pokémon";
-        PKForge.Engine.BatchTransferOutcome outcome;
-        if (destinationPick.Other is null)
-        {
-            const string destination = "the connected game";
-            var open = SlotPlanning.FreeSlotsFrom(_boxViewModel.LiveSlots, null).ToArray();
-            if (open.Length == 0)
-            {
-                _boxViewModel.Status = "No empty slot in the connected game.";
-                return;
-            }
-            // Same trust step as a game-to-game send: the first mon's diff and warnings
-            // (a backwards conversion lists its compromises) stand for the batch.
-            var connectedPreview = transfer.PreviewIntoConnected(items[0].Data, items[0].Nickname, open[0].Box, open[0].Slot, items[0].Format);
-            if (!await Services.TransferPreviewPrompt.ConfirmAsync(_hostGrid, connectedPreview, subject, destination))
-                return;
-            var rooms = open.Take(items.Length).ToArray();
-            outcome = await PKForge.Engine.BankTransfers.WithdrawAsync(_bank, ids, destination,
-                async () => await _boxViewModel.RunMutationAsync(session =>
-                    PKForge.Engine.BankTransfers.ImportAll(session, items, rooms, out var refusal) is var failed and >= 0
-                        ? new GenerationOutcome(false, failed >= items.Length
-                            ? $"the connected game has room for {rooms.Length} of {items.Length} Pokémon."
-                            : refusal is null
-                                ? Services.TransferService.Refusal(items[failed].Data, items[failed].Nickname, session.Snapshot, destination, items[failed].Format)
-                                : $"{items[failed].Nickname} cannot go to {destination}. {refusal}")
-                        : new GenerationOutcome(true, $"{subject} joined the game."),
-                    Math.Max(0, _selectedSlot), refreshSlot: false, action: SaveAction.Move) ? null : _boxViewModel.Status,
-                async () => await _boxViewModel.RunMutationAsync(session =>
-                {
-                    SlotReleases.ReleaseAll(session, [.. rooms.Select(room => (room.Box, room.Slot))]);
-                    return new GenerationOutcome(true, $"{subject} went back to the bank.");
-                }, Math.Max(0, _selectedSlot), refreshSlot: false, action: SaveAction.Move) ? null : _boxViewModel.Status);
-        }
-        else
-        {
-            var target = destinationPick.Other;
-            var preview = await transfer.PreviewAsync(items[0].Data, items[0].Nickname, target, format: items[0].Format);
-            if (!await Services.TransferPreviewPrompt.ConfirmAsync(_hostGrid, preview, subject, target.GameLabel))
-                return;
-            IReadOnlyList<SlotRef> landed = [];
-            outcome = await PKForge.Engine.BankTransfers.WithdrawAsync(_bank, ids, target.GameLabel,
-                async () =>
-                {
-                    (var refusal, landed) = await transfer.SendManyToGameAsync(items, target, $"{subject} arrived from the bank");
-                    return refusal;
-                },
-                async () =>
-                {
-                    await transfer.ReleaseFromGameAsync(target, landed, $"{subject} went back to the bank");
-                    return null;
-                });
-        }
-
-        if (outcome.Success || outcome.Duplicated) FinishOrganizer(outcome.Message);
-        else _boxViewModel.Status = outcome.Message;
-        if (outcome.Success) PlayPortal(leaving);
+        var released = 0;
+        if (!TryBank(() => released = _bank.RemoveMany(selection.Select(e => e.Id).ToArray()))) return;
+        FinishOrganizer($"Released {released} Pokémon from the Bank.");
     }
 
     /// <summary>The entries as the portal shows them leaving: read before the transfer takes them out.</summary>
@@ -1412,7 +1443,7 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
 
     /// <summary>The transfer portal over the bank box, once a send has succeeded.</summary>
     private void PlayPortal(PortalSource[] leaving) =>
-        PortalOverlay.Play(_hostGrid, _canvas, leaving, _sprites, liftedCell: _onSections ? -1 : _selectedSlot);
+        PortalOverlay.Play(_hostGrid, _canvas, leaving, _sprites, grid: TouchMode.On ? _chip.TouchPortal() : _chip.Portal(_selectedSlot));
 
     /// <summary>
     /// The bank's toolkit for sorting: a real reorder of the vault's slots through the index,
@@ -1423,7 +1454,7 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
     {
         if (box is { } only && RefuseLocked(only)) return;
         var picked = await BankSearchPage.PickSortAsync(_hostGrid,
-            box is null ? "Sort the whole bank" : $"Sort box {box.Value + 1:00}");
+            box is null ? "Sort the whole Bank" : $"Sort box {box.Value + 1:00}");
         if (picked is null) return;
         var (order, reverse, label) = picked.Value;
 
@@ -1437,7 +1468,7 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
             _boxViewModel.Status = "Nothing to sort there yet.";
             return;
         }
-        var where = box is { } sorted ? $"box {sorted + 1:00}" : "the whole bank";
+        var where = box is { } sorted ? $"box {sorted + 1:00}" : "the whole Bank";
         await ApplyLayoutAsync(before, BankPlacement.Reorder(box, BankSorting.Order(scope, order, _facts, reverse), box is null ? locked : new HashSet<int>()),
             label, where, scope.Count);
     }
@@ -1456,7 +1487,7 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
             return;
         }
         selection = free;
-        var picked = await BankSearchPage.PickSortAsync(_hostGrid, $"Sort {selection.Count} marked",
+        var picked = await BankSearchPage.PickSortAsync(_hostGrid, $"Sort {selection.Count} {Picked}",
             "Into new boxes at the end.");
         if (picked is null) return;
         var (order, reverse, label) = picked.Value;
@@ -1467,9 +1498,9 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
         var shelf = before.Where(e => !chosen.Contains(e.Id)).Select(e => e.Box + 1)
             .Concat(locked.Select(b => b + 1)).DefaultIfEmpty(0).Max();
         var boxes = (selection.Count + IBankService.SlotsPerBox - 1) / IBankService.SlotsPerBox;
-        await ApplyLayoutAsync(before, BankPlacement.Reorder(shelf, BankSorting.Order(selection, order, _facts, reverse)),
-            label, boxes == 1 ? $"box {shelf + 1:00}" : $"boxes {shelf + 1:00}-{shelf + boxes:00}", selection.Count);
-        if (held > 0) _boxViewModel.Status += $" · {held} in a locked box stayed.";
+        var settled = await ApplyLayoutAsync(before, BankPlacement.Reorder(shelf, BankSorting.Order(selection, order, _facts, reverse)),
+            label, boxes == 1 ? $"box {shelf + 1:00}" : $"boxes {shelf + 1:00}-{shelf + boxes:00}", selection.Count, toNewBoxes: true);
+        if (settled && held > 0) _boxViewModel.Status += $" · {held} in a locked box stayed.";
     }
 
     // ── Box management ─────────────────────────────────────────────────────
@@ -1487,9 +1518,9 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
         {
             _bank.RemapBoxes(remap);
         }
-        catch (Exception error) when (error is InvalidOperationException or ArgumentException or IOException)
+        catch (Exception error) when (error is InvalidOperationException or ArgumentException or IOException or UnauthorizedAccessException)
         {
-            _boxViewModel.Status = Domain.ErrorText.Plain(error);
+            Tell(Domain.ErrorText.Plain(error));
             return false;
         }
         BankBoxDecor.Names.Remap(remap);
@@ -1535,11 +1566,13 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
             }
             try
             {
+                var before = _bank.GetAll();
                 _bank.Place(placements);
+                RemapMarks(before, placements);
             }
-            catch (Exception error) when (error is InvalidOperationException or ArgumentException or IOException)
+            catch (Exception error) when (error is InvalidOperationException or ArgumentException or IOException or UnauthorizedAccessException)
             {
-                _boxViewModel.Status = Domain.ErrorText.Plain(error);
+                Tell(Domain.ErrorText.Plain(error));
                 return false;
             }
         }
@@ -1550,8 +1583,8 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
 
     public async Task<bool> RenameBoxAsync(int box)
     {
-        var name = await TextPopup.ShowLineAsync(_hostGrid, $"Rename box {box + 1:00}", "Up to 24 characters · empty for its number",
-            BankBoxDecor.Names.Get(box) ?? "");
+        var name = await TextPopup.ShowLineAsync(_hostGrid, $"Rename box {box + 1:00}", "Empty for its number.",
+            BankBoxDecor.Names.Get(box) ?? "", maxLength: 24);
         if (name is null) return false;
         name = name.Trim();
         if (name.Length > 24) name = name[..24];
@@ -1613,9 +1646,9 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
         {
             _bank.SetBoxGroups(change(_bank.BoxGroups));
         }
-        catch (Exception error) when (error is InvalidOperationException or ArgumentException or IOException)
+        catch (Exception error) when (error is InvalidOperationException or ArgumentException or IOException or UnauthorizedAccessException)
         {
-            _boxViewModel.Status = Domain.ErrorText.Plain(error);
+            Tell(Domain.ErrorText.Plain(error));
             return false;
         }
         if (_groupScope is not null && !BankBoxGroups.Exists(_bank.BoxGroups, _groupScope)) _groupScope = null;
@@ -1631,7 +1664,7 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
         var locked = _bank.LockedBoxes;
         var before = _bank.GetAll();
         var ordered = before.Where(e => !locked.Contains(e.Box)).OrderBy(e => e.Box).ThenBy(e => e.Slot).ToList();
-        await ApplyLayoutAsync(before, BankPlacement.Reorder(null, ordered, locked), "Compact", "the whole bank", ordered.Count);
+        await ApplyLayoutAsync(before, BankPlacement.Reorder(null, ordered, locked), "Compact", "the whole Bank", ordered.Count);
     }
 
     /// <summary>
@@ -1639,23 +1672,24 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
     /// apply the whole layout in a single index write. Marks follow their mons, the cursor
     /// follows the mon it was on, and nothing is written when the layout is already settled.
     /// </summary>
-    private async Task ApplyLayoutAsync(IReadOnlyList<BankEntry> before,
-        IReadOnlyList<(Guid Id, int Box, int Slot)> placements, string label, string where, int scopeCount)
+    /// <returns>False when it was not confirmed, or the Bank could not be written.</returns>
+    private async Task<bool> ApplyLayoutAsync(IReadOnlyList<BankEntry> before,
+        IReadOnlyList<(Guid Id, int Box, int Slot)> placements, string label, string where, int scopeCount, bool toNewBoxes = false)
     {
         var moving = BankPlacement.ChangedCount(placements, before);
         if (moving == 0)
         {
             _boxViewModel.Status = $"Nothing to do: {where} is already in that order.";
-            return;
+            return true;
         }
         var confirmed = await PadMenu.ConfirmAsync(_hostGrid, "Rearrange now?",
-            $"{label} across {where}: {moving} of {scopeCount} Pokémon change slot. "
-            + "The bank's index is rewritten in one go and the marks follow their Pokémon.",
+            $"{moving} of {scopeCount} Pokémon {(toNewBoxes ? moving == 1 ? "goes to" : "go to" : moving == 1 ? "changes place in" : "change place in")} {where}.",
             "Sort");
-        if (!confirmed) return;
+        if (!confirmed) return false;
 
         var cursorId = before.FirstOrDefault(e => e.Box == _boxIndex && e.Slot == _selectedSlot)?.Id;
-        var moved = _bank.Place(placements);
+        var moved = 0;
+        if (!TryBank(() => moved = _bank.Place(placements))) return false;
         RemapMarks(before, placements);
         _anchor = null;
         foreach (var (id, box, slot) in placements)
@@ -1666,6 +1700,7 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
             break;
         }
         FinishOrganizer($"{label} · {where} · {moved} moved.");
+        return true;
     }
 
     /// <summary>Marks are slot references: a rearrangement has to carry them to the mon's
@@ -1709,7 +1744,7 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
         var connectedSave = detected.FirstOrDefault(s => s.DocumentId == connected.Document.DocumentId);
         var connectedName = connectedSave is { IsCopy: true } copy ? $"{copy.GameLabel} (backup)"
             : connectedSave?.GameLabel ?? connected.Document.DisplayName;
-        return ($"{connectedName} (connected)",
+        return ($"{connectedName} (open)",
             detected.Where(s => s.DocumentId != connected.Document.DocumentId).ToArray());
     }
 
@@ -1717,40 +1752,6 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
     /// picker does it (trainer · file · date, then #n). Shared with the Item Bank's game picker.</summary>
     internal static string[] TransferLabels(IReadOnlyList<DetectedSave> detected) => SaveTargets.Labels(detected);
 
-    /// <summary>
-    /// The destination picker both sends share: the connected save first, then every other
-    /// detected game. Twin saves of one game are told apart the way the save picker does it
-    /// (trainer · date, then #n), and the pick resolves by position, never by a label that two
-    /// saves could share. <c>Other</c> is null when the connected save was chosen.
-    /// </summary>
-    private async Task<(string Label, DetectedSave? Other)?> PickDestinationAsync(string subtitle)
-    {
-        var (connectedLabel, detected) = TransferTargets();
-        if (connectedLabel is null && detected.Length == 0)
-        {
-            _boxViewModel.Status = "No games linked. Link an emulator on Home first.";
-            return null;
-        }
-
-        var labels = TransferLabels(detected);
-
-        var options = new List<PadOption>();
-        if (connectedLabel is not null) options.Add(new PadOption(connectedLabel, IconPath: "game"));
-        options.AddRange(labels.Select((label, i) => new PadOption(label, Glyph: "●",
-            Accent: SaveColors.For(detected[i].Identity?.ColorKey, detected[i].Generation), Detail: SaveTargets.Detail(detected[i]))));
-        var choice = await PadMenu.ShowAsync(_hostGrid, "Send to game", subtitle, options.ToArray());
-        if (choice is null) return null;
-        var index = options.FindIndex(o => o.Label == choice);
-        if (connectedLabel is not null)
-        {
-            if (index == 0) return ("the connected game", null);
-            index--;
-        }
-        if (index < 0 || index >= detected.Length) return null;
-        return (labels[index], detected[index]);
-    }
-
-    /// <summary>Full field editor for a stored mon, written back in place on save.</summary>
     /// <summary>Evolves a banked mon in its own format (trade evolutions included) and stores
     /// the result back in place. No save is involved, so there is no bag or dex to update.</summary>
     private async Task EvolveEntryAsync(BankEntry entry)
@@ -1767,17 +1768,17 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
         using var session = engine.OpenEntitySession(_bank.GetData(entry.Id), entry.Info.Nickname, entry.Info.Format);
         if (session is null)
         {
-            await PadMenu.ShowAsync(_hostGrid, "Evolution", "This Pokémon's data could not be read.", "OK");
+            await PadMenu.ShowAsync(_hostGrid, "Evolution", "This Pokémon's data couldn't be read.", "OK");
             return;
         }
-        var choice = await EvolutionCard.RunAsync(_hostGrid, session, 0, 0);
+        var choice = await EvolutionWheel.RunAsync(_hostGrid, _sprites, session, 0, 0);
         if (choice is null) return;
-        var outcome = service.Evolve(session, 0, 0, choice.Request);
+        var outcome = await Task.Run(() => service.Evolve(session, 0, 0, choice.Request));
         if (outcome.Success)
         {
             var export = session.ExportSlot(0, 0);
             var info = engine.TryDescribeEntity(export.Data, entry.Info.SourceName, export.Format) ?? entry.Info;
-            _bank.Replace(entry.Id, export.Data, info);
+            if (!TryBank(() => _bank.Replace(entry.Id, export.Data, info))) return;
             RefreshBoxEntries();
             ForgetPanelSummary(); // same id, new Pokémon: the panel must read it again
             UpdatePreview();
@@ -1793,6 +1794,7 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
         await PadMenu.ShowAsync(_hostGrid, outcome.Success ? "Congratulations!" : "Evolution failed", outcome.Message, "OK");
     }
 
+    /// <summary>Full field editor for a stored mon, written back in place on save.</summary>
     private async Task EditEntryAsync(BankEntry entry)
     {
         var engine = IPlatformApplication.Current!.Services.GetRequiredService<ISaveEngine>();
@@ -1802,26 +1804,23 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
             RefreshBoxEntries();
             ForgetPanelSummary(); // same id, edited bytes: the panel must read it again
             UpdatePreview();
-            _boxViewModel.Status = $"{EntryAt(_selectedSlot)?.Info.Nickname ?? "Pokémon"} updated in the bank.";
+            _boxViewModel.Status = $"{EntryAt(_selectedSlot)?.Info.Nickname ?? "Pokémon"} updated in the Bank.";
             RepaintGrid();
         }
     }
 
-    private async Task OpenEmptySlotMenuAsync()
+    /// <summary>A on an empty place: the ways to add one Pokémon.</summary>
+    private Task OpenEmptySlotMenuAsync() => ImportAsync(oneOnly: true);
+
+    private async Task AddAsync(string choice)
     {
         var session = IPlatformApplication.Current?.Services.GetService<ISaveSessionService>()?.CurrentSession;
-        // Every way into an empty bank slot fabricates a mon from outside the games; Hardcore
+        // Every way to add one fabricates a mon from outside the games; Hardcore
         // mode fills the vault only by moving mons in from a save.
         if (await DeniedAsync(SaveAction.CreateMon)) return;
-        int? eraGeneration = null; // set when no game is connected and the player picks an era
-        var choice = await PadMenu.ShowAsync(_hostGrid, "Add to bank", null,
-            new PadOption("Create a Pokémon", IconPath: "create"),
-            new PadOption("Paste a Showdown set", IconPath: "script"),
-            new PadOption("Import .pk file", IconPath: "import"),
-            new PadOption("Scan a .pk QR", IconPath: "scan"));
         switch (choice)
         {
-            case "Create a Pokémon" or "Paste a Showdown set" when session is null:
+            case "Paste a Showdown set" when session is null:
             {
                 // No game connected: pick the format, generate against a blank save with
                 // a default identity (OT "PKForge", editable afterwards in the editor).
@@ -1834,32 +1833,29 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
                 var generation = Array.IndexOf(eras, era) + 1;
                 var engine = IPlatformApplication.Current!.Services.GetRequiredService<ISaveEngine>();
                 session = engine.OpenBlankSession(generation);
-                eraGeneration = generation;
-                if (choice == "Create a Pokémon") goto case "Create a Pokémon";
                 goto case "Paste a Showdown set";
             }
             case "Create a Pokémon":
             {
                 var services = IPlatformApplication.Current!.Services;
                 var data = services.GetRequiredService<IGameDataService>();
-                // An era stands for all its games: the features and the Pokémon come from the
-                // one that has the picked form (Gen 8: a Hisuian form is made in Legends: Arceus).
-                var target = session!;
-                var request = await GenerateWizard.RunAsync(_hostGrid, data, session!, eraGeneration is { } gen
-                    ? (species, form) => target = services.GetRequiredService<ISaveEngine>().OpenBlankSessionFor(gen, species, form)
-                    : null);
-                if (request is null) return;
-                var legalizer = services.GetRequiredService<ILegalizerService>();
-                await CreateInLabAsync("Creating for the bank…", "No legal combination found.", () => legalizer.GenerateData(target, request));
+                await GenerateWizard.RunForBankAsync(_hostGrid, data, session, (window, request, target) => BirthAsync("Creating for the Bank…",
+                    BirthPlan.Named(data.SpeciesNames, request.Species), window,
+                    () => BirthPlan.Of(data, target, request), legalizer => (legalizer.GenerateData(target, request, out var outcome), outcome), legalizer => legalizer.WhyNot(target, request)));
                 return;
             }
             case "Paste a Showdown set":
             {
-                var text = await TextPopup.ShowAsync(_hostGrid, "Paste a Showdown set", "");
-                if (string.IsNullOrWhiteSpace(text)) return;
-                var legalizer = IPlatformApplication.Current!.Services.GetRequiredService<ILegalizerService>();
-                await CreateInLabAsync("Reading the set…", "No legal Pokémon matches that set.",
-                    () => legalizer.GenerateDataFromShowdown(session!, text, Services.HaXMode.IsOn));
+                var services = IPlatformApplication.Current!.Services;
+                var data = services.GetRequiredService<IGameDataService>();
+                await TextPopup.MakeAsync(_hostGrid, "Paste a Showdown set", "Use this set", TextPopup.ShowdownExample, (sheet, text) =>
+                {
+                    var asked = services.GetRequiredService<ILegalizerService>().ReadSet(session!, text);
+                    return BirthAsync("Reading the set…", asked is null ? "This set" : BirthPlan.Named(data.SpeciesNames, asked.Species), sheet,
+                        () => asked is null ? null : BirthPlan.Of(data, session!, asked),
+                        legalizer => (legalizer.GenerateDataFromShowdown(session!, text, Services.HaXMode.IsOn, out var outcome), outcome),
+                        legalizer => asked is null ? null : legalizer.WhyNot(session!, BirthPlan.Asked(asked, data)));
+                });
                 return;
             }
             case "Scan a .pk QR":
@@ -1867,7 +1863,7 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
                 var engine = IPlatformApplication.Current!.Services.GetRequiredService<ISaveEngine>();
                 var received = await Services.QrEntityService.ScanAsync(_hostGrid, engine);
                 if (received is null) return;
-                Deposit(new GeneratedEntity(received.Data, received.Info));
+                if (!TryBank(() => Deposit(new GeneratedEntity(received.Data, received.Info)))) return;
                 _boxViewModel.Status = "Received a Pokémon over QR.";
                 return;
             }
@@ -1886,7 +1882,7 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
                     var bytes = (await access.ReadAsync(document.DocumentId)).ToArray();
                     if (engine.TryDescribeEntity(bytes, document.DisplayName, document.DisplayName) is not { } parsed) // the extension names the format
                     {
-                        _boxViewModel.Status = $"Nothing was deposited: {document.DisplayName} is not a recognizable Pokémon.";
+                        _boxViewModel.Status = $"Nothing was deposited: {document.DisplayName} isn't a recognizable Pokémon.";
                         return;
                     }
                     deposits.Add(new BankDeposit(bytes, parsed));
@@ -1894,11 +1890,11 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
                 try
                 {
                     _bank.AddMany(deposits);
-                    _boxViewModel.Status = $"Deposited {deposits.Count} Pokémon into the bank.";
+                    _boxViewModel.Status = $"Deposited {deposits.Count} Pokémon into the Bank.";
                 }
                 catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException)
                 {
-                    _boxViewModel.Status = $"Nothing was deposited. {Domain.ErrorText.Plain(error)}";
+                    Tell($"Nothing was deposited. {Domain.ErrorText.Plain(error)}");
                 }
                 RefreshBoxEntries();
                 RepaintGrid();
@@ -1907,87 +1903,18 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
         }
     }
 
-    /// <summary>Creates a Pokémon for the open slot while the laboratory runs.</summary>
-    private Task CreateInLabAsync(string waiting, string none, Func<GeneratedEntity?> create) =>
-        LabOverlay.RunAsync(_hostGrid, _sprites, waiting, async () =>
-        {
-            if (await Task.Run(create) is not { } generated)
-            {
-                _boxViewModel.Status = none;
-                return null;
-            }
-            Deposit(generated);
-            return new LabOverlay.Creation(generated.Info.Look, generated.Info.Nickname);
-        });
-
-    private void Deposit(GeneratedEntity generated)
+    private void Deposit(GeneratedEntity generated, bool quiet = false)
     {
         var entry = _bank.Add(generated.Data, generated.Info);
+        // Its cry is the scene's to give.
+        if (quiet) _criedFor = entry.Id;
         _boxIndex = entry.Box;
         _selectedSlot = entry.Slot;
         RefreshBoxEntries();
         UpdatePageLabel();
         UpdatePreview();
-        _boxViewModel.Status = $"{generated.Info.Nickname} deposited in the bank.";
+        _boxViewModel.Status = $"{generated.Info.Nickname} deposited in the Bank.";
         RepaintGrid();
-    }
-
-    /// <summary>Withdraw into ANY detected game: pick the destination, the transfer service
-    /// converts the format, backs up, and writes. No need to connect the save first.</summary>
-    private async Task SendToGamePickerAsync(BankEntry entry, bool keepOriginal = false)
-    {
-        // A send leaves the bank (a move); keeping the original is a copy, which Hardcore refuses
-        // here as well - the transfer service writes other games without the save-side guard.
-        if (keepOriginal && await DeniedAsync(SaveAction.Duplicate)) return;
-        var services = IPlatformApplication.Current?.Services;
-        var transfer = services?.GetService<Services.TransferService>();
-        if (transfer is null) return;
-
-        var picked = await PickDestinationAsync($"{entry.Info.Nickname} → pick the destination");
-        if (picked is not { } destination) return;
-
-        var bytes = _bank.GetData(entry.Id);
-        var nickname = entry.Info.Nickname;
-        var format = entry.Info.Format;
-        var leaving = PortalSources([entry]);
-
-        if (destination.Other is null)
-        {
-            // The connected save goes through the live session, first empty slot of any box.
-            if (SlotPlanning.FreeSlotsFrom(_boxViewModel.LiveSlots, null).Cast<SlotRef?>().FirstOrDefault() is not { } landing)
-            {
-                _boxViewModel.Status = "No empty slot in the connected game.";
-                return;
-            }
-            var connectedPreview = transfer.PreviewIntoConnected(bytes, nickname, landing.Box, landing.Slot, format);
-            if (!await Services.TransferPreviewPrompt.ConfirmAsync(_hostGrid, connectedPreview, nickname, "the connected game")) return;
-            var ok = await _boxViewModel.RunMutationAsync(session =>
-                !session.ReadEntity(landing.Box, landing.Slot).IsEmpty
-                    ? new GenerationOutcome(false, $"Box {landing.Box + 1}, slot {landing.Slot + 1} is no longer empty.")
-                    : Services.TransferService.TryImport(session, landing.Box, landing.Slot, bytes, out var refusal, format)
-                    ? new GenerationOutcome(true, $"{nickname} joined the game (box {landing.Box + 1}).")
-                    : new GenerationOutcome(false, refusal ?? Services.TransferService.Refusal(bytes, nickname, session.Snapshot, "this game", format)), landing.Slot,
-                action: keepOriginal ? SaveAction.Duplicate : SaveAction.Move);
-            if (!ok) return;
-        }
-        else
-        {
-            var target = destination.Other;
-            var preview = await transfer.PreviewAsync(bytes, nickname, target, format: format);
-            if (!await Services.TransferPreviewPrompt.ConfirmAsync(_hostGrid, preview, nickname, target.GameLabel)) return;
-            var outcome = await transfer.SendToGameAsync(bytes, nickname, target, format: format);
-            _boxViewModel.Status = outcome.Message;
-            if (!outcome.Success) return;
-        }
-
-        if (!keepOriginal)
-        {
-            _bank.Remove(entry.Id);
-            RefreshBoxEntries();
-            UpdatePreview();
-        }
-        RepaintGrid();
-        PlayPortal(leaving);
     }
 
     private async Task ExportAsync(BankEntry entry)
@@ -2002,115 +1929,182 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
         }
         catch (Exception error)
         {
-            _boxViewModel.Status = $"Export failed. {Domain.ErrorText.Plain(error)}";
+            Tell($"Export failed. {Domain.ErrorText.Plain(error)}");
         }
     }
 
     // ── Rendering: the shared storage world ─────────────────────────────────
 
-    // The grid chrome (wallpaper flat, crosshair, slots, selection) all comes from
-    // BoxGridRenderer and PksmPaint - one paint language, zero duplicated constants.
-    // The box header's height in the design: its unit is its height over this.
-    private const float HeaderDesignHeight = 72f;
+    private IReadOnlyList<ChipBox> _boxes = [];
+    private BankScene? _scene;
+    private (Guid Id, int Pick, float Width, (List<string> Lines, string Version) Lines)? _dexLines;
 
-    private void PaintBoxBar(object? sender, SKPaintSurfaceEventArgs args)
+    /// <summary>How full every box is, for their teeth; the same list while nothing changed.</summary>
+    private void CountBoxes()
     {
-        var canvas = args.Surface.Canvas;
-        canvas.Clear(SKColors.Transparent);
-        var unit = args.Info.Height / HeaderDesignHeight;
-        using var font = new SKFont(BoxBrowserPage.PixelTypeface(), 34f * unit);
-        StoragePaint.BoxHeader(canvas, new SKRect(0, 0, args.Info.Width, args.Info.Height), _boxTitle, font,
-            canPrev: ScopeMembers() is { } scoped ? scoped.Count > 1 : _boxIndex > 0,
-            canNext: ScopeMembers() is { } scope ? scope.Count > 1 : _boxIndex < _bank.BoxCount - 1, unit);
-        if (IsLocked(_boxIndex))
+        var counts = new int[_bank.BoxCount];
+        foreach (var entry in _bank.GetAll())
+            if ((uint)entry.Box < (uint)counts.Length) counts[entry.Box]++;
+        // The open box shows its wallpaper as soon as it is read, whatever the teeth still wait for.
+        if (!BankBoxArt.IsReady(_boxIndex)) BankBoxArt.Art(_boxIndex, () => { _frame.Request(); TonesReady(); });
+        // A box's tooth takes its wallpaper's colour, known once the picture is read.
+        for (var box = 0; box < counts.Length; box++)
+            if (counts[box] > 0 && !BankBoxArt.IsReady(box)) BankBoxArt.Art(box, TonesReady);
+        var boxes = counts.Select((n, box) => new ChipBox(n, BankBoxArt.Tone(box))).ToArray();
+        if (!boxes.AsSpan().SequenceEqual(_boxes as ChipBox[] ?? [])) _boxes = boxes;
+        _lower?.Refresh();
+    }
+
+    private bool _tonesDue;
+
+    /// <summary>The wallpapers come in close together: the teeth take their colours in one go.</summary>
+    private void TonesReady() => MainThread.BeginInvokeOnMainThread(() =>
+    {
+        if (_tonesDue) return;
+        _tonesDue = true;
+        Dispatcher.DispatchDelayed(TimeSpan.FromMilliseconds(60), () =>
         {
-            // The lock mark sits at the banner's right end, inside the next-box arrow.
-            var banner = StoragePaint.BannerRect(new SKRect(0, 0, args.Info.Width, args.Info.Height), unit);
-            var size = 30f * unit;
-            BoxGridRenderer.DrawPadlock(canvas, new SKRect(banner.Right - size - 14f * unit, banner.MidY - size / 2,
-                banner.Right - 14f * unit, banner.MidY + size / 2));
-        }
-    }
+            _tonesDue = false;
+            CountBoxes();
+            RepaintGrid();
+        });
+    });
 
-    private void TapBoxBar(double x)
-    {
-        var cap = Math.Max(44, StoragePaint.BannerRect(new SKRect(0, 0, (float)_boxBar.Width, (float)_boxBar.Height),
-            (float)_boxBar.Height / HeaderDesignHeight).Left);
-        if (x < cap) ChangeBox(-1);
-        else if (x > _boxBar.Width - cap) ChangeBox(1);
-        else _ = OpenBoxOverviewAsync();
-    }
+    /// <summary>The Item Bank's kinds, for the halls' plates on the Bank's other screens.</summary>
+    internal int ItemKinds => _itemKinds;
 
-    /// <summary>
-    /// The box in the storage look (<see cref="BoxGridRenderer.PaintScene"/>): Pokémon standing
-    /// on their rows, the light-pool cursor, the Pokémon in hand; the box's own Bank wallpaper
-    /// under a navy veil.
-    /// </summary>
-    private void Paint(object? sender, SKPaintSurfaceEventArgs args)
-    {
-        var slots = new SlotSummary[Columns * Rows];
-        for (var index = 0; index < slots.Length; index++)
-            slots[index] = _boxEntries.TryGetValue(index, out var entry) ? Slot(entry, index) : new SlotSummary(_boxIndex, index, null, null, false, true);
-        var carried = CarriedEntry();
-        var origin = _boxEntries.Values.FirstOrDefault(e => e.Id == _carryId) is { } source ? source.Slot : (int?)null;
-        var scene = new BoxGridRenderer.StorageScene(slots, _onSections ? -1 : _selectedSlot, origin,
-            carried is null ? null : Slot(carried, _selectedSlot), Marking: false,
-            index => _marked.Contains((_boxIndex, index)), _ => null, _boxIndex);
-        PerfTrace.Since("nav", "bank.firstpaint");
-        PerfTrace.Since("bankbox", "bank.box.firstpaint");
-        // A wallpaper picture goes through the save boxes' painter (frame cropped, the
-        // player's Box background style); a flat colour tints the well.
-        var wallpaper = BankBoxArt.Art(_boxIndex, _frame.Request);
-        var tone = BankBoxArt.Tone(_boxIndex);
-        var panelDirty = _panelDirty;
-        _panelDirty = false;
-        BoxGridRenderer.PaintScene(args.Surface.Canvas, args.Info, scene, _sprites, _frame.Request, _hand, (c, well, unit) =>
-        {
-            if (wallpaper is { } art)
-            {
-                var image = Services.SpriteImages.Of(art.Art);
-                StoragePaint.Wallpaper(c, well, image, art.Average, BoxBackground.Style, unit);
-                return;
-            }
-            var inner = SKRect.Inflate(well, -3 * unit, -3 * unit);
-            using var tint = new SKPaint { Color = StoragePaint.BoxTint(tone), IsAntialias = true };
-            c.DrawRoundRect(inner, 25 * unit, 25 * unit, tint);
-        }, _wellLayer, wallpaper is { } shown ? (object)(shown.Art, shown.Average) : tone, _motion.Request);
-        // The side panel follows every repaint but the grid's own motion frames (the hop, the
-        // hand's glide): those change nothing it shows, and it is the costlier of the two.
-        if (panelDirty) _panel.InvalidateSurface();
-    }
-
-    /// <summary>The grid's next motion frame; unlike <see cref="_frame"/>, it leaves the side panel be.</summary>
-    private readonly FrameInvalidator _motion;
-
-    /// <summary>Set by every repaint request but the grid's motion frames: the panel repaints with the grid.</summary>
-    private volatile bool _panelDirty = true;
-
-    /// <summary>Repaints the grid, and the side panel with it.</summary>
+    /// <summary>The page changed: it paints again.</summary>
     private void RepaintGrid()
     {
-        _panelDirty = true;
+        (_scene, _markedWho) = (null, null);
+        _beside.Clear();
         _canvas.InvalidateSurface();
+        if (!HasSecondScreen) return;
+        var featured = Featured;
+        Lower.Show(featured is not null && _panelFor == featured.Id ? _panelSummary : null, featured is null, _boxIndex, _hand);
+    }
+
+    private void Paint(object? sender, SKPaintSurfaceEventArgs args)
+    {
+        PerfTrace.Since("nav", "bank.firstpaint");
+        PerfTrace.Since("bankbox", "bank.box.firstpaint");
+        if (TouchMode.On) { PaintTouch(args); return; }
+        var scene = _scene ??= Scene(new ChipPage(args.Info));
+        var beat = Breathes ? (int)(Environment.TickCount64 / BeatMs) : 0;
+        _chip.Paint(args.Surface.Canvas, args.Info, scene, beat, Cry(), Slid());
+    }
+
+    /// <summary>Whom the file is about: what is under the cursor, or the first of what is in hand; by touch, who would trade places with it.</summary>
+    private BankEntry? Featured => _hand.Count == 0 ? EntryAt(_selectedSlot) : !_manyHeld && _grasp is { Looked: true } && EntryAt(_selectedSlot) is { } met ? met : _hand[0];
+
+    /// <param name="dex">How wide the Pokédex' words are; what the pad's page gives them when null.</param>
+    private BankScene Scene(ChipPage page, float? dex = null)
+    {
+        var slots = new SlotSummary?[Columns * Rows];
+        foreach (var (slot, entry) in _boxEntries) if ((uint)slot < (uint)slots.Length) slots[slot] = Slot(entry, slot);
+        BankMonCard.Shown? shown = null;
+        var cry = false;
+        if (Featured is { } entry2)
+        {
+            var info = entry2.Info;
+            var summary = _panelSummary is { } loaded && _panelFor == entry2.Id ? loaded : null;
+            var species = summary?.SpeciesName
+                ?? ((uint)info.Species < (uint)_data.SpeciesNames.Count ? _data.SpeciesNames[info.Species] : $"#{info.Species}");
+            var width = dex ?? BankChip.DexWidth(page);
+            if (_dexLines is not { } known || known.Id != entry2.Id || known.Pick != _factPick || known.Width != width)
+            {
+                if (_factFor != entry2.Id) (_factFor, _factPick) = (entry2.Id, Random.Shared.Next(1000));
+                var lines = BankChip.DexLines(info.Species, _factPick, width);
+                _dexLines = known = (entry2.Id, _factPick, width, lines);
+            }
+            shown = new BankMonCard.Shown(entry2, species, summary, _dexLines.Value.Lines, false);
+            cry = _hand.Count == 0 && summary is not null && CryButton.Shows(info.Species, info.Form, info.Generation, info.Traits?.Gigantamax == true, summary.IsEgg);
+        }
+        var marked = _marked.Where(m => m.Box == _boxIndex).Select(m => m.Slot).Order().ToArray();
+        var drop = Drop();
+        var trades = drop.Trades.Select(t => EntryAt(t.From.Slot)).OfType<BankEntry>().ToList();
+        return new BankScene
+        {
+            Scope = _boxUnder.Length > 0 ? _boxUnder : null,
+            Trading = [.. drop.Trades.Where(t => EntryAt(t.From.Slot) is not null).Select(t => (Who: EntryAt(t.From.Slot)!, t.To)).Select(t => new BankTrade(Slot(t.Who, t.Who.Slot), NameOf(t.Who),
+                t.To.Box == _boxIndex ? $"Row {t.To.Slot / Columns + 1}, slot {t.To.Slot % Columns + 1}" : $"To box {t.To.Box + 1:00}"))],
+            Box = _boxIndex, Title = _boxTitle, Under = _boxUnder.Length > 0 ? _boxUnder : $"{_boxEntries.Count} / {IBankService.SlotsPerBox}", Locked = IsLocked(_boxIndex), Boxes = _boxes, Slots = slots,
+            Cursor = _selectedSlot, Zone = _zone, ZoneAt = _zoneAt, Marked = marked,
+            Hand = [.. _hand.Select(e => Slot(e, e.Slot))], Landing = drop.Landing, Trades = [.. trades.Select(e => Slot(e, e.Slot))],
+            TradesTo = [.. drop.Trades.Select(t => t.To.Box == _boxIndex ? t.To.Slot : -1)],
+            TradeName = trades.Count == 1 ? NameOf(trades[0]) : "",
+            Lifted = [.. _hand.Where(e => e.Box == _boxIndex).Select(e => e.Slot)],
+            Move = Move(drop), Total = _bank.Count, Items = _itemKinds, Shown = shown,
+            Empty = _boxEntries.Count == 0 ? "This box is empty." : "An empty space.",
+            Tab = _picking || _spritesNext ? BankMonCard.SpritesTab : _cardTab, Picker = _picking ? CurrentPicker() : null, HasCry = cry,
+            Menu = _menu, Tool = _menuTool, Keys = Keys(),
+            Left = _hand.Count > 0 ? $"{_hand.Count} in hand" : _marked.Count > 0 ? $"{_marked.Count} marked" : _selecting ? "Select" : CompareFlow.Waiting, Selecting = _selecting,
+        };
+    }
+
+    private string NameOf(BankEntry entry) => entry.Info.Nickname is { Length: > 0 } called ? called
+        : (uint)entry.Info.Species < (uint)_data.SpeciesNames.Count ? _data.SpeciesNames[entry.Info.Species] : $"#{entry.Info.Species}";
+
+    private ChipMove? Move(GroupDrop drop)
+    {
+        if (_hand.Count == 0) return null;
+        int Count(int box) => (uint)box < (uint)_boxes.Count ? _boxes[box].Count : 0;
+        string Name(int box) => BankBoxDecor.Names.Get(box) ?? "Box";
+        // Marks may come from several boxes: the first one's stands for them, with what it loses.
+        var from = _hand[0].Box;
+        var leaving = _hand.Count(e => e.Box == from);
+        // Those who make room leave this box, for the first one's or another.
+        var back = drop.Trades.Count(t => t.To.Box == from);
+        var gone = drop.Trades.Count(t => t.To.Box != _boxIndex);
+        var arriving = _hand.Count(e => e.Box != _boxIndex);
+        return new ChipMove(from, Name(from), from == _boxIndex ? Count(from) : Count(from) - leaving + back,
+            _boxIndex, Name(_boxIndex), Count(_boxIndex) + arriving - gone);
+    }
+
+    // ── What moves: the cursor's breath, the cry ───────────────────────────
+
+    private const int BeatMs = 110;
+    private bool _cried;
+    private IDispatcherTimer? _motion;
+
+    /// <summary>Whether the cursor breathes: a finger needs no cursor.</summary>
+    private bool Breathes => MotionSetting.Decorative && !TouchMode.On;
+
+    private void StartMotion()
+    {
+        if (_motion is null)
+        {
+            _motion = Dispatcher.CreateTimer();
+            _motion.Tick += (_, _) =>
+            {
+                // Under a menu or a window nothing here moves: its own lists get the time.
+                if (IPlatformApplication.Current?.Services.GetService<GamepadRouter>()?.IsTop(this) == false) return;
+                var crying = Cry() is not null;
+                if (!crying)
+                {
+                    if (_motion.Interval.TotalMilliseconds < BeatMs) _motion.Interval = TimeSpan.FromMilliseconds(BeatMs);
+                    if (!MotionSetting.Decorative) { _motion.Stop(); }
+                }
+                if (crying || _cried || Breathes || !MotionSetting.Decorative) _canvas.InvalidateSurface();
+                _cried = crying;
+            };
+        }
+        _motion.Interval = TimeSpan.FromMilliseconds(BeatMs);
+        if (MotionSetting.Decorative) _motion.Start();
+    }
+
+    /// <summary>How far the cry is, in seconds; null at rest.</summary>
+    private float? Cry()
+    {
+        if (_cryFor == Guid.Empty || EntryAt(_selectedSlot)?.Id != _cryFor || _hand.Count > 0) return null;
+        var at = (Environment.TickCount64 - _crySince) / 1000f;
+        return at < Roar.Seconds ? at : null;
     }
 
     /// <summary>A Bank entry as a storage slot (what the box painter draws).</summary>
     private SlotSummary Slot(BankEntry entry, int slot) =>
         new(_boxIndex, slot, entry.Info.Species, entry.Info.Nickname, entry.Info.Shiny, true, entry.Info.Form,
             HeldItem: _facts.HeldItem(entry), Traits: entry.Info.Traits ?? default);
-
-    private readonly CarryHand _hand = new();
-    private readonly WellLayer _wellLayer = new();
-
-    // The entry in hand, looked up once per carry: it travels across boxes, out of _boxEntries.
-    private BankEntry? _carriedEntry;
-
-    private BankEntry? CarriedEntry()
-    {
-        if (_carryId is not { } id) return null;
-        if (_carriedEntry?.Id != id) _carriedEntry = _bank.GetAll().FirstOrDefault(e => e.Id == id);
-        return _carriedEntry;
-    }
 
     // ── The side panel ─────────────────────────────────────────────────────
 
@@ -2129,18 +2123,19 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
         _panelCancel?.Cancel();
         _panelFor = null;
         _panelSummary = null;
-        _carriedEntry = null;
     }
 
     /// <summary>Decodes the selected entry's summary for the side panel (debounced, latest wins).</summary>
     private void RequestPanelSummary()
     {
-        var entry = EntryAt(_selectedSlot);
+        var entry = Featured;
         if (entry?.Id == _panelFor) return;
         _panelCancel?.Cancel();
         _panelFor = entry?.Id;
         _panelSummary = null;
         if (entry is null) return;
+        // The file of the one in hand was read as it was taken.
+        if (_hand.Count > 0 && _heldFile is { } kept && kept.Id == entry.Id) { _panelSummary = kept.Summary; return; }
         var services = IPlatformApplication.Current?.Services;
         if (services?.GetService<ISaveEngine>() is not { } engine || services.GetService<IMonSummaryService>() is not { } summaries) return;
         var cancel = _panelCancel = new CancellationTokenSource();
@@ -2155,6 +2150,18 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
                 {
                     if (cancel.IsCancellationRequested || _panelFor != entry.Id) return;
                     _panelSummary = summary;
+                    // The Sprites tab was open on the one before.
+                    if (_spritesNext) { _spritesNext = false; if (_hand.Count == 0) ShowCardTab(BankMonCard.SpritesTab); }
+                    RepaintGrid();
+                });
+                if (!TouchMode.On || summary is null or { IsEgg: true } or { Legal: not null }) return;
+                // By touch the file says whether it is legal: the slow half, read after the rest.
+                var judged = await SummaryLoaders.FromBank(_bank, engine, summaries, entry, analyzeLegality: true);
+                if (cancel.IsCancellationRequested || judged is null) return;
+                MainThread.BeginInvokeOnMainThread(() =>
+                {
+                    if (cancel.IsCancellationRequested || _panelFor != entry.Id) return;
+                    _panelSummary = judged;
                     RepaintGrid();
                 });
             }
@@ -2168,147 +2175,113 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
         });
     }
 
-    /// <summary>
-    /// The selected Pokémon at a glance. The Bank keeps its own identity inside the panel
-    /// look: the name and species tabs and a soft wash take the Pokémon's first type colour,
-    /// its HOME render stands in a lit card beside the facts, and one of its Pokédex entries
-    /// (a different one every visit and every little while) sits in a card along the bottom.
-    /// Rows that do not fit are left out rather than squeezed.
-    /// </summary>
-    private void PaintPanel(object? sender, SKPaintSurfaceEventArgs args)
+    // ── The card's tabs and the sprite picker ────────────────────────────
+
+    /// <summary>The next tab of the card; reaching Sprites starts picking, leaving it stops.</summary>
+    private void TurnCardTab(int way = 1) =>
+        ShowCardTab(((_picking ? BankMonCard.SpritesTab : _cardTab) + way + BankMonCard.TabNames.Length) % BankMonCard.TabNames.Length);
+
+    private void ShowCardTab(int tab)
     {
-        var canvas = args.Surface.Canvas;
-        canvas.Clear(SKColors.Transparent);
-        var bounds = new SKRect(0, 0, args.Info.Width, args.Info.Height);
-        var unit = args.Info.Width / EditorPaint.DesignWidth;
-        StoragePaint.WellPanel(canvas, bounds, unit);
-        const float text = 30;
-        var rowHeight = 60f;
-        var width = EditorPaint.DesignWidth;
-        var height = args.Info.Height / unit;
-        var face = BoxBrowserPage.PixelTypeface();
-        canvas.Save();
-        canvas.Scale(unit);
-
-        if (EntryAt(_selectedSlot) is not { } entry)
+        if (tab == BankMonCard.SpritesTab)
         {
-            var count = _boxEntries.Count;
-            EditorPaint.PaintSection(canvas, new SKRect(0, 40, width, 104), _boxTitle, face, 1);
-            SummaryInk.Draw(canvas, count == 0 ? "This box is empty." : $"An empty space · {count} / {IBankService.SlotsPerBox} in this box",
-                width / 2, SummaryInk.Center(150, text), text, EditorPaint.ExpInk, align: SKTextAlign.Center);
-            canvas.Restore();
-            return;
-        }
-
-        var info = entry.Info;
-        var summary = _panelSummary is { } loaded && _panelFor == entry.Id ? loaded : null;
-        var species = summary?.SpeciesName
-            ?? ((uint)info.Species < (uint)_data.SpeciesNames.Count ? _data.SpeciesNames[info.Species] : $"#{info.Species}");
-        var name = summary?.DisplayName ?? (string.IsNullOrWhiteSpace(info.Nickname) ? species : info.Nickname);
-        SKColor? accent = summary?.Types is { Count: > 0 } types ? InfoKit.TypeColor(types[0]).ToSKColor() : null;
-
-        // A soft wash of the type colour down from the top.
-        if (accent is { } wash)
-        {
-            using var shader = SKShader.CreateLinearGradient(new SKPoint(0, 0), new SKPoint(0, height * 0.75f),
-                [wash.WithAlpha(70), wash.WithAlpha(0)], SKShaderTileMode.Clamp);
-            using var paint = new SKPaint { Shader = shader, IsAntialias = true };
-            canvas.DrawRoundRect(new SKRect(3, 3, width - 3, height - 3), 25, 25, paint);
-        }
-        var from = string.IsNullOrWhiteSpace(info.SourceName) ? $"Gen {info.Generation}" : $"From {info.SourceName}";
-        EditorPaint.PaintHeader(canvas, new SKRect(0, 0, width, EditorPaint.DesignHeaderHeight),
-            new EditorPaint.Header(name, info.Level, info.Shiny, summary?.Gender ?? -1, species, from, accent), face, 1);
-
-        // The Pokédex entry card along the bottom, as tall as its text.
-        const float dexText = 28;
-        var (dexLines, version) = DexEntryLines(entry.Id, info.Species, dexText, width - 100);
-        var dexHeight = dexLines.Count == 0 ? 0 : 40 + dexLines.Count * SummaryInk.Leading(dexText);
-        var dexTop = height - 24 - dexHeight;
-
-        // The HOME render in a lit card on the left; the facts on the right.
-        var top = EditorPaint.DesignHeaderHeight + 18;
-        var bottom = (dexLines.Count > 0 ? dexTop : height) - 18;
-        // The cry chip stands under the render once the entry is read (an egg has none).
-        var cry = summary is { } known && CryButton.Shows(info.Species, info.Form, info.Generation, info.Traits?.Gigantamax == true, known.IsEgg);
-        var portrait = new SKRect(24, top, 280, Math.Min(bottom - (cry ? 62 : 0), top + 330));
-        PaintPortrait(canvas, portrait, info.Look, accent);
-        _panelCryChip = SKRect.Empty;
-        if (cry)
-        {
-            var font = CryButton.Font(CryButton.TextSize);
-            var chip = CryChipPaint.Layout(0, portrait.Bottom + 14, 44, font);
-            chip.Offset(MathF.Round(portrait.MidX - chip.MidX), 0);
-            var playing = _panelWavesFor == entry.Id && Environment.TickCount64 < _panelWavesUntil;
-            CryChipPaint.Draw(canvas, chip, CryButton.Icon(playing), font, playing);
-            _panelCryChip = new SKRect(chip.Left * unit, chip.Top * unit, chip.Right * unit, chip.Bottom * unit);
-        }
-
-        var rows = new List<(string Label, Action<float> Value)>();
-        const float labelX = 304, valueX = 440;
-        void Text(string label, string? value) => rows.Add((label, cy =>
-            SummaryInk.Draw(canvas, SummaryInk.Fit(value ?? "None", text, width - valueX - 24), valueX, SummaryInk.Center(cy, text), text, EditorPaint.Value)));
-        if (info.Species > 0) Text($"No.{info.Species:000}", DexFacts.Default.Genus(info.Species) ?? species);
-        if (summary is not null)
-        {
-            if (summary.Types.Count > 0)
-                rows.Add(("Type", cy =>
-                {
-                    var x = valueX;
-                    foreach (var type in summary.Types)
-                    {
-                        TypePlates.Paint(canvas, new SKRect(x, cy - 19, x + 124, cy + 19), type);
-                        x += 134;
-                    }
-                }));
-            Text("Nature", summary.NatureName);
-            Text("Ability", summary.AbilityName);
-            Text("Item", summary.HeldItem > 0 ? summary.HeldItemName : "None");
-            Text("OT", summary is { TrainerId: not null, Met.Ids: var ids } ? $"{summary.OriginalTrainer} · {ids.TidText}" : summary.OriginalTrainer);
-            rows.Add(("Ball", cy =>
+            if (!StartPicking()) tab = 0;
+            else
             {
-                var x = valueX;
-                if (_sprites.GetBall(summary.Ball) is { } ball)
-                {
-                    var ballImage = Services.SpriteImages.Of(ball);
-                    canvas.DrawImage(ballImage, SKRect.Create(x, cy - 20, 40, 40), BoxGridRenderer.SpriteSampling);
-                    x += 52;
-                }
-                else _sprites.WarmBall(summary.Ball, _frame.Request);
-                SummaryInk.Draw(canvas, SummaryInk.Fit(summary.BallName, text, width - x - 24), x, SummaryInk.Center(cy, text), text, EditorPaint.Value);
-            }));
+                RepaintGrid();
+                return;
+            }
         }
-        // The facts down to the held item always show: under the section tabs the rows tighten a
-        // little rather than leave the item out.
-        if (rows.Count >= 5) rowHeight = Math.Clamp(MathF.Floor((bottom - top) / 5f), 44f, 60f);
-        var y = top;
-        for (var i = 0; i < rows.Count && y + rowHeight <= bottom; i++)
-        {
-            using (var band = new SKPaint { Color = EditorPaint.RowBand(i % 2 == 0) }) canvas.DrawRect(new SKRect(292, y, width - 3, y + rowHeight), band);
-            SummaryInk.Draw(canvas, rows[i].Label, labelX, SummaryInk.Center(y + rowHeight / 2, text), text, EditorPaint.Label);
-            rows[i].Value(y + rowHeight / 2);
-            y += rowHeight;
-        }
-
-        if (dexLines.Count > 0)
-        {
-            var card = new SKRect(24, dexTop, width - 24, height - 24);
-            using (var fill = new SKPaint { Color = ColorTheme.Current.DexCard.WithAlpha(235), IsAntialias = true }) canvas.DrawRoundRect(card, 18, 18, fill);
-            using (var rim = new SKPaint { Color = (accent is { } a ? PksmPaint.Mix(a, SKColors.White, 0.2f) : EditorPaint.Cyan).WithAlpha(170), IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = 3 })
-                canvas.DrawRoundRect(SKRect.Inflate(card, -1.5f, -1.5f), 18, 18, rim);
-            PaintDexEntry(canvas, SKRect.Inflate(card, -26, -20), dexLines, version, dexText);
-        }
-        canvas.Restore();
+        if (_picking) StopPicking();
+        _cardTab = tab;
+        RepaintGrid();
     }
 
-    private void TouchPanel(object? sender, SKTouchEventArgs args)
+    /// <summary>The Sprites tab takes the pad, its cursor on the sprite this Pokémon wears.</summary>
+    private bool StartPicking()
     {
-        args.Handled = false;
-        if (args.ActionType != SKTouchAction.Pressed || _panelCryChip.IsEmpty) return;
-        // A little slack around the chip, in canvas pixels.
-        var slack = _panelCryChip.Height * 0.3f;
-        if (!SKRect.Inflate(_panelCryChip, slack, slack).Contains(args.Location)) return;
-        args.Handled = true;
-        PlayPanelCry();
+        if (EntryAt(_selectedSlot) is not { } entry || _panelSummary is not { IsEgg: false } summary || _panelFor != entry.Id) return false;
+        var look = summary.Look;
+        var choice = BankSpriteChoices.Of(entry.Id);
+        _pickFor = entry.Id;
+        _pickShiny = choice?.Shiny ?? look.Shiny;
+        _pickFemale = VersionSprites.HasFemaleArt(look) && (choice?.Female ?? look.Traits.Female);
+        var games = VersionSprites.For(look with { Shiny = _pickShiny });
+        var wears = VersionSprites.ByKey(choice?.Game) ?? VersionSprites.Own(entry.Info.SourceName, entry.Info.Generation);
+        _pickCursor = Math.Max(0, games.ToList().FindIndex(g => g.Key == wears?.Key));
+        _picking = true;
+        _cardTab = BankMonCard.SpritesTab;
+        return true;
+    }
+
+    private void StopPicking()
+    {
+        if (!_picking) return;
+        _picking = false;
+        _cardTab = 0;
+        RepaintGrid();
+    }
+
+    /// <summary>The picker as the card draws it.</summary>
+    private BankMonCard.Picker? CurrentPicker()
+    {
+        if (EntryAt(_selectedSlot) is not { } entry || _panelSummary is not { } summary || _panelFor != entry.Id) return null;
+        var look = summary.Look;
+        var games = VersionSprites.For(look with { Shiny = _pickShiny });
+        var choice = BankSpriteChoices.Of(entry.Id);
+        var inUse = VersionSprites.ByKey(choice?.Game) ?? VersionSprites.Own(entry.Info.SourceName, entry.Info.Generation);
+        var hasFemale = VersionSprites.HasFemaleArt(look);
+        return new BankMonCard.Picker(games, Math.Clamp(_pickCursor, 0, Math.Max(0, games.Count - 1)), _pickShiny, _pickFemale, hasFemale,
+            _picking, inUse, choice?.Shiny ?? look.Shiny, hasFemale && (choice?.Female ?? look.Traits.Female));
+    }
+
+    private bool OnPickerButton(PadButton button)
+    {
+        var count = CurrentPicker()?.Games.Count ?? 0;
+        switch (button)
+        {
+            case PadButton.Left: if (_pickCursor > 0) { _pickCursor--; RepaintGrid(); } return true;
+            case PadButton.Right: if (_pickCursor < count - 1) { _pickCursor++; RepaintGrid(); } return true;
+            case PadButton.L: _pickCursor = Math.Max(0, _pickCursor - BankChip.TilesPerPage); RepaintGrid(); return true;
+            case PadButton.R: _pickCursor = Math.Max(0, Math.Min(count - 1, _pickCursor + BankChip.TilesPerPage)); RepaintGrid(); return true;
+            case PadButton.Up or PadButton.Down: return true;
+            case PadButton.Y: SetPickShiny(!_pickShiny); return true;
+            case PadButton.X: SetPickFemale(!_pickFemale); return true;
+            case PadButton.A: SetPicked(); return true;
+            case PadButton.B or PadButton.Select: StopPicking(); return true;
+            default: return false;
+        }
+    }
+
+    private void SetPickShiny(bool shiny)
+    {
+        if (shiny == _pickShiny || EntryAt(_selectedSlot) is null || _panelSummary is not { } summary) return;
+        // The cursor stays on its game when that game has the other variant too.
+        var key = CurrentPicker() is { } p && _pickCursor < p.Games.Count ? p.Games[_pickCursor].Key : null;
+        _pickShiny = shiny;
+        var games = VersionSprites.For(summary.Look with { Shiny = shiny });
+        _pickCursor = Math.Max(0, games.ToList().FindIndex(g => g.Key == key));
+        RepaintGrid();
+    }
+
+    private void SetPickFemale(bool female)
+    {
+        if (_panelSummary is not { } summary || !VersionSprites.HasFemaleArt(summary.Look) || female == _pickFemale) return;
+        _pickFemale = female;
+        RepaintGrid();
+    }
+
+    /// <summary>A: this Pokémon wears the cursor's sprite from now on, in the card and in the box.</summary>
+    private void SetPicked()
+    {
+        if (EntryAt(_selectedSlot) is not { } entry || CurrentPicker() is not { Games.Count: > 0 } p || _panelSummary is not { } summary) return;
+        var game = p.Games[p.Cursor];
+        var look = summary.Look;
+        var own = VersionSprites.Own(entry.Info.SourceName, entry.Info.Generation);
+        // Its own game's art as it is needs no pick: that is what it wears without one.
+        var plain = game.Key == own?.Key && _pickShiny == look.Shiny && _pickFemale == (VersionSprites.HasFemaleArt(look) && look.Traits.Female);
+        BankSpriteChoices.Set(entry.Id, plain ? null : new BankSpriteChoices.Choice(game.Key, _pickShiny, _pickFemale));
+        RepaintGrid();
     }
 
     /// <summary>
@@ -2333,92 +2306,12 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
             if (EntryAt(_selectedSlot)?.Id == id) _boxViewModel.Status = notice;
         });
         if (!waves || EntryAt(_selectedSlot)?.Id != id) return;
-        _panelWavesFor = id;
-        _panelWavesUntil = Environment.TickCount64 + CryButton.WavesMs;
-        _panel.InvalidateSurface();
-        Dispatcher.StartTimer(TimeSpan.FromMilliseconds(CryButton.WavesMs + 16), () =>
-        {
-            _panel.InvalidateSurface();
-            return false;
-        });
-    }
-
-    /// <summary>
-    /// The HOME render on a card lit in the type colour; the pixel sprite stands in only when
-    /// no render will come, and while it loads the card stays empty for a blink.
-    /// </summary>
-    private void PaintPortrait(SKCanvas canvas, SKRect card, SpriteLook look, SKColor? accent)
-    {
-        var glow = accent ?? EditorPaint.Cyan;
-        using (var shader = SKShader.CreateRadialGradient(new SKPoint(card.MidX, card.MidY + card.Height * 0.12f), card.Width * 0.75f,
-                   [PksmPaint.Mix(glow, SKColors.White, 0.1f).WithAlpha(120), PksmPaint.Mix(glow, StoragePaint.Well, 0.75f).WithAlpha(230)], SKShaderTileMode.Clamp))
-        using (var fill = new SKPaint { Shader = shader, IsAntialias = true })
-            canvas.DrawRoundRect(card, 22, 22, fill);
-        using (var rim = new SKPaint { Color = PksmPaint.Mix(glow, SKColors.White, 0.3f).WithAlpha(200), IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = 3 })
-            canvas.DrawRoundRect(SKRect.Inflate(card, -1.5f, -1.5f), 22, 22, rim);
-
-        var home = _sprites.GetHome(look);
-        if (home is null) _sprites.WarmHome(look, _frame.Request);
-        var standIn = home is null && _sprites.HomeUnavailable(look);
-        var picture = home ?? (standIn ? _sprites.GetSprite(look) : null);
-        if (standIn && picture is null) _sprites.Warm(look, _frame.Request);
-        if (picture is null) return;
-        var side = Math.Min(card.Width, card.Height) - 24;
-        var scale = side / Math.Max(picture.Width, picture.Height);
-        var w = picture.Width * scale;
-        var h = picture.Height * scale;
-        var image = Services.SpriteImages.Of(picture);
-        canvas.DrawImage(image, new SKRect(card.MidX - w / 2, card.MidY - h / 2, card.MidX + w / 2, card.MidY + h / 2),
-            home is null ? BoxGridRenderer.SpriteSampling : new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear));
-    }
-
-    private const int DexMaxLines = 3;
-
-    /// <summary>
-    /// The Pokédex entry to show, wrapped, and its game. Only entries that fit whole in
-    /// <see cref="DexMaxLines"/> lines (the game's name included) are picked; a species whose
-    /// entries are all longer shows its shortest, cut at the last line.
-    /// </summary>
-    private (List<string> Lines, string Version) DexEntryLines(Guid entryId, int species, float size, float width)
-    {
-        var entries = DexFacts.Default.Entries(species);
-        if (entries.Count == 0) return ([], "");
-        List<string> Wrap(DexEntry fact)
-        {
-            var lines = SummaryInk.Wrap(fact.Text, size, width);
-            var credit = SummaryInk.Width($"Pokémon {fact.Version}", size) + 16;
-            // The game's name rides the last line when there is room, else it takes its own.
-            if (lines.Count == 0 || SummaryInk.Width(lines[^1], size) + credit > width) lines.Add("");
-            return lines;
-        }
-        var wrapped = entries.Select(Wrap).ToList();
-        var fitting = Enumerable.Range(0, entries.Count).Where(i => wrapped[i].Count <= DexMaxLines).ToList();
-        if (_factFor != entryId)
-        {
-            _factFor = entryId;
-            _factPick = Random.Shared.Next(Math.Max(1, fitting.Count));
-        }
-        if (fitting.Count == 0)
-        {
-            var shortest = Enumerable.Range(0, entries.Count).MinBy(i => wrapped[i].Count);
-            var cut = wrapped[shortest].Take(DexMaxLines).ToList();
-            cut[^1] = SummaryInk.Fit(cut[^1] + " …", size, width - SummaryInk.Width($"Pokémon {entries[shortest].Version}", size) - 16);
-            return (cut, entries[shortest].Version);
-        }
-        var pick = fitting[_factPick % fitting.Count];
-        return (wrapped[pick], entries[pick].Version);
-    }
-
-    /// <summary>The entry's text in bright ink, its game's name closing the last line.</summary>
-    private static void PaintDexEntry(SKCanvas canvas, SKRect area, List<string> lines, string version, float size)
-    {
-        var y = area.Top + size;
-        foreach (var line in lines)
-        {
-            SummaryInk.Draw(canvas, line, area.Left, y, size, Pksm.Ink);
-            y += SummaryInk.Leading(size);
-        }
-        SummaryInk.Draw(canvas, $"Pokémon {version}", area.Right, y - SummaryInk.Leading(size), size, EditorPaint.Cyan, align: SKTextAlign.Right);
+        (_cryFor, _crySince) = (id, Environment.TickCount64);
+        // Twenty steps a second while it cries.
+        _motion?.Stop();
+        if (_motion is null || !MotionSetting.Any) return;
+        _motion.Interval = TimeSpan.FromMilliseconds(1000 / Roar.PerSecond);
+        _motion.Start();
     }
 
     /// <summary>A new Pokédex entry every little while, like flipping through the dex.</summary>
@@ -2435,29 +2328,85 @@ public sealed class BankPage : ContentPage, IPadPagingHandler
     {
         if (EntryAt(_selectedSlot) is null) return;
         _factPick++;
-        _panel.InvalidateSurface();
+        RepaintGrid();
     }
 
-    private void Touch(object? sender, SKTouchEventArgs args)
+    private void TapAt(SKPoint at)
     {
-        if (args.ActionType == SKTouchAction.Pressed) { args.Handled = true; return; }
-        if (args.ActionType != SKTouchAction.Released) return;
-        args.Handled = true;
-
-        var slot = BoxGridRenderer.StorageSlotFromTouch(_canvas.CanvasSize, args.Location);
-        if (slot < 0) return;
-        // A tap in the box takes the cursor back down from the section tabs; it selects, never acts.
-        var fromSections = _onSections;
-        LeaveSections();
-
-        var wasSelected = _selectedSlot == slot && !fromSections;
+        if (_chip.HitAt(at) is { } hit && Tap(hit)) return;
+        // A tap beside an open menu closes it.
+        if (_menu is { } open) { open.Close(); return; }
+        if (_chip.Page is not { } page || page.SlotAt(page.ToArt(at)) is not (>= 0 and var slot)) return;
+        // A tap in the box brings the cursor back to it; it selects, never acts.
+        var elsewhere = _zone != BankZone.Box;
+        _zone = BankZone.Box;
+        var wasSelected = _selectedSlot == slot && !elsewhere;
         _selectedSlot = slot;
         UpdatePreview();
         UpdateStatus();
-
-        if (_carryId is not null) { _ = ConfirmAsync(); return; }
-        if (EntryAt(slot) is null) { _ = OpenEmptySlotMenuAsync(); return; }
-        if (wasSelected) _ = ConfirmAsync(); // second tap grabs
         RepaintGrid();
+        if (_selecting)
+        {
+            if (EntryAt(slot) is not null) ToggleCursorMark();
+            return;
+        }
+        if (_hand.Count > 0 || wasSelected || EntryAt(slot) is null && _marked.Count == 0) ConfirmAsync().Observe("bank", ReportError); // the second tap grabs
+    }
+
+    /// <summary>A tap on one of the page's own places; false when it means nothing now.</summary>
+    private bool Tap(ChipHit hit)
+    {
+        if (hit.Kind == "menu")
+        {
+            if (_menu is not { } menu) return false;
+            menu.Point(hit.Index / 100, hit.Index % 100);
+            menu.Close(menu.Current);
+            return true;
+        }
+        if (hit.Kind.StartsWith("key:", StringComparison.Ordinal))
+        {
+            PadButton? button = hit.Kind[4..] switch
+            {
+                "LR" when hit.Index < 0 => PadButton.L, "◀▶" when hit.Index < 0 => PadButton.Left,
+                "A" => PadButton.A, "B" => PadButton.B, "X" => PadButton.X, "Y" => PadButton.Y, "L" => PadButton.L, "R" or "LR" => PadButton.R,
+                "+" => PadButton.Start, "-" or "−" => PadButton.Select, "R3" => PadButton.R3, "◀▶" => PadButton.Right, _ => null,
+            };
+            if (button is not { } pressed) return false;
+            OnPadButton(pressed);
+            // A held A sweeps while selecting: a finger's A is let go at once.
+            OnPadReleased(pressed);
+            return true;
+        }
+        if (_menu is not null) return false;
+        switch (hit.Kind)
+        {
+            case "tooth": ChangeTo(hit.Index); return true;
+            case "title": OpenBoxOverviewAsync().Observe("bank", ReportError); return true;
+            case "cry": PlayPanelCry(); return true;
+        }
+        if (_hand.Count > 0) return false;
+        switch (hit.Kind)
+        {
+            case "section": OpenSection(hit.Index); return true;
+            case "tool": RunTool(hit.Index); return true;
+            case "tab": ShowCardTab(hit.Index); return true;
+            case "tabs": TurnCardTab(); return true;
+            case "shiny": SetPickShiny(!_pickShiny); return true;
+            case "female": SetPickFemale(!_pickFemale); return true;
+            case "tile":
+                // A tap picks the tile; a tap on the picked tile sets it.
+                if (hit.Index == _pickCursor) SetPicked();
+                else { _pickCursor = hit.Index; RepaintGrid(); }
+                return true;
+        }
+        return false;
+    }
+
+    /// <summary>Straight to a box (a tap on its tooth), out of a group's boxes if it is not one of them.</summary>
+    private void ChangeTo(int box)
+    {
+        if (ScopeMembers() is { } members && !members.Contains(box)) _groupScope = null;
+        _boxIndex = Math.Clamp(box, 0, _bank.BoxCount - 1);
+        ChangeBox(0);
     }
 }

@@ -5,8 +5,7 @@ namespace PKForge.App.Views;
 
 /// <summary>
 /// A paint handler runs inside Android's OnDraw: an exception there is not caught by anything
-/// and closes the app (a Gen 1 box read past its 20th slot did exactly that). Guarded, a
-/// failed frame is logged once and drawn blank; the next frame tries again.
+/// and closes the app. Guarded, a failed frame is logged once and drawn blank; the next frame tries again.
 /// </summary>
 public static class PaintGuard
 {

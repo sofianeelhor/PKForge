@@ -18,7 +18,7 @@ public sealed record WonderCardSource(
     private static readonly HashSet<string> Regions = new(StringComparer.OrdinalIgnoreCase)
     { "NA", "EU", "UK", "AU", "US", "JP", "KR", "TW", "HK", "PAL", "SEA", "LATAM" };
     private static readonly HashSet<string> Structural = new(StringComparer.OrdinalIgnoreCase)
-    { "Wondercards", "3DS", "SwSh", "SV", "BDSP", "PLA", "LGPE", "Switch", "hex extracted cards" };
+    { "Wondercards", "3DS", "SwSh", "SV", "ZA", "BDSP", "PLA", "LGPE", "Switch", "hex extracted cards" };
 
     /// <summary>Null for an empty path; never throws on odd names (the name is the whole file).</summary>
     public static WonderCardSource? Parse(string? path)
@@ -210,7 +210,7 @@ public sealed record WonderCardEntry(
 public enum WonderCardKindFilter { All, Pokemon, Items }
 public enum WonderCardReceivedFilter { Any, NotReceived, Received }
 public enum WonderCardSort { Newest, Oldest, CardNumber, DexNumber, Title, Level }
-public enum WonderCardGrouping { Year, Series, Games, Species, None }
+public enum WonderCardGrouping { Year, Series, Games, Species, None, Generation }
 
 /// <summary>Every knob of the album at once; the default browses everything, one card per
 /// event, newest first, grouped by year.</summary>
@@ -225,6 +225,10 @@ public sealed record WonderCardQuery
     public int? Species { get; init; }
     public string? Language { get; init; }
     public string? Series { get; init; }
+    /// <summary>Only Pokémon the player has none of (<see cref="Missing"/>).</summary>
+    public bool MissingOnly { get; init; }
+    /// <summary>The species the open save has no copy of, for <see cref="MissingOnly"/>; set by the caller, never remembered.</summary>
+    public IReadOnlySet<int>? Missing { get; init; }
     /// <summary>Collapse language copies of one event into a single card (preferred language first).</summary>
     public bool OnePerEvent { get; init; } = true;
     public WonderCardSort Sort { get; init; } = WonderCardSort.Newest;
@@ -234,7 +238,7 @@ public sealed record WonderCardQuery
     public int ActiveFilterCount =>
         (Kind != WonderCardKindFilter.All ? 1 : 0) + (ShinyOnly ? 1 : 0) + (CompatibleOnly ? 1 : 0)
         + (Received != WonderCardReceivedFilter.Any ? 1 : 0) + (Year is null ? 0 : 1) + (Species is null ? 0 : 1)
-        + (Language is null ? 0 : 1) + (Series is null ? 0 : 1);
+        + (Language is null ? 0 : 1) + (Series is null ? 0 : 1) + (MissingOnly ? 1 : 0);
 }
 
 /// <summary>
@@ -355,7 +359,11 @@ public static class WonderCardAlbum
     {
         var number = source is { Number.Length: > 0 } && source.Number.Any(char.IsAsciiDigit) ? $"n{source.Number.TrimStart('0')}" : $"c{gift.CardId}";
         var item = gift.Details?.Items.FirstOrDefault()?.ItemId ?? 0;
-        return $"{gift.Generation}|{number}|{gift.Species}|{(int)gift.Kind}|{item}|{source?.Region}";
+        // Gen 7 and 8 have games of several formats, whose card numbers start over.
+        var format = gift.Generation >= 7 ? gift.Details?.Format : null;
+        // A Z-A card is one for every language: the same number in another pattern is another gift.
+        var pattern = format == "WA9" && gift.Details?.Form is > 0 and var form ? $"|{form}" : "";
+        return $"{gift.Generation}{format}|{number}|{gift.Species}|{(int)gift.Kind}|{item}|{source?.Region}{pattern}";
     }
 
     /// <summary>Collapses language copies: one entry per event, the save's language first,
@@ -373,6 +381,30 @@ public static class WonderCardAlbum
             result.Add(best with { Variants = ordered, Received = copies.Any(c => c.Received) });
         }
         return result;
+    }
+
+    /// <summary>
+    /// The gift given out on this day, years ago, or on the nearest day before it that has one. Of several,
+    /// a Pokémon before items, a shiny one first, then the oldest; null when no card has a date.
+    /// </summary>
+    public static (WonderCardEntry Entry, int Years, int DaysAgo)? OfTheDay(IReadOnlyList<WonderCardEntry> entries, DateOnly today)
+    {
+        (WonderCardEntry Entry, int Years, int DaysAgo)? best = null;
+        foreach (var e in entries)
+        {
+            if (e.Date is not { } given || given >= today) continue;
+            // Its last anniversary; the 29th of February falls on the 28th in other years.
+            var last = given.AddYears(today.Year - given.Year);
+            if (last > today) last = given.AddYears(today.Year - given.Year - 1);
+            var years = last.Year - given.Year;
+            if (years < 1) continue;
+            var candidate = (Entry: e, Years: years, DaysAgo: today.DayNumber - last.DayNumber);
+            if (best is null || Rank(candidate).CompareTo(Rank(best.Value)) < 0) best = candidate;
+        }
+        return best;
+
+        static (int, int, int, int, int) Rank((WonderCardEntry Entry, int Years, int DaysAgo) c) =>
+            (c.DaysAgo, c.Entry.Gift.Kind == EventGiftKind.Item ? 1 : 0, c.Entry.Gift.Shiny ? 0 : 1, -c.Years, c.Entry.Gift.CardId);
     }
 
     /// <summary>The album's opening query for these cards: grouped by year when most cards
@@ -411,6 +443,7 @@ public static class WonderCardAlbum
         if (q.Received == WonderCardReceivedFilter.Received && !e.Received) return false;
         if (q.Received == WonderCardReceivedFilter.NotReceived && e.Received) return false;
         if (q.Year is { } year && e.Year != year) return false;
+        if (q.MissingOnly && !(e.Gift.Kind == EventGiftKind.Pokemon && q.Missing is { } missing && missing.Contains(e.Gift.Species))) return false;
         if (q.Species is { } species && e.Gift.Species != species) return false;
         if (q.Series is { } series && !string.Equals(e.Series, series, StringComparison.OrdinalIgnoreCase)) return false;
         if (q.Language is { } language && !(e.Variants.Count > 0 ? e.Variants : [e]).Any(v => v.LanguageTag == language)) return false;
@@ -427,7 +460,7 @@ public static class WonderCardAlbum
             e.Title, e.OriginalTitle, e.SpeciesName, e.Series, e.Source?.Name, e.Source?.Games, e.Source?.Region,
             e.LanguageTag, e.Year?.ToString(CultureInfo.InvariantCulture), $"#{e.Gift.CardId}", e.Gift.CardId.ToString(CultureInfo.InvariantCulture),
             $"lv{e.Gift.Level}", e.Gift.Shiny ? "shiny" : null, e.Gift.Kind == EventGiftKind.Item ? "item" : null,
-            d?.OriginalTrainer, d?.TrainerId, d?.HeldItemName, d?.BallName, d?.MetLocation,
+            d?.Opens, d?.OriginalTrainer, d?.TrainerId, d?.HeldItemName, d?.BallName, d?.MetLocation,
         };
         if (d is not null)
         {
@@ -460,6 +493,7 @@ public static class WonderCardAlbum
             WonderCardGrouping.Series => items.OrderBy(e => seriesKey(e) == OtherEvents ? 1 : 0).ThenBy(seriesKey, StringComparer.OrdinalIgnoreCase),
             WonderCardGrouping.Games => items.OrderBy(e => e.Source?.Games is { Length: > 0 } ? 0 : 1).ThenBy(e => e.Source?.Games ?? "", StringComparer.OrdinalIgnoreCase),
             WonderCardGrouping.Species => items.OrderBy(e => e.Gift.Kind == EventGiftKind.Item ? int.MaxValue : e.Gift.Species),
+            WonderCardGrouping.Generation => items.OrderBy(e => e.Gift.Generation),
             _ => items.OrderBy(_ => 0),
         };
         ordered = sort switch
@@ -502,6 +536,7 @@ public static class WonderCardAlbum
         WonderCardGrouping.Series => e.Series,
         WonderCardGrouping.Games => e.Source?.Games is { Length: > 0 } games ? games : "Other",
         WonderCardGrouping.Species => e.Gift.Kind == EventGiftKind.Item ? "Items" : e.SpeciesName,
+        WonderCardGrouping.Generation => $"Gen {e.Gift.Generation}",
         _ => "",
     };
 }

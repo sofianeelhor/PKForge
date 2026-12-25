@@ -4,30 +4,6 @@ using PKForge.Engine;
 
 namespace PKForge.App.Services;
 
-/// <summary>One cartridge on the autopilot's route map.</summary>
-/// <param name="Out">Pokémon the plan takes out of it.</param>
-/// <param name="In">Pokémon the plan puts in (the destination).</param>
-/// <param name="Excluded">Left out of the plan (Hardcore, ROM hack, read-only...).</param>
-/// <param name="ArtLabel">The label its bundled cartridge art is looked up by (null: the cartridge mark).</param>
-public sealed record RouteCart(string Id, string Label, int Generation, string? ColorKey, int Out, int In, bool Excluded, bool IsBank, string? ArtLabel = null);
-
-/// <summary>One Pokémon travelling on the map right now.</summary>
-public sealed record RouteTraveler(int Species, int Form, bool Shiny, string FromId, string ToId, bool Evolving);
-
-/// <summary>
-/// The lower screen's payload while the autopilot owns it: the cartridges, the destination,
-/// and the latest traveler (a new <paramref name="Sequence"/> launches it).
-/// </summary>
-public sealed record LivingDexRoute(
-    IReadOnlyList<RouteCart> Carts,
-    string DestinationId,
-    string Caption,
-    string Progress,
-    IReadOnlyList<RouteTraveler> Travelers,
-    long Sequence,
-    bool Running,
-    bool Done);
-
 /// <summary>What the autopilot read from the shelf: planner input plus the files behind it.</summary>
 public sealed record LivingDexShelf(
     LivingDexCatalog Catalog,
@@ -35,8 +11,6 @@ public sealed record LivingDexShelf(
     IReadOnlyDictionary<string, DetectedSave> Saves,
     IReadOnlyDictionary<string, string?> ColorKeys)
 {
-    /// <summary>The label a source's bundled game art is looked up by (the Bank and unnamed hacks have none).</summary>
-    public string? ArtLabel(string id) => Saves.GetValueOrDefault(id)?.ArtLabel;
 }
 
 /// <summary>
@@ -61,7 +35,7 @@ public static class LivingDexAutopilot
 
     public static async Task<LivingDexShelf> ReadShelfAsync(IProgress<string>? progress, CancellationToken cancellationToken)
     {
-        var services = IPlatformApplication.Current?.Services ?? throw new InvalidOperationException("No services.");
+        var services = IPlatformApplication.Current?.Services ?? throw new InvalidOperationException(ErrorText.Unexpected);
         var picker = services.GetRequiredService<SavePickerViewModel>();
         var access = services.GetRequiredService<ISaveFileAccess>();
         var engine = services.GetRequiredService<ISaveEngine>();
@@ -114,7 +88,7 @@ public static class LivingDexAutopilot
                 catch (OperationCanceledException) { throw; }
                 catch (Exception error)
                 {
-                    sources.Add(Excluded(save, label, LivingDexExclusion.Unreadable, $"Could not be read. {Domain.ErrorText.Plain(error)}"));
+                    sources.Add(Excluded(save, label, LivingDexExclusion.Unreadable, $"PKForge couldn't read it. {Domain.ErrorText.Plain(error)}"));
                 }
             }
             if (bank is not null) sources.Add(LivingDexSources.FromBank(bank));
@@ -157,18 +131,12 @@ public static class LivingDexAutopilot
         return (LivingDexExclusion.None, null);
     }
 
-    /// <summary>No API tells whether an emulator holds the file; a fresh write is the tell.</summary>
-    private static string? Caution(DetectedSave save)
-    {
-        if (save.RequiresExtraCare) return $"{save.Emulator} console storage: close the emulator before applying.";
-        if (save.LastModified is { } modified && DateTimeOffset.UtcNow - modified < TimeSpan.FromMinutes(10))
-            return $"Saved {Math.Max(1, (int)(DateTimeOffset.UtcNow - modified).TotalMinutes)} min ago: close the game in the emulator first.";
-        return null;
-    }
+    private static string? Caution(DetectedSave save) =>
+        SaveCautions.Of(save, ViewModels.SaveDescriptions.EmulatorName(save.Emulator), DateTimeOffset.UtcNow) is { } caution ? caution + "." : null;
 
     public static LivingDexExecutor CreateExecutor()
     {
-        var services = IPlatformApplication.Current?.Services ?? throw new InvalidOperationException("No services.");
+        var services = IPlatformApplication.Current?.Services ?? throw new InvalidOperationException(ErrorText.Unexpected);
         return new LivingDexExecutor(
             services.GetRequiredService<ISaveEngine>(),
             services.GetRequiredService<ISafeSaveWriter>(),
@@ -177,18 +145,5 @@ public static class LivingDexAutopilot
             services.GetRequiredService<IEvolutionService>(),
             services.GetService<ILegalityService>(),
             services.GetService<ISaveSessionService>());
-    }
-
-    /// <summary>The map's cartridges for a plan: destination, every source it takes from, then the rest.</summary>
-    public static IReadOnlyList<RouteCart> Carts(LivingDexPlan plan, LivingDexShelf shelf)
-    {
-        var outgoing = plan.OutgoingBySource;
-        var incoming = plan.Steps.Count(s => s.Fills);
-        return [.. plan.Sources
-            .Select(s => new RouteCart(s.Id, s.Label, s.Generation, shelf.ColorKeys.GetValueOrDefault(s.Id),
-                outgoing.GetValueOrDefault(s.Id), s.Id == plan.Options.DestinationId ? incoming : 0, s.IsExcluded,
-                s.Kind == LivingDexSourceKind.Bank, shelf.Saves.GetValueOrDefault(s.Id)?.ArtLabel))
-            .OrderBy(c => c.Id == plan.Options.DestinationId ? 0 : c.Out > 0 ? 1 : c.Excluded ? 3 : 2)
-            .ThenByDescending(c => c.Out)];
     }
 }

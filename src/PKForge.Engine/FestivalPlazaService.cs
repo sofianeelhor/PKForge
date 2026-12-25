@@ -35,9 +35,6 @@ public static class FestivalPlazaService
 
     /// <summary>Phrases 0-105 plus 106, the "Rank 100" phrase.</summary>
     public const int PhraseCount = 107;
-
-    public const int RewardNone = 0;
-    public const int RewardReady = 1;
     public const int RewardReceived = 2;
 
     /// <summary>SAV_FestivalPlaza res2: prize indices 0-9, then 10 for the current rank's prize.</summary>
@@ -204,7 +201,7 @@ public static class FestivalPlazaService
         var known = type < TypeCount(save);
         var kind = known ? TypeTable[type].Kind : -1;
         var palette = PaletteOf(save, kind);
-        var colorName = facility.Color < palette.Length ? ((FestivalPlazaFacilityColor)palette[facility.Color]).ToString() : $"Colour {facility.Color}";
+        var colorName = facility.Color < palette.Length ? ((FestivalPlazaFacilityColor)palette[facility.Color]).ToString() : $"Color {facility.Color}";
         return new FestivalFacility(index, type, known ? TypeTable[type].Label : $"Unknown ({type})",
             kind, kind >= 0 ? KindNames[kind] : "Unknown", known ? TypeTable[type].Level : 0,
             facility.Color, colorName, palette.Length, facility.IsIntroduced);

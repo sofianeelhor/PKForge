@@ -75,13 +75,10 @@ internal sealed class FireRedHackEngineSession : ISaveEngineSession
     public IReadOnlyList<string> GameNames => [GameName];
     /// <summary>Species pickers stay in the national range both hacks share with FireRed.</summary>
     public int MaxSpeciesId => 386;
-    public int BoxCount => FireRedHackFormat.Boxes;
-    public int BoxSlotCount => FireRedHackFormat.SlotsPerBox;
     public bool SupportsBoxTools => false;
     public bool SupportsLegalityAnalysis => false;
     public bool StoresAnyAbility => false;
     public bool StoresMove(int move) => move == 0 || Tables.MoveFromNational(move) != 0;
-    public bool SupportsRTCRepair => false;
     public bool SupportsLegalFashionUnlock => false;
     public bool SupportsStylePoints => false;
     public bool SupportsCompassSettings => false;
@@ -112,7 +109,7 @@ internal sealed class FireRedHackEngineSession : ISaveEngineSession
     {
         var mon = Read(box, slot) ?? throw new InvalidOperationException("Cannot edit an empty slot.");
         if (!mon.LooksValid)
-            throw new InvalidOperationException($"This slot holds a record {GameName} cannot read back, so PKForge leaves it untouched.");
+            throw new InvalidOperationException("PKForge can't read this Pokémon, so it stays as it is.");
         return mon;
     }
 
@@ -226,11 +223,11 @@ internal sealed class FireRedHackEngineSession : ISaveEngineSession
 
         // Validate everything first: a refused edit changes nothing.
         if (edit.Species is { } species && species != shown.Species)
-            throw new InvalidOperationException($"Changing a Pokémon's species is not available for {GameName}: its species data lives in the ROM.");
+            throw new InvalidOperationException($"PKForge can't change a Pokémon's species in {GameName} yet.");
         if (edit.Ability is { } ability && ability != shown.Ability)
-            throw new InvalidOperationException($"Abilities are not editable for {GameName}: which ability a slot means lives in the ROM.");
+            throw new InvalidOperationException($"PKForge can't change abilities in {GameName} yet.");
         if (edit.HeldItem is { } item && item != mon.HeldItem && !Tables.IsKnownItem(item))
-            throw new InvalidOperationException($"Item {item} is not an item {GameName} is proven to have.");
+            throw new InvalidOperationException($"PKForge doesn't know if {GameName} has this item, so it can't be held.");
         if (edit.Ball is { } ball && ball != mon.Ball && ball is < 1 or > 12)
             throw new InvalidOperationException($"Ball {ball} is not one of FireRed's balls.");
         if (edit.Nickname is { Length: > 10 })
@@ -241,13 +238,13 @@ internal sealed class FireRedHackEngineSession : ISaveEngineSession
         int[] shownMoves = [shown.Move1, shown.Move2, shown.Move3, shown.Move4];
         for (var i = 0; i < 4; i++)
             if (wantedMoves[i] is { } move && move != shownMoves[i] && !StoresMove(move))
-                throw new InvalidOperationException($"Move {move} is not a move {GameName} is proven to have.");
+                throw new InvalidOperationException($"PKForge doesn't know if {GameName} has this move, so it can't be taught.");
         // The editor echoes every field it was shown: only a different level is a change.
         var levelChange = edit.Level is { } level && level != shown.Level;
         if (levelChange && edit.Level is < 1 or > 100)
             throw new InvalidOperationException("A level is 1-100.");
         if (levelChange && FireRedHackTables.Growth(mon.Species) is null)
-            throw new InvalidOperationException($"{shown.SpeciesName}'s growth rate in {GameName} is only in the ROM, so its level cannot be set.");
+            throw new InvalidOperationException($"PKForge can't change {shown.SpeciesName}'s level in {GameName} yet.");
         var ivChange = edit.IVs is { Count: 6 } ivs && !ivs.SequenceEqual(shown.IVs);
         var evChange = edit.EVs is { Count: 6 } evs && !evs.SequenceEqual(shown.EVs);
         var natureChange = edit.Nature is { } nature && nature != mon.Nature;
@@ -255,11 +252,11 @@ internal sealed class FireRedHackEngineSession : ISaveEngineSession
             throw new InvalidOperationException("A nature is 0-24.");
         if (mon.Party && (levelChange || ivChange || evChange || natureChange) && !StatsProven(mon))
             throw new InvalidOperationException(
-                $"This party Pokémon's stats do not follow FireRed's base stats, and {GameName}'s own are only in the ROM. " +
+                $"PKForge can't work out this Pokémon's stats in {GameName}. " +
                 "Put it in a box to change its level, IVs, EVs or nature: the game recomputes its stats when you withdraw it.");
         var genderChange = edit.Gender is 0 or 1 && edit.Gender != shown.Gender;
         if (genderChange && shown.Gender == 2)
-            throw new InvalidOperationException($"{shown.SpeciesName}'s gender ratio in {GameName} is only in the ROM.");
+            throw new InvalidOperationException($"PKForge can't change {shown.SpeciesName}'s gender in {GameName} yet.");
 
         if (edit.Nickname is { Length: > 0 } nickname && nickname != mon.Nickname)
             mon.Nickname = nickname;
@@ -325,7 +322,7 @@ internal sealed class FireRedHackEngineSession : ISaveEngineSession
     private void RerollPid(FireRedHackMon mon, int nature, bool shiny, int? gender)
     {
         var personal = FireRedHackTables.RetailPersonal(mon.Species);
-        if (SpeciesConverter.GetNational3((ushort)mon.Species) == (int)PKHeX.Core.Species.Unown && FireRedHackTables.IsRetailSpecies(mon.Species))
+        if (IsRetailUnown(mon))
             throw new InvalidOperationException("Unown's letter comes from its PID, so PKForge does not reroll it.");
         var random = new Random(unchecked((int)mon.Pid));
         var lowByte = mon.Pid & 0xFF;
@@ -393,7 +390,7 @@ internal sealed class FireRedHackEngineSession : ISaveEngineSession
 
         var occupant = Read(toBox, toSlot);
         if (occupant is not null && !occupant.LooksValid)
-            throw new InvalidOperationException($"The destination holds a record {GameName} cannot read back, so PKForge leaves it untouched.");
+            throw new InvalidOperationException("PKForge can't read the Pokémon in that slot, so it stays as it is.");
         if (fromBox == -1)
         {
             // Party into a box: the box keeps the first 80 bytes, as the game deposits it.
@@ -443,8 +440,8 @@ internal sealed class FireRedHackEngineSession : ISaveEngineSession
     public SlotExport ExportSlot(int box, int slot)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        if (Read(box, slot) is not { LooksValid: true } mon)
-            throw new InvalidOperationException("That slot is empty.");
+        var mon = Read(box, slot) ?? throw new InvalidOperationException("That slot is empty.");
+        if (!mon.LooksValid) throw new InvalidOperationException("PKForge can't read this Pokémon, so it stays where it is.");
         var format = FireRedHackEntity.Of(Game).Format;
         return new SlotExport(mon.Record[..FireRedHackFormat.BoxRecordSize], $"{Tables.SpeciesName(mon.Species)}.{format.ToLowerInvariant()}", format);
     }
@@ -572,7 +569,7 @@ internal sealed class FireRedHackEngineSession : ISaveEngineSession
     public void SetTrainerStats(TrainerStatsEdit edit) => throw NotYet("Trainer statistics");
 
     public GenerationOutcome MakeMine(int box, int slot, TrainerProfile? profile = null) =>
-        new(false, $"Re-assigning the original trainer is not available for {GameName} yet: edit the trainer name instead.");
+        new(false, $"PKForge can't do this in {GameName} yet. You can change the trainer's name instead.");
 
     public string GetBoxName(int box)
     {
@@ -601,6 +598,25 @@ internal sealed class FireRedHackEngineSession : ISaveEngineSession
 
     public TrainingCaps GetTrainingCaps() => new(31, 255);
 
+    /// <summary>A party record is changed only when its stats are FireRed's own; growth rates the ROM alone has hold the level, and an Unown's letter its nature.</summary>
+    public TuneLimits GetTuneLimits(int box, int slot)
+    {
+        var limits = TuneLimits.For(Generation, GetTrainingCaps());
+        if (Read(box, slot) is not { LooksValid: true } mon) return limits.Locked(TuneLimits.NotHere);
+        if (mon.Party && !StatsProven(mon)) limits = limits.Locked(TuneLimits.OnlyInABox);
+        if (FireRedHackTables.Growth(mon.Species) is null) limits = limits with { LevelWhy = TuneLimits.NotHere };
+        return IsRetailUnown(mon) ? limits with { NatureWhy = TuneLimits.NotHere } : limits;
+    }
+
+    /// <summary>Known from the hack's proven table, or proven by the stats a party record holds.</summary>
+    public BaseStats GetBaseStatsAt(int box, int slot) =>
+        Read(box, slot) is { LooksValid: true } mon
+        && (Tables.ProvenStats(mon.Species) ?? (mon.Party && StatsProven(mon) ? FireRedHackTables.RetailPersonal(mon.Species) : null)) is { } p
+            ? new BaseStats(p.HP, p.ATK, p.DEF, p.SPA, p.SPD, p.SPE) : BaseStats.None;
+
+    private static bool IsRetailUnown(FireRedHackMon mon) =>
+        SpeciesConverter.GetNational3((ushort)mon.Species) == (int)PKHeX.Core.Species.Unown && FireRedHackTables.IsRetailSpecies(mon.Species);
+
     public RngInfo GetRngInfo(int box, int slot)
     {
         var mon = Read(box, slot);
@@ -625,7 +641,6 @@ internal sealed class FireRedHackEngineSession : ISaveEngineSession
     public void SetDexEntry(int species, bool seen, bool caught) { }
     public bool IsDexSpecies(int species) => false;
     public DexProgress GetDexProgress() => new(0, 0, 0);
-    public void CompleteDex() => throw NotYet("The Pokédex");
     public IReadOnlyList<NuzlockeCatch> GetNuzlockeReport() => [];
 
     // ── Showdown ──
@@ -704,7 +719,6 @@ internal sealed class FireRedHackEngineSession : ISaveEngineSession
     public void SetStylePoints(int value) { }
     public MysteryGiftInbox GetMysteryGiftInbox() => new(false, []);
     public TrainerRecordsInfo GetTrainerRecords() => new(false, []);
-    public void RepairRTC() { }
     public MetInfo GetMetInfo(int box, int slot) => throw NotYet("Met/origin editing");
     public void ApplyMetEdit(int box, int slot, MetEdit edit) => throw NotYet("Met/origin editing");
     public IReadOnlyList<NamedChoice> GetLocationChoices(int box, int slot, bool egg) => [];
@@ -719,10 +733,10 @@ internal sealed class FireRedHackEngineSession : ISaveEngineSession
     public PokerusInfo GetPokerus(int box, int slot) => new(false, PokerusStatus.Susceptible, 0, 0);
     public void SetPokerus(int box, int slot, PokerusStatus status) { }
     public IReadOnlyList<RibbonEntry> GetRibbons(int box, int slot) => [];
+    public bool KeepsRibbons => false;
     public void SetRibbon(int box, int slot, string id, int value) { }
     public AffixedRibbonInfo GetAffixedRibbon(int box, int slot) => new(false, -1, string.Empty, []);
     public void SetAffixedRibbon(int box, int slot, int ribbonIndex) { }
-    public IReadOnlyDictionary<string, int> GetObtainableRibbonMaxima(int box, int slot) => new Dictionary<string, int>();
     public int AwardAllObtainableRibbons(int box, int slot) => 0;
     public IReadOnlyList<CompassSetting> GetCompassSettings() => [];
     public bool SetCompassSetting(string id, int choiceIndex) => false;
@@ -732,5 +746,5 @@ internal sealed class FireRedHackEngineSession : ISaveEngineSession
 
     public void Dispose() => _disposed = true;
 
-    private NotSupportedException NotYet(string what) => new($"{what} is not available for Pokémon {GameName} yet.");
+    private NotSupportedException NotYet(string what) => HackRefusal.NotYet($"{what} is not available for Pokémon {GameName} yet.");
 }

@@ -309,6 +309,22 @@ public sealed class NationalDexTests
     }
 
     [Fact]
+    public void Two_files_of_one_game_under_two_names_are_written_once()
+    {
+        var root = Directory.CreateTempSubdirectory("natdex-").FullName;
+        try
+        {
+            var store = new NationalDexStore(root);
+            (NationalDexSource, SaveDexDigest)[] shelf = [(Red, Dex([], [1])), (Red with { Label = "Red, a copy" }, Dex([], [4]))];
+
+            Assert.True(store.MergeMany(shelf, Day1));
+            Assert.False(store.MergeMany(shelf, Day1));
+            Assert.Equal("Red, a copy", Assert.Single(store.Read().Games).Label);
+        }
+        finally { Directory.Delete(root, recursive: true); }
+    }
+
+    [Fact]
     public void Store_sets_a_damaged_file_aside_instead_of_refusing_every_merge()
     {
         var root = Directory.CreateTempSubdirectory("natdex-").FullName;

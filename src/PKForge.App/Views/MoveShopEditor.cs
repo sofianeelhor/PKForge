@@ -26,7 +26,7 @@ public static class MoveShopEditor
             var purchased = info.Entries.Count(entry => entry.Purchased);
             var mastered = info.Entries.Count(entry => entry.Mastered);
             var options = info.Entries.Select(entry => new PickItem(entry.Index,
-                $"{Name(entry.Move)} · {(entry.Purchased ? "PURCHASED" : "NOT PURCHASED")} · {(entry.Mastered ? "MASTERED" : "NOT MASTERED")}"))
+                $"{Name(entry.Move)} · {(entry.Purchased ? "Purchased" : "Not purchased")} · {(entry.Mastered ? "Mastered" : "Not mastered")}"))
                 .ToArray();
             var choice = await PickerMenu.ShowAsync(host, $"Move shop · {purchased} P · {mastered} M", options);
             if (choice is null)

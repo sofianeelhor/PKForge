@@ -63,6 +63,20 @@ public sealed class ItemLoreTests
         Assert.Null(lore.HeldBy);
     }
 
+    [Theory]
+    [InlineData("tm41", null)] // Torment, Helping Hand…: it depends on the game
+    [InlineData("hm01", null)]
+    [InlineData("antidote", "Cures poison.")]
+    public void A_missing_text_is_passed_over_and_a_machine_has_none(string item, string? about)
+    {
+        var json = $$"""
+        { "name": "{{item}}", "flavor_text_entries": [
+          { "language": { "name": "en" }, "version_group": { "name": "emerald" }, "text": "Cures poison." },
+          { "language": { "name": "en" }, "version_group": { "name": "scarlet-violet" }, "text": "N/A" }] }
+        """;
+        Assert.Equal(about, ItemLores.Parse(json)!.About);
+    }
+
     [Fact]
     public void Old_capitals_are_written_as_today() =>
         Assert.Equal("Catches a wild Pokémon in a Poké Ball.", ItemLores.Tidy("Catches a wild\nPOKéMON in a\nPOKé BALL."));

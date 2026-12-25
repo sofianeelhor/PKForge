@@ -47,7 +47,7 @@ public sealed class AppUpdateService
         var version = root.TryGetProperty("tag_name", out var tag) ? tag.GetString() : null;
         var releaseUrl = root.TryGetProperty("html_url", out var html) ? html.GetString() : null;
         if (string.IsNullOrWhiteSpace(version) || string.IsNullOrWhiteSpace(releaseUrl))
-            throw new InvalidDataException("The latest release did not include a version.");
+            throw NotDownloaded("The latest release has no version.");
 
         var asset = root.TryGetProperty("assets", out var assets)
             ? assets.EnumerateArray()
@@ -55,11 +55,11 @@ public sealed class AppUpdateService
                 .FirstOrDefault()
             : default;
         if (asset.ValueKind == JsonValueKind.Undefined)
-            throw new InvalidDataException("The latest release did not include an APK.");
+            throw NotDownloaded("The latest release has no APK.");
 
         var downloadUrl = asset.GetProperty("browser_download_url").GetString();
         if (string.IsNullOrWhiteSpace(downloadUrl))
-            throw new InvalidDataException("The release APK had no download URL.");
+            throw NotDownloaded("The release APK has no download URL.");
         var size = asset.TryGetProperty("size", out var sizeElement) && sizeElement.TryGetInt64(out var bytes) ? bytes : 0;
         var update = new AvailableAppUpdate(version, releaseUrl, downloadUrl, size);
         return new AppUpdateCheck(
@@ -68,6 +68,13 @@ public sealed class AppUpdateService
             AppUpdateRules.IsNewerVersion(AppInfo.Current.VersionString, update.Version)
                 ? $"Version {update.Version} is available."
                 : $"PKForge {AppInfo.Current.VersionString} is up to date.");
+    }
+
+    /// <summary>What went wrong goes to the log; the player reads what to do.</summary>
+    private static InvalidDataException NotDownloaded(string why)
+    {
+        AppLog.Warn("update", why);
+        return new("The update couldn't be downloaded. Try again later.");
     }
 
     public bool ShouldPromptAutomatically(AvailableAppUpdate update) =>
@@ -116,9 +123,9 @@ public sealed class AppUpdateService
             }
 
             if (received < 1024 * 1024)
-                throw new InvalidDataException("The downloaded update was not a complete APK.");
+                throw NotDownloaded($"The downloaded update is not a complete APK: {received} bytes.");
             if (total > 0 && received != total)
-                throw new InvalidDataException($"The update stopped at {received} of {total} bytes.");
+                throw NotDownloaded($"The update stopped at {received} of {total} bytes.");
         }
 
         File.Move(temporary, destination, overwrite: true);
@@ -136,15 +143,25 @@ public sealed class AppUpdateService
         Android.OS.Build.VERSION.SdkInt < Android.OS.BuildVersionCodes.O
         || (Platform.CurrentActivity?.PackageManager ?? Platform.AppContext.PackageManager)?.CanRequestPackageInstalls() == true;
 
-    public static void OpenInstallPermissionSettings()
+    /// <summary>False when this device has no such settings screen.</summary>
+    public static bool OpenInstallPermissionSettings()
     {
         var context = Platform.CurrentActivity ?? Platform.AppContext;
-        if (Android.OS.Build.VERSION.SdkInt < Android.OS.BuildVersionCodes.O) return;
+        if (Android.OS.Build.VERSION.SdkInt < Android.OS.BuildVersionCodes.O) return true;
         var package = Android.Net.Uri.FromParts("package", context.PackageName, null);
         var intent = new Android.Content.Intent(Android.Provider.Settings.ActionManageUnknownAppSources, package);
         if (context != Platform.CurrentActivity)
             intent.AddFlags(Android.Content.ActivityFlags.NewTask);
-        context.StartActivity(intent);
+        try
+        {
+            context.StartActivity(intent);
+            return true;
+        }
+        catch (Java.Lang.Exception error)
+        {
+            AppLog.Warn("update", $"The install permission settings did not open: {error.Message}");
+            return false;
+        }
     }
 
     /// <summary>
@@ -165,7 +182,7 @@ public sealed class AppUpdateService
             parameters.SetRequireUserAction((int)(askUser
                 ? Android.Content.PM.PackageInstallUserAction.Required
                 : Android.Content.PM.PackageInstallUserAction.NotRequired));
-        Android.Util.Log.Info("PKForgeUpdate", $"Creating install session for {context.PackageName}, APK {apkPath}");
+        AppLog.Info("update", $"Creating install session for {context.PackageName}");
         var sessionId = installer.CreateSession(parameters);
         using var session = installer.OpenSession(sessionId);
         using (var input = File.OpenRead(apkPath))
@@ -193,7 +210,7 @@ public sealed class AppUpdateService
             flags);
         var sender = pending?.IntentSender ?? throw new InvalidOperationException("Android did not create the update callback.");
         session.Commit(sender);
-        Android.Util.Log.Info("PKForgeUpdate", $"Committed install session {sessionId} (prompt: {askUser})");
+        AppLog.Info("update", $"Committed install session {sessionId} (prompt: {askUser})");
     }
 
     private static bool IsXiaomi() =>
@@ -241,10 +258,15 @@ public sealed class UpdateInstallReceiver : Android.Content.BroadcastReceiver
         {
             // A receiver has no activity task of its own: without NewTask, StartActivity throws.
             userAction.AddFlags(Android.Content.ActivityFlags.NewTask);
-            context.StartActivity(userAction);
+            try { context.StartActivity(userAction); }
+            catch (Java.Lang.Exception error)
+            {
+                AppLog.Warn("update", $"Android's install prompt did not open: {error.Message}");
+                MainThread.BeginInvokeOnMainThread(() => Failed?.Invoke("Android could not show its install prompt"));
+            }
             return;
         }
-        Android.Util.Log.Info("PKForgeUpdate", status == (int)Android.Content.PM.PackageInstallStatus.Success
+        AppLog.Info("update", status == (int)Android.Content.PM.PackageInstallStatus.Success
             ? "Update install confirmed."
             : $"Update install status {status}: {message}");
         if (status == (int)Android.Content.PM.PackageInstallStatus.Success) return;
@@ -266,7 +288,8 @@ public sealed class UpdateInstallReceiver : Android.Content.BroadcastReceiver
             }
             catch (Exception error) when (error is Java.Lang.Exception or IOException or InvalidOperationException)
             {
-                message = error.Message;
+                AppLog.Warn("update", $"Android's install prompt did not start: {error.Message}");
+                message = Domain.ErrorText.Plain(error);
             }
             Failed?.Invoke(message ?? $"Android stopped the installation (status {status}).");
         });

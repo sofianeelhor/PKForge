@@ -5,33 +5,37 @@ namespace PKForge.Domain.Tests;
 
 public sealed class SpritePackTests
 {
-    [Fact]
-    public void EveryEntryIsUniqueAndPassesTheArchiveNameCheck()
-    {
-        var entries = SpritePack.Entries(["Master Ball", "Poké Doll", "Master Ball", "???", ""]);
-        Assert.Equal(entries.Count, entries.Select(e => e.CachePath).Distinct().Count());
-        Assert.All(entries, e => Assert.True(SpritePack.IsSafeEntryName(e.CachePath), e.CachePath));
-        Assert.All(entries, e => Assert.StartsWith(SpritePack.RemoteRoot, e.Url, StringComparison.Ordinal));
-        Assert.Contains(entries, e => e.CachePath == "items/master-ball.png");
-        Assert.Contains(entries, e => e.CachePath == "items/poke-doll.png");
-        Assert.Contains(entries, e => e.CachePath.StartsWith("home/", StringComparison.Ordinal));
-        Assert.Contains(entries, e => e.CachePath.StartsWith("showdown/", StringComparison.Ordinal));
-        Assert.DoesNotContain(entries, e => e.CachePath == "items/.png");
-    }
+    [Theory]
+    [InlineData("Poké Ball", "poke-ball")]
+    [InlineData("King’s Rock", "kings-rock")]
+    [InlineData("King's Rock", "kings-rock")]
+    [InlineData("Upgrade", "up-grade")]
+    [InlineData("Pretty Feather", "pretty-wing")]
+    [InlineData("Pikipek Feather", "pikipek-feather")]
+    [InlineData("Normalium Z", "normalium-z--held")]
+    [InlineData("Ilima’s Normalium Z", "ilimas-normalium-z")]
+    public void ItemSlugIsTheNamePokeApiFilesItUnder(string name, string slug) =>
+        Assert.Equal(slug, SpritePack.ItemSlug(name));
 
     [Theory]
-    [InlineData("home/6-s.png", true)]
-    [InlineData("showdown/10035-f-s.gif", true)]
-    [InlineData("items/poke-ball.png", true)]
-    [InlineData("../home/6.png", false)]
-    [InlineData("home/../../x.png", false)]
-    [InlineData("/home/6.png", false)]
-    [InlineData("home/sub/6.png", false)]
+    [InlineData("poke ba", "Poké Ball")]
+    [InlineData("kings r", "King’s Rock")]
+    [InlineData("upgr", "Upgrade")]
+    public void SearchingAnItemOnlyMindsItsLetters(string typed, string name) =>
+        Assert.Contains(SpritePack.Letters(typed), SpritePack.Letters(name), StringComparison.Ordinal);
+
+    [Theory]
+    [InlineData("bdsp/6-0-s.png", true)]
+    [InlineData("home/6-s.png", false)]
+    [InlineData("../bdsp/6.png", false)]
+    [InlineData("bdsp/../../x.png", false)]
+    [InlineData("/bdsp/6.png", false)]
+    [InlineData("bdsp/sub/6.png", false)]
     [InlineData("other/6.png", false)]
-    [InlineData("home/.hidden.png", false)]
-    [InlineData("home/6.exe", false)]
-    [InlineData("home\\6.png", false)]
-    [InlineData("home/", false)]
+    [InlineData("bdsp/.hidden.png", false)]
+    [InlineData("bdsp/6.exe", false)]
+    [InlineData("bdsp\\6.png", false)]
+    [InlineData("bdsp/", false)]
     [InlineData("", false)]
     public void TheArchiveNameCheckOnlyAcceptsPlainCacheFiles(string name, bool safe) =>
         Assert.Equal(safe, SpritePack.IsSafeEntryName(name));

@@ -6,7 +6,6 @@ using Android.OS;
 using Android.Widget;
 using PKForge.App.Services;
 using PKForge.App.ViewModels;
-using PKForge.App.Views;
 using PKForge.Chrome;
 using PKForge.Domain;
 using PKForge.Engine;
@@ -32,7 +31,7 @@ public sealed class WidgetPicture(IReadOnlyList<SKBitmap> frames, int intervalMs
 public sealed record LastSave(string DocumentId, string Name);
 
 /// <summary>
-/// The three new home-screen widgets' files, in the app's own folder (never in a save): the
+/// The home-screen widgets' files, in the app's own folder (never in a save): the
 /// choices made in the Widgets menu, each save's eggs as last read, the last save opened, the
 /// day's first pedometer reading, and the sprites the widgets draw (written from the app, so a
 /// widget can paint itself while PKForge is closed).
@@ -668,14 +667,29 @@ public static class HomeWidgets
             var detected = services.GetService<SavePickerViewModel>()?.Saves.FirstOrDefault(s => s.DocumentId == id);
             var name = detected is null ? current.Document.DisplayName
                 : string.IsNullOrWhiteSpace(detected.TrainerName) ? detected.GameLabel : $"{detected.GameLabel} · {detected.TrainerName}";
-            HomeWidgetStore.Save(new LastSave(id, name));
-            AppShortcuts.Publish();
-            var snapshot = await Task.Run(() => ReadEggs(session, id, name)).ConfigureAwait(false);
+            var turn = Interlocked.Increment(ref _captures);
+            var snapshot = await Task.Run(() =>
+            {
+                lock (CaptureLock)
+                {
+                    // An older call that runs late must not put its save back.
+                    var last = new LastSave(id, name);
+                    if (turn == Volatile.Read(ref _captures) && HomeWidgetStore.Last != last)
+                    {
+                        HomeWidgetStore.Save(last);
+                        AppShortcuts.Publish();
+                    }
+                }
+                return ReadEggs(session, id, name);
+            }).ConfigureAwait(false);
             if (snapshot is not null) HomeWidgetStore.Save(snapshot);
             Refresh(HomeWidgetKind.Egg);
         }
         catch (Exception ex) { Android.Util.Log.Warn("Widgets", $"Egg read failed: {ex.Message}"); }
     }
+
+    private static readonly Lock CaptureLock = new();
+    private static int _captures;
 
     private static EggWidgetSnapshot? ReadEggs(ISaveEngineSession session, string id, string name)
     {

@@ -16,7 +16,6 @@ public sealed record SaveLibraryRow(SaveLibraryEntry Entry, int Snapshots)
     public string? ArtLabel => Entry.Save.ArtLabel;
     public int Generation => Entry.Save.Generation;
     public string Who => Entry.Who;
-    public string Where => Entry.Where;
 
     /// <summary>The row's right side: why it is off the shelf, and its snapshots.</summary>
     public string Tag
@@ -42,14 +41,25 @@ public sealed record SaveLibraryChip(SaveLibraryFilter Filter, string Label, int
 public partial class SaveLibraryViewModel(
     SavePickerViewModel picker, IBackupService backups, ISaveFileAccess files, ISaveEngine engine,
     IGameDataService data, IFolderPicker folders, IFolderFileAccess folderFiles,
-    ISafeSaveWriter writer, ISaveSessionService sessions) : ObservableObject
+    ISafeSaveWriter writer) : ObservableObject
 {
     private IReadOnlyList<SaveLibraryRow> _all = [];
 
     public ObservableCollection<SaveLibraryRow> Rows { get; } = [];
     public IReadOnlyList<SaveLibraryChip> Chips { get; private set; } = [];
     public int ChipIndex { get; private set; }
-    public SavePickerViewModel Picker => picker;
+
+    /// <summary>Every save file, whatever the filter shows.</summary>
+    public IEnumerable<SaveLibraryEntry> Entries => _all.Select(row => row.Entry);
+
+    /// <summary>One save file with the other files of its playthrough, whatever the filter shows.</summary>
+    public SaveLibraryRow? RowOf(string documentId)
+    {
+        if (_all.FirstOrDefault(row => row.Entry.Save.DocumentId == documentId) is not { } own) return null;
+        var group = SaveLibrary.Group(Entries).First(group => SaveLibrary.Holds(group, documentId));
+        var others = group.Versions.Prepend(group.Lead).Where(entry => !ReferenceEquals(entry, own.Entry));
+        return own with { Versions = [.. others.Select(entry => _all.First(row => ReferenceEquals(row.Entry, entry)))] };
+    }
 
     [ObservableProperty] private string _status = string.Empty;
 
@@ -68,6 +78,8 @@ public partial class SaveLibraryViewModel(
     public async Task LoadAsync(bool keepStatus = false)
     {
         var active = ChipIndex < Chips.Count ? Chips[ChipIndex].Filter : SaveLibraryFilter.All;
+        // A save PKForge wrote meanwhile keeps the date of its scan: what was read of it is read again.
+        _insights.Clear();
         var snapshots = (await backups.ListAsync())
             .Where(point => point.DocumentId is not null && SaveLibrary.IsSnapshot(point.ChangeDescription))
             .GroupBy(point => point.DocumentId!)
@@ -128,14 +140,13 @@ public partial class SaveLibraryViewModel(
         {
             var bytes = await files.ReadAsync(save.DocumentId);
             var snapshot = await Task.Run(() => engine.Open(bytes, save.EngineHint));
-            var receipt = await backups.CreateAsync(snapshot, SaveLibrary.SnapshotDescription(name), save.DocumentId);
-            await backups.SetPinnedAsync(receipt.BackupId, pinned: true);
+            await backups.CreatePinnedAsync(snapshot, SaveLibrary.SnapshotDescription(name), save.DocumentId);
             await LoadAsync(keepStatus: true);
             Report($"Snapshot \"{SaveLibrary.SnapshotName(SaveLibrary.SnapshotDescription(name))}\" kept in Restore points.");
         }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException)
+        catch (Exception error) when (error is not OutOfMemoryException) // a damaged save can fail in any way
         {
-            Report($"The snapshot could not be made. {Domain.ErrorText.Plain(error)}");
+            Report(Domain.ErrorText.After("The snapshot couldn't be made.", error));
         }
     }
 
@@ -172,19 +183,8 @@ public partial class SaveLibraryViewModel(
             var bytes = await files.ReadAsync(save.DocumentId);
             return await Task.Run(() =>
             {
-                using var session = engine.OpenSession(bytes, save.EngineHint);
-                var trainer = session.GetTrainer();
-                int seen = 0, caught = 0, total = 0;
-                for (var species = 1; species <= session.MaxSpeciesId; species++)
-                {
-                    if (!session.IsDexSpecies(species)) continue;
-                    total++;
-                    var entry = session.GetDexEntry(species);
-                    if (entry.Seen) seen++;
-                    if (entry.Caught) caught++;
-                }
-                return SaveInsights.From(session.Snapshot, trainer.Name, trainer.Ids, trainer.Money, save.PlayTime, seen, caught, total)
-                    with { Badges = session.GetBadges() };
+                using var session = engine.OpenSession(bytes, save.EngineHint, save.Format);
+                return InsightOf(session, save);
             });
         }
         catch (Exception error)
@@ -194,6 +194,60 @@ public partial class SaveLibraryViewModel(
             return null;
         }
     }
+
+    /// <summary>What an open save holds, counted.</summary>
+    internal static SaveInsight InsightOf(ISaveEngineSession session, DetectedSave save)
+    {
+        var trainer = session.GetTrainer();
+        int seen = 0, caught = 0, total = 0;
+        for (var species = 1; species <= session.MaxSpeciesId; species++)
+        {
+            if (!session.IsDexSpecies(species)) continue;
+            total++;
+            var entry = session.GetDexEntry(species);
+            if (entry.Seen) seen++;
+            if (entry.Caught) caught++;
+        }
+        return SaveInsights.From(session.Snapshot, trainer.Name, trainer.Ids, trainer.Money, save.PlayTime, seen, caught, total)
+            with { Badges = session.GetBadges() };
+    }
+
+    /// <summary>
+    /// A save read whole, to stand beside another: it is only read, and it is not made the game being
+    /// played. The caller lets it go. Null when the file can't be read.
+    /// </summary>
+    public async Task<ReadSave?> ReadWholeAsync(DetectedSave save, CancellationToken cancellation = default)
+    {
+        try
+        {
+            var bytes = await files.ReadAsync(save.DocumentId, cancellation);
+            return await Task.Run(() =>
+            {
+                cancellation.ThrowIfCancellationRequested();
+                var session = engine.OpenSession(bytes, save.EngineHint, save.Format);
+                try
+                {
+                    var read = ReadSave.Of(save, session, InsightOf(session, save));
+                    cancellation.ThrowIfCancellationRequested();
+                    return read;
+                }
+                catch
+                {
+                    session.Dispose();
+                    throw;
+                }
+            }, cancellation);
+        }
+        catch (Exception error) when (error is not OperationCanceledException)
+        {
+            // Any failure, the engine's own on a damaged file included: the page says which of the two it is.
+            AppLog.Warn("saves", $"Reading {save.FileName} to compare it failed: {error.GetType().Name}: {error.Message}");
+            return null;
+        }
+    }
+
+    /// <summary>Why nothing can be written to a save, or null when it can.</summary>
+    public string? WhyReadOnly(ReadSave read) => writer.WhyWritesAreRefused(read.Save.DocumentId, read.Snapshot);
 
     /// <summary>
     /// The Hall of Fame museum: one hall per playthrough on the Home shelf (its newest file),
@@ -235,38 +289,15 @@ public partial class SaveLibraryViewModel(
                     if (entry.Seen) seen++;
                     if (entry.Caught) caught++;
                 }
-                var held = session.Snapshot.Slots.Count(slot => slot.Species is not null && !slot.IsEgg);
-                return new MuseumHall(save.DocumentId, row.Title, save.Generation, trainer.Name, trainer.TID, trainer.Gender,
-                    MuseumService.Read(session), held, caught, seen, total, save.LastModified);
+                var held = session.Snapshot.Slots.Once().Count(slot => slot.Species is not null && !slot.IsEgg);
+                var hall = new MuseumHall(save.DocumentId, row.Title, save.Generation, trainer.Name, trainer.TID, trainer.Gender,
+                    MuseumService.Read(session), held, caught, seen, total, save.LastModified) { Region = GameRegions.Of(save.EngineHint) };
+                return MuseumService.WithPeople(session, hall);
             });
         }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException
-            or InvalidOperationException or NotSupportedException or ArgumentException)
+        catch (Exception error) when (error is not OutOfMemoryException) // a damaged save can fail in any way
         {
             AppLog.Warn("saves", $"Reading {save.FileName} for the museum failed: {error.Message}");
-            return null;
-        }
-    }
-
-    /// <summary>What each of two saves holds that the other does not. Null when one cannot be read.</summary>
-    public async Task<SaveComparison?> CompareAsync(SaveLibraryRow first, SaveLibraryRow second)
-    {
-        try
-        {
-            var a = await files.ReadAsync(first.Entry.Save.DocumentId);
-            var b = await files.ReadAsync(second.Entry.Save.DocumentId);
-            return await Task.Run(() =>
-            {
-                // Through a session, whose picture counts the party: the engine's plain
-                // Open lists the boxes only.
-                using var left = engine.OpenSession(a, first.Entry.Save.EngineHint);
-                using var right = engine.OpenSession(b, second.Entry.Save.EngineHint);
-                return SaveInsights.Compare(left.Snapshot, right.Snapshot);
-            });
-        }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException)
-        {
-            AppLog.Warn("saves", $"Comparing two saves failed: {error.Message}");
             return null;
         }
     }
@@ -289,14 +320,14 @@ public partial class SaveLibraryViewModel(
             // A copy written into a linked folder is a save PKForge can now see.
             await picker.RescanAsync();
             await LoadAsync(keepStatus: true);
-            var place = folder.DisplayName[(folder.DisplayName.IndexOf(':') + 1)..];
+            var place = folder.DisplayName;
             Report(name == save.FileName
                 ? $"Copied to {place}."
                 : $"Copied to {place} as \"{name}\".");
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException)
         {
-            Report($"The copy could not be written. {Domain.ErrorText.Plain(error)}");
+            Report(Domain.ErrorText.After("The copy couldn't be written.", error));
         }
     }
 
@@ -317,60 +348,15 @@ public partial class SaveLibraryViewModel(
             var earlier = await backups.ReadAsync(since.BackupId);
             return await Task.Run(() =>
             {
-                using var then = engine.OpenSession(earlier, save.EngineHint);
-                using var now = engine.OpenSession(bytes, save.EngineHint);
+                using var then = engine.OpenSession(earlier, save.EngineHint, save.Format);
+                using var now = engine.OpenSession(bytes, save.EngineHint, save.Format);
                 return ((BackupInfo?)since, SaveJournal.Diff(SaveJournal.Capture(then), SaveJournal.Capture(now), SpeciesName));
             });
         }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException
-            or InvalidOperationException or NotSupportedException or ArgumentException)
+        catch (Exception error) when (error is not OutOfMemoryException) // a damaged save can fail in any way
         {
             AppLog.Warn("saves", $"Reading what changed in {save.FileName} failed: {error.Message}");
             return null;
-        }
-    }
-
-    /// <summary>The snapshots kept of this save, newest first.</summary>
-    public async Task<IReadOnlyList<BackupInfo>> SnapshotsAsync(SaveLibraryRow row) =>
-        SaveLibrary.SnapshotsOf(await backups.ListAsync(), row.Entry.Save.DocumentId);
-
-    /// <summary>
-    /// Puts the save back as it was in <paramref name="snapshot"/>, through the safe writer:
-    /// the file as it is now is kept as a restore point first, and nothing is written when
-    /// the two are the same. A save open for editing is reopened on what was written.
-    /// </summary>
-    public async Task RestoreSnapshotAsync(SaveLibraryRow row, BackupInfo snapshot)
-    {
-        var save = row.Entry.Save;
-        try
-        {
-            var current = await files.ReadAsync(save.DocumentId);
-            var original = await Task.Run(() => engine.Open(current, save.EngineHint));
-            if (!snapshot.BelongsTo(save.DocumentId, original))
-            {
-                Report("This snapshot belongs to another save, so it was not restored here.");
-                return;
-            }
-            var bytes = await backups.ReadAsync(snapshot.BackupId);
-            // A restore is the recovery path: a deliberate whole-file write, never slot-scoped.
-            var receipt = await writer.WriteScopedAsync(save.DocumentId, original, bytes, WriteScope.Everything,
-                "Safety copy: the state right before this restore");
-            if (receipt.Changed && sessions.Current is { } open && open.Document.DocumentId == save.DocumentId)
-            {
-                sessions.MarkWritten(save.DocumentId, bytes);
-                await sessions.OpenAsync(open.Document);
-            }
-            _insights.Clear();
-            await LoadAsync(keepStatus: true);
-            var name = SaveLibrary.SnapshotName(snapshot.ChangeDescription);
-            Report(receipt.Changed
-                ? $"Restored \"{name}\"."
-                : $"The save already matches \"{name}\".");
-        }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException
-            or InvalidOperationException or UnsafeSaveWriteException)
-        {
-            Report($"Not restored. {Domain.ErrorText.Plain(error)}");
         }
     }
 
@@ -385,7 +371,7 @@ public partial class SaveLibraryViewModel(
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
-            Report($"The save could not be read. {Domain.ErrorText.Plain(error)}");
+            Report(Domain.ErrorText.After("The save couldn't be read.", error));
             return [];
         }
     }
@@ -407,7 +393,7 @@ public partial class SaveLibraryViewModel(
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException)
         {
-            Report($"The new file could not be written. {Domain.ErrorText.Plain(error)}");
+            Report(Domain.ErrorText.After("The new file couldn't be written.", error));
         }
     }
 

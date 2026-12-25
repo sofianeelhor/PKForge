@@ -152,7 +152,7 @@ public sealed class AchievementMirrorSource(AchievementStore store) : IMirrorSou
         {
             if (!AchievementStore.IsAchievements(file.Bytes)) { leftAlone.Add((file.Path, "not an achievements file PKForge can read")); continue; }
             try { store.MergeIn(file.Bytes); }
-            catch (IOException error) { leftAlone.Add((file.Path, $"the achievements here could not be written ({error.Message})")); }
+            catch (IOException) { leftAlone.Add((file.Path, "the achievements here could not be written")); }
         }
         return ValueTask.FromResult(new MirrorApplied(leftAlone, 0));
     }

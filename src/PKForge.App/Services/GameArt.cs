@@ -1,5 +1,6 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using PKForge.Domain;
+using PKForge.Infrastructure;
 
 namespace PKForge.App.Services;
 
@@ -7,12 +8,12 @@ namespace PKForge.App.Services;
 public static class GameArt
 {
     // Bumped whenever bundled art changes so on-device caches never serve stale images.
-    private const string AssetVersion = "v11";
+    private const string AssetVersion = "v12";
     public static Task<string?> GetIconAsync(string gameLabel) => GetAsync("gameart", gameLabel);
-    public static Task<string?> GetHeroAsync(string gameLabel) => GetAsync("gamehero", gameLabel);
+    public static Task<string?> GetHeroAsync(string gameLabel) => GetAsync("gamehero", HeroFocus.BannerOf(gameLabel));
     public static Task<string?> GetLogoAsync(string gameLabel) => GetAsync("gamelogo", gameLabel);
 
-    /// <summary>The player's own art (Edit game > Game art).</summary>
+    /// <summary>The player's own art (its card > Look).</summary>
     public static ICustomGameArtStore? Custom => IPlatformApplication.Current?.Services.GetService<ICustomGameArtStore>();
 
     /// <summary>A save's cartridge art: the player's own image, else the bundled art of its game.</summary>
@@ -52,8 +53,16 @@ public static class GameArt
         var name = gameLabel.StartsWith(prefix, StringComparison.Ordinal) ? gameLabel[prefix.Length..] : gameLabel;
         // A pair the save cannot split ("FireRed / LeafGreen") uses its own art when bundled,
         // else the first game's, so an unchosen edition never loses its cartridge.
-        return await GetBySlugAsync(folder, GetAssetSlug(name))
-            ?? (name.Split(" / ") is [var first, _] ? await GetBySlugAsync(folder, GetAssetSlug(first)) : null);
+        return await GetBySlugAsync(folder, HeroFocus.SlugOf(name))
+            ?? (name.Split(" / ") is [var first, _] ? await GetBySlugAsync(folder, HeroFocus.SlugOf(first)) : null);
+    }
+
+    /// <summary>Removes, once per version of the art, the copies that earlier ones left in the cache. Any thread but the UI's.</summary>
+    public static void SweepOldCopies()
+    {
+        const string key = "pkforge.game-art.swept";
+        if (Preferences.Default.Get(key, "") == AssetVersion) return;
+        if (PictureCopies.Sweep(FileSystem.CacheDirectory, ["gameart", "gamehero", "gamelogo"], AssetVersion)) Preferences.Default.Set(key, AssetVersion);
     }
 
     private static async Task<string?> GetBySlugAsync(string folder, string slug)
@@ -62,9 +71,12 @@ public static class GameArt
         if (File.Exists(cache)) return cache;
         try
         {
-            await using var asset = await FileSystem.OpenAppPackageFileAsync($"{folder}/{slug}.png");
-            await using var output = File.Create(cache);
-            await asset.CopyToAsync(output);
+            // Written aside, then moved: of two that ask at once, neither reads half a picture or takes it for none.
+            var part = $"{cache}.{Guid.NewGuid():N}";
+            await using (var asset = await FileSystem.OpenAppPackageFileAsync($"{folder}/{slug}.png"))
+            await using (var output = File.Create(part))
+                await asset.CopyToAsync(output);
+            File.Move(part, cache, overwrite: true);
             return cache;
         }
         catch
@@ -72,14 +84,6 @@ public static class GameArt
             return null; // no bundled art for this game
         }
     }
-
-    private static string GetAssetSlug(string name) => name switch
-    {
-        // Engine names whose plain slug is awkward share one asset with their family.
-        "Heart and Soul 2.0" => "heart-and-soul",
-        "R.O.W.E." => "rowe",
-        _ => string.Concat(name.ToLowerInvariant().Select(c => char.IsAscii(c) && char.IsLetterOrDigit(c) ? c : '-')),
-    };
 }
 
 /// <summary>
@@ -104,6 +108,9 @@ public partial class SecondScreenState : ObservableObject
     /// <summary>Home's payload: the shelf's highlighted game (hero art).</summary>
     [ObservableProperty] private DetectedSave? _previewGame;
 
+    /// <summary>Home's payload while its cursor is on one of its buttons: that button's title (see HomeTitleView).</summary>
+    [ObservableProperty] private string? _previewTitle;
+
     /// <summary>The Pokédex picker's payload: its highlighted species.</summary>
     [ObservableProperty] private int? _previewSpecies;
 
@@ -111,14 +118,20 @@ public partial class SecondScreenState : ObservableObject
     /// (null summary = the empty-slot card). One record so the screen never sees half an update.</summary>
     [ObservableProperty] private InspectorContent? _inspected;
 
+    /// <summary>The Bank's own lower screen: the Pokémon's stats and moves, or every box.</summary>
+    [ObservableProperty] private Views.BankLower? _bankLower;
+
+    /// <summary>What the box page does when the lower screen asks to make the Pokémon under its cursor legal.</summary>
+    public Func<Task>? LegalizeShown { get; set; }
+
     /// <summary>The full-screen summary's payload: the box it walks and the mon it shows.</summary>
     [ObservableProperty] private SummaryOverview? _overview;
 
     /// <summary>The inspector's page; SELECT in the Bank and the tabs on the lower screen turn it.</summary>
     [ObservableProperty] private SummaryPage _inspectorPage;
 
-    /// <summary>The Living Dex Autopilot's payload: its route map.</summary>
-    [ObservableProperty] private LivingDexRoute? _autopilotRoute;
+    /// <summary>The Living Dex Autopilot's lower screen: the whole dex of the place that receives.</summary>
+    [ObservableProperty] private Views.ILowerPage? _autopilotLower;
 
     /// <summary>The compare screen's payload: the side it has in focus, for the inspector. Its own
     /// field, so the Bank's <see cref="Inspected"/> is still there when the comparison closes.</summary>
@@ -126,7 +139,59 @@ public partial class SecondScreenState : ObservableObject
 
     /// <summary>The achievements screen's payload: the badge under its cursor.</summary>
     [ObservableProperty] private PKForge.Chrome.AchievementTile? _achievement;
+
+    /// <summary>Create a Pokémon's payload: what its cursor is on.</summary>
+    [ObservableProperty] private CreateLower? _createLower;
+
+    /// <summary>The Hall of Fame museum's payload: the hall under its cursor, painted in the rect it is given.</summary>
+    [ObservableProperty] private Action<SkiaSharp.SKCanvas, SkiaSharp.SKRect>? _museumLower;
+
+    /// <summary>The Day Care's payload: its egg, painted in the rect it is given.</summary>
+    [ObservableProperty] private Action<SkiaSharp.SKCanvas, SkiaSharp.SKRect>? _daycareLower;
+
+    /// <summary>Mystery Gift's payload: the chosen card, or the opened card's stats, painted in the rect it is given.</summary>
+    [ObservableProperty] private Action<SkiaSharp.SKCanvas, SkiaSharp.SKRect>? _giftLower;
+
+    /// <summary>The save's Hall of Fame payload: the ground under the victories, painted in the rect it is given.</summary>
+    [ObservableProperty] private Action<SkiaSharp.SKCanvas, SkiaSharp.SKRect>? _hallLower;
+
+    /// <summary>The Item Bank's payload: a card it paints in the rect it is given.</summary>
+    [ObservableProperty] private Views.ILowerPage? _itemLower;
+
+    /// <summary>The living dex's lower screen: the family of the Pokémon under its cursor.</summary>
+    [ObservableProperty] private Views.ILowerPage? _dexLower;
+
+    /// <summary>The lower screen of a trip to another game: the drawings it leaves behind.</summary>
+    [ObservableProperty] private Views.ILowerPage? _tripLower;
+
+    /// <summary>The restore points' lower screen: the team of the moment under their cursor.</summary>
+    [ObservableProperty] private Views.ILowerPage? _restoreLower;
+
+    /// <summary>The lower screen of the page opened over another one.</summary>
+    [ObservableProperty] private Views.ILowerPage? _pageLower;
+
+    /// <summary>The page the top screen's owner draws below by itself, touch included; null for every other owner.</summary>
+    public Views.ILowerPage? OwnLower => Owner switch
+    {
+        SecondScreenOwner.Bank => BankLower,
+        SecondScreenOwner.ItemBank => ItemLower,
+        SecondScreenOwner.LivingDex => DexLower,
+        SecondScreenOwner.Autopilot => AutopilotLower,
+        SecondScreenOwner.Trip => TripLower,
+        SecondScreenOwner.RestorePoints => RestoreLower,
+        SecondScreenOwner.Page => PageLower,
+        _ => null,
+    };
+
+    /// <summary>The byte editor's payload: the selected byte's card, painted in the rect it is given.</summary>
+    [ObservableProperty] private Action<SkiaSharp.SKCanvas, SkiaSharp.SKRect>? _bytesLower;
+
+    /// <summary>Save data's payload: the game's banner and the save's story, painted over the whole screen.</summary>
+    [ObservableProperty] private Action<SkiaSharp.SKCanvas, SkiaSharp.SKRect>? _saveDataLower;
 }
+
+/// <summary>What Create a Pokémon shows below: a card it paints in the rect it is given, or the species' entry when there is none.</summary>
+public sealed record CreateLower(int Species, Action<SkiaSharp.SKCanvas, SkiaSharp.SKRect>? Paint);
 
 /// <summary>What the inspector shows for a surface that drives it: the mon (null = empty slot),
 /// whether its legality verdict is still being computed, and the context line.</summary>

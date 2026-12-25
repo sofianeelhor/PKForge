@@ -24,6 +24,12 @@ public static class KeyItemEventsEditor
             return;
         }
 
+        if (TouchMode.On)
+        {
+            await KeyItemsWindow.ShowAsync(host, session, viewModel);
+            return;
+        }
+
         var slot = Math.Max(0, viewModel.SelectedSlot);
         while (true)
         {
@@ -96,7 +102,7 @@ public static class KeyItemEventsEditor
 
     private static string YesNo(bool value) => value ? "yes" : "no";
 
-    private static string StateLabel(KeyItemEventState state) => state switch
+    internal static string StateLabel(KeyItemEventState state) => state switch
     {
         KeyItemEventState.Enabled => "Ready",
         KeyItemEventState.Partial => "Incomplete",
@@ -105,7 +111,7 @@ public static class KeyItemEventsEditor
         _ => "Off",
     };
 
-    private static string StateDetail(KeyItemEventState state) => state switch
+    internal static string StateDetail(KeyItemEventState state) => state switch
     {
         KeyItemEventState.Enabled => "Ready: the event will trigger in game.",
         KeyItemEventState.Partial => "Incomplete: item and flags disagree, so the game ignores it. Enable to fix.",

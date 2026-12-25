@@ -1,4 +1,3 @@
-using Microsoft.Maui.Controls.Shapes;
 using PKForge.App.Theme;
 using PKForge.Chrome;
 using PKForge.Domain;
@@ -7,7 +6,7 @@ using SkiaSharp.Views.Maui;
 namespace PKForge.App.Views;
 
 /// <summary>
-/// A short notice for a screen that has no readout: one line in a small flat plate, dropped
+/// A short notice for a screen that has no readout: a line or two in a small flat plate, dropped
 /// into the status strip at the top of the screen. That band only holds the screen's name and
 /// the battery, so the notice never covers the cursor, the grid, a menu's rows or the footer
 /// hints, and the eye finds it where a handheld puts its system messages. Green for a write that
@@ -19,10 +18,14 @@ internal sealed class StatusToast : Border
     private readonly Label _text;
     private readonly BoxView _lamp;
     private int _showing;
+    private readonly (LayoutOptions Across, LayoutOptions Down, Thickness Margin) _place;
+    private readonly bool _foot;
+    private bool _high;
 
     /// <param name="top">Where the plate sits from the top of its host, in dp: by default just
     /// under the 28 dp title bar, inside the status strip.</param>
-    public StatusToast(double top = 31)
+    /// <param name="foot">On the page's key bar, at its left, instead of over the title: nothing on the page is covered.</param>
+    public StatusToast(double top = 31, bool foot = false)
     {
         _lamp = new BoxView { WidthRequest = 8, HeightRequest = 8, CornerRadius = 1, VerticalOptions = LayoutOptions.Center };
         _text = new Label
@@ -30,8 +33,9 @@ internal sealed class StatusToast : Border
             FontFamily = DsChrome.PixelFont,
             FontSize = UiTokens.TextBody,
             TextColor = EditorPaint.ChipInk.ToMauiColor(),
-            LineBreakMode = LineBreakMode.WordWrap,
-            MaxLines = 2,
+            // A refusal says what happened and what to do: three lines hold the longest one.
+            MaxLines = 3,
+            LineBreakMode = LineBreakMode.TailTruncation,
             VerticalTextAlignment = TextAlignment.Center,
         };
         var row = new Grid
@@ -45,12 +49,15 @@ internal sealed class StatusToast : Border
         Content = row;
         Padding = new Thickness(10, 3, 12, 3);
         StrokeThickness = 1.5;
-        StrokeShape = new RoundRectangle { CornerRadius = 3 };
+        StrokeShape = new PixelRoundRectangle { CornerRadius = 3 };
         BackgroundColor = EditorPaint.ChipBottom.ToMauiColor();
-        HorizontalOptions = LayoutOptions.Center;
-        VerticalOptions = LayoutOptions.Start;
-        Margin = new Thickness(16, top, 16, 0);
-        MaximumWidthRequest = 480;
+        HorizontalOptions = foot ? LayoutOptions.Start : LayoutOptions.Center;
+        VerticalOptions = foot ? LayoutOptions.End : LayoutOptions.Start;
+        Margin = foot ? new Thickness(6, 0, 16, 4) : new Thickness(16, top, 16, 0);
+        // On the key bar it stops before the keys.
+        MaximumWidthRequest = foot ? 400 : 480;
+        _foot = foot;
+        _place = (HorizontalOptions, VerticalOptions, Margin);
         InputTransparent = true;
         ZIndex = 40;
         Opacity = 0;
@@ -64,6 +71,7 @@ internal sealed class StatusToast : Border
     public void Show(string? status, NoticeTone tone)
     {
         if (tone == NoticeTone.Quiet) return;
+        if (tone == NoticeTone.Problem) Services.MenuSounds.Play(Services.MenuSound.Error);
         var text = Kit.Tidy(status);
         var accent = tone switch
         {
@@ -74,14 +82,20 @@ internal sealed class StatusToast : Border
         _text.Text = text;
         _lamp.Color = accent;
         Stroke = accent;
+        // One at the foot is placed by its page.
+        if (!_foot && _high != Services.TouchMode.On)
+        {
+            // On a page made for the fingers it crosses the title, over nothing that is touched often.
+            _high = Services.TouchMode.On;
+            (HorizontalOptions, VerticalOptions, Margin) = _high ? (LayoutOptions.Center, LayoutOptions.Start, new Thickness(60, 6, 16, 0)) : _place;
+        }
         if (Parent is Grid host) RaiseIn(host);
         _ = RunAsync(++_showing, StatusNotice.HoldMs(text, tone));
     }
 
     /// <summary>
-    /// Puts the host's toast (and an award on screen) back on top of every overlay. ZIndex alone did not hold on Android
-    /// once a menu was attached after the toast ("Second screen off…" drew under
-    /// the dimmed Look and feel dialog), so the toast is moved to the end of the host's children.
+    /// Puts the host's toast (and an award on screen) back on top of every overlay. ZIndex alone does not hold on Android
+    /// once a menu is attached after the toast, so the toast is moved to the end of the host's children.
     /// </summary>
     public static void RaiseIn(Grid host)
     {

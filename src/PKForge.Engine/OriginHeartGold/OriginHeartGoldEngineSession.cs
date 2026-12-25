@@ -63,7 +63,6 @@ internal sealed class OriginHeartGoldEngineSession : ISaveEngineSession
     public int Generation => 4;
     public IReadOnlyList<string> GameNames => ["Pokémon " + GameName];
     public int MaxSpeciesId => OriginHeartGoldData.MaxStoredSpecies;
-    public int BoxSlotCount => SlotsPerBox;
 
     private int PartyCount => Math.Min((int)_general[PartyCountOffset], 6);
 
@@ -186,7 +185,7 @@ internal sealed class OriginHeartGoldEngineSession : ISaveEngineSession
         var ivsChanged = edit.IVs is { Count: 6 } ivs && !ivs.SequenceEqual(mon.Ivs);
         var evsChanged = edit.EVs is { Count: 6 } evs && !evs.SequenceEqual(mon.Evs);
         if ((ivsChanged || evsChanged) && mon.Party)
-            throw ReadOnly("IVs and EVs of a party Pokémon", "its stored stats would have to be recomputed from the hack's base stats, which are not public. Edit them while it is in a box");
+            throw HackRefusal.Because("Put this Pokémon in a box to change its IVs and EVs.", "its party stats would have to be recomputed from the hack's base stats, which are not public");
 
         if (edit.Nickname is { Length: > 0 } typedNickname && typedNickname != mon.Nickname)
             edit = edit with { Nickname = NameCharset.FitGen4(typedNickname, 10, NameField.Nickname, mon.Language) };
@@ -220,14 +219,14 @@ internal sealed class OriginHeartGoldEngineSession : ISaveEngineSession
     {
         var refusal = box == -1 ? _partyRefusal : _storageRefusal;
         if (refusal is not null)
-            throw new NotSupportedException($"This Pokémon Origin HeartGold save is read-only here: {refusal}.");
+            throw HackRefusal.Because($"PKForge can't change the {(box == -1 ? "party" : "boxes")} in this Origin HeartGold save.", refusal);
     }
 
-    private static NotSupportedException ReadOnly(string what, string? why = null) =>
-        new($"{what} cannot be changed in a Pokémon Origin HeartGold save{(why is null ? "" : $": {why}")}.");
+    private static NotSupportedException ReadOnly(string what, string why = "not supported") =>
+        HackRefusal.Because($"{what} can't be changed in Origin HeartGold yet.", why);
 
     private static NotSupportedException NotYet(string what) =>
-        new($"{what} is not available for Pokémon Origin HeartGold.");
+        HackRefusal.NotYet($"{what} is not available for Pokémon Origin HeartGold.");
 
     // ── Box slots: whole records moved verbatim, never across the party boundary ──
 
@@ -401,6 +400,15 @@ internal sealed class OriginHeartGoldEngineSession : ISaveEngineSession
     public BaseStats GetBaseStats(int species) => OriginHeartGoldData.BaseStatsOf(species);
     public TrainingCaps GetTrainingCaps() => new(31, 255);
 
+    /// <summary>The level needs the hack's growth rates and the nature a new PID, both refused; a party record's stats can't be recomputed.</summary>
+    public TuneLimits GetTuneLimits(int box, int slot)
+    {
+        var limits = TuneLimits.For(Generation, GetTrainingCaps()).Locked(TuneLimits.NotHere);
+        if ((box == -1 ? _partyRefusal : _storageRefusal) is not null) return limits;
+        var why = box == -1 ? TuneLimits.OnlyInABox : null;
+        return limits with { IvWhy = why, TrainingWhy = why };
+    }
+
     public string GetShowdownText(int box, int slot)
     {
         var mon = TryMon(box, slot);
@@ -506,8 +514,6 @@ internal sealed class OriginHeartGoldEngineSession : ISaveEngineSession
 
     public bool SupportsBoxTools => false;
     public bool SupportsLegalityAnalysis => false;
-    public bool SupportsRTCRepair => false;
-    public void RepairRTC() { }
 
     public IReadOnlyList<int> GetMissingSpecies() => [];
     // The hack grew its Pokédex past HeartGold's 493 and moved it: no cell is located.
@@ -515,7 +521,6 @@ internal sealed class OriginHeartGoldEngineSession : ISaveEngineSession
     public void SetDexEntry(int species, bool seen, bool caught) => throw NotYet("The Pokédex");
     public bool IsDexSpecies(int species) => false;
     public DexProgress GetDexProgress() => new(0, 0, 0);
-    public void CompleteDex() => throw NotYet("The Pokédex");
 
     public IReadOnlyList<NuzlockeCatch> GetNuzlockeReport() => [];
     public IReadOnlyList<EncounterCard> GetEncounterCards(int species, int form) => [];
@@ -578,10 +583,10 @@ internal sealed class OriginHeartGoldEngineSession : ISaveEngineSession
     public PokerusInfo GetPokerus(int box, int slot) => new(false, PokerusStatus.Susceptible, 0, 0);
     public void SetPokerus(int box, int slot, PokerusStatus status) { }
     public IReadOnlyList<RibbonEntry> GetRibbons(int box, int slot) => [];
+    public bool KeepsRibbons => false;
     public void SetRibbon(int box, int slot, string id, int value) { }
     public AffixedRibbonInfo GetAffixedRibbon(int box, int slot) => new(false, -1, string.Empty, []);
     public void SetAffixedRibbon(int box, int slot, int ribbonIndex) { }
-    public IReadOnlyDictionary<string, int> GetObtainableRibbonMaxima(int box, int slot) => new Dictionary<string, int>();
     public int AwardAllObtainableRibbons(int box, int slot) => 0;
 
     public bool SupportsCompassSettings => false;

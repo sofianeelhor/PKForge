@@ -1,5 +1,4 @@
 using PKForge.App.Services;
-using PKForge.App.Theme;
 using PKForge.App.ViewModels;
 using PKForge.Domain;
 using PKForge.Engine;
@@ -7,125 +6,108 @@ using PKForge.Engine;
 namespace PKForge.App.Views;
 
 /// <summary>
-/// Diamond/Pearl/Platinum honey trees, after PKHeX's SAV_HoneyTree. Which four trees can
-/// hold Munchlax is fixed by the trainer ID, so that list is always shown - Hardcore
-/// included. Slathering and encounter edits are save-data writes and go through the
-/// safe mutation pipeline, which Hardcore refuses.
+/// Sinnoh's honey trees: who waits in each, which can be caught now, and this trainer's own
+/// Munchlax trees. Y puts honey on the tree, its Pokémon can be caught right away.
 /// </summary>
-public static class HoneyTreeEditor
+internal sealed class HoneyTreeEditor : SaveWindow
 {
-    private const string MunchlaxReady = "Munchlax waits here";
-    private const string Slather = "Slather honey (catchable now)";
-    private const string SetEncounter = "Set encounter…";
-    private const string SetShakes = "Set shakes…";
+    private const int Munchlax = 446;
+    private readonly IGameDataService? _data;
+    private IReadOnlyList<HoneyTree> _trees = [];
 
-    // Hex-editor-grade data edit: no dedicated SaveAction exists for world state yet.
-    private const SaveAction Action = SaveAction.EditWorld;
-
-    public static async Task ShowAsync(Grid host, ISaveEngineSession session, BoxBrowserViewModel viewModel)
+    public static async Task<Sister?> ShowAsync(Grid host, ISpriteService sprites, ISaveEngineSession session, BoxBrowserViewModel viewModel)
     {
         if (!HoneyTreeService.IsSupported(session))
         {
-            await EditorMenu.ShowAsync(host, "Honey trees", "Honey trees exist only in Diamond, Pearl and Platinum.", "OK");
-            return;
+            await PadMenu.ShowAsync(host, "Honey trees", "Honey trees exist only in Diamond, Pearl and Platinum.", "OK");
+            return null;
         }
-
-        var slot = Math.Max(0, viewModel.SelectedSlot);
-        while (true)
-        {
-            var trees = HoneyTreeService.GetTrees(session);
-            var munchlax = HoneyTreeService.GetMunchlaxTrees(session);
-            var summary = "Munchlax trees for this trainer: " +
-                string.Join(", ", munchlax.Select(i => HoneyTreeService.Locations[i])) + ".";
-            var options = trees.Select(tree => new PadOption(TreeLabel(tree),
-                Accent: tree.IsMunchlaxTree ? UiTokens.Green : null)).ToArray();
-            var choice = await EditorMenu.ShowAsync(host, "Honey trees", summary, options);
-            if (choice is null) return;
-            var index = Array.FindIndex(options, o => o.Label == choice);
-            if (index < 0) continue;
-            if (!await ShowTreeAsync(host, session, viewModel, trees[index], slot)) return;
-        }
+        var window = new HoneyTreeEditor(host, sprites, session, viewModel);
+        await window.Completion;
+        return window.Next;
     }
 
-    /// <summary>One tree's detail and actions; false when a write failed and the editor should close.</summary>
-    private static async Task<bool> ShowTreeAsync(Grid host, ISaveEngineSession session, BoxBrowserViewModel viewModel,
-        HoneyTree tree, int slot)
+    private HoneyTreeEditor(Grid host, ISpriteService sprites, ISaveEngineSession session, BoxBrowserViewModel viewModel)
+        : base(host, sprites, session, viewModel, SaveAction.EditWorld)
     {
-        var detail = $"{HoneyTreeService.GroupNames[Math.Min(tree.Group, HoneyTreeService.GroupMunchlax)]} · slot {tree.Slot + 1} · " +
-            $"{tree.SpeciesName} · {tree.Shakes} shake(s) · timer {tree.Time} min" +
-            (tree.IsMunchlaxTree ? Environment.NewLine + "This is one of your Munchlax trees." : "");
+        _data = IPlatformApplication.Current?.Services.GetService<IGameDataService>();
+        Open();
+    }
 
-        if (HardcoreMode.Blocks(Action, out var status))
-        {
-            await EditorMenu.ShowAsync(host, tree.Location, detail + Environment.NewLine + status, "OK");
-            return true;
-        }
+    protected override Sister? World => ByTouch ? Sister.Honey : null;
 
-        var actions = new List<PadOption>();
-        if (tree.IsMunchlaxTree)
-            actions.Add(new PadOption(MunchlaxReady, Accent: UiTokens.Green));
-        actions.Add(new PadOption(Slather, Detail: "Its Pokémon can be caught right away."));
-        actions.Add(new PadOption(SetEncounter));
-        actions.Add(new PadOption(SetShakes));
-        var choice = await EditorMenu.ShowAsync(host, tree.Location, detail, actions.ToArray());
-        switch (choice)
+    // For two thumbs the left wheel has the sister pages: which trees are shown is chosen over them.
+    private int _which;
+    private int Which => ByTouch ? _which : _page;
+
+    protected override IReadOnlyList<(string Name, string Icon)> Pages => ByTouch ? [("Honey trees", "art_tree")] : [("All", "art_tree"), ("Ready", "px_calendar"), ("Munchlax", "px_rarity")];
+
+    private List<HoneyTree> Shown => Which switch { 1 => [.. _trees.Where(x => x.IsReady)], 2 => [.. _trees.Where(x => x.IsMunchlaxTree)], _ => [.. _trees] };
+
+    private HoneyTree? Chosen => At("h") is { } i && Shown is var shown && i < shown.Count ? shown[i] : null;
+
+    private static string When(HoneyTree tree) => tree.IsReady ? "Now" : tree.Time > HoneyTreeService.CatchableTime && tree.Group != HoneyTreeService.GroupNone
+        ? $"In {Math.Ceiling((tree.Time - HoneyTreeService.CatchableTime) / 60.0):0} h" : "No honey";
+
+    /// <summary>Its first name only: the label of a version pair names both games' Pokémon.</summary>
+    private string NameOf(HoneyTree tree) => tree.Species == 0 ? "Nobody" : _data is { } data && tree.Species < data.SpeciesNames.Count ? data.SpeciesNames[tree.Species] : tree.SpeciesName;
+
+    protected override void Lay()
+    {
+        _trees = HoneyTreeService.GetTrees(Session);
+        if (ByTouch) Tabs("Honey trees", ["All", $"Ready {_trees.Count(x => x.IsReady)}", "Munchlax"], _which, i => _which = i);
+        var shown = Shown;
+        Many("h", shown.Count, 2, 44, Foot, 38, i =>
         {
-            case MunchlaxReady:
-                return await WriteAsync(viewModel, slot, s => HoneyTreeService.SetMunchlaxReady(s, tree.Index),
-                    t => $"Munchlax is waiting in the {t.Location} tree.");
-            case Slather:
-                return await WriteAsync(viewModel, slot, s => HoneyTreeService.Slather(s, tree.Index),
-                    t => $"{t.Location}: honey slathered, {t.SpeciesName} catchable.");
-            case SetEncounter:
+            var tree = shown[i];
+            return (Cell("", EditKind.Line) with
             {
-                var group = await PickGroupAsync(host, tree);
-                if (group is not { } g) return true;
-                var species = HoneyTreeService.GetGroupSpecies(session, g);
-                var slotChoice = g == HoneyTreeService.GroupNone ? 0 : await PickSlotAsync(host, species);
-                if (slotChoice is not { } encounterSlot) return true;
-                return await WriteAsync(viewModel, slot,
-                    s => HoneyTreeService.SetTree(s, tree.Index, tree.Time, g, encounterSlot, tree.Shakes),
-                    t => $"{t.Location}: {t.SpeciesName} (slot {t.Slot + 1}).");
-            }
-            case SetShakes:
-            {
-                var shakes = await StatsPopup.ShowSingleAsync(host, "Shakes", tree.Shakes, HoneyTreeService.MaxShakes);
-                if (shakes is not { } next || next == tree.Shakes) return true;
-                return await WriteAsync(viewModel, slot,
-                    s => HoneyTreeService.SetTree(s, tree.Index, tree.Time, tree.Group, tree.Slot, next),
-                    t => $"{t.Location}: {t.Shakes} shake(s).");
-            }
-            default:
-                return true;
+                Look = tree.Species == 0 ? null : new SpriteLook(tree.Species, 0, false), Value = tree.Location.Replace(" Town", "").Replace(" City", "").Replace(" side", ""), Small = true, Note = tree.IsReady ? "Ready" : tree.IsMunchlaxTree && Which == 0 ? "Munchlax tree" : When(tree),
+                On = tree.IsReady, Dark = tree.Species == 0 && !tree.IsMunchlaxTree,
+            }, new Stop(ReadOnly ? null : () => WhoAsync(tree), tree.Location, tree.IsMunchlaxTree ? "one of your Munchlax trees." : "", Verb: "Who"));
+        });
+        if (shown.Count == 0) _empty = "No tree is ready. Honey takes 6 hours in the game.";
+        var on = Chosen;
+        Do("Ready now", "px_calendar", () => SetAsync(s => HoneyTreeService.Slather(s, on!.Index), x => $"{NameOf(x)} can be caught in {x.Location}."), "X", off: ReadOnly || on is null || on.IsReady || on.Species == 0);
+        if (on?.IsMunchlaxTree == true) Do("Munchlax here", "px_rarity", () => SetAsync(s => HoneyTreeService.SetMunchlaxReady(s, on.Index), x => $"Munchlax waits in {x.Location}."), "Y", off: ReadOnly || (on.Species == Munchlax && on.IsReady));
+        Do("Another Pokémon", "art_dex", () => WhoAsync(on!), off: ReadOnly || on is null);
+        Do("Shakes", "px_level", ShakesAsync, "+", off: ReadOnly || on is null);
+    }
+
+    protected override EditScene Dress(EditScene scene)
+    {
+        scene = scene with { Title = "Honey trees", Emblem = "art_tree", Aside = ByTouch ? "" : $"{_trees.Count(x => x.IsReady)} ready", Note = ReadOnly ? Refused : "" };
+        if (Chosen is not { } on) return Said(scene);
+        return Said(scene with
+        {
+            Look = on.Species == 0 ? null : new SpriteLook(on.Species, 0, false), Types = on.Species == 0 ? [] : Session.GetSpeciesTypes(on.Species), Name = NameOf(on),
+            Facts = [("Group", HoneyTreeService.GroupNames[Math.Min(on.Group, HoneyTreeService.GroupMunchlax)]), ("Shakes", $"{on.Shakes} of {HoneyTreeService.MaxShakes}"), ("Ready", When(on))],
+        });
+    }
+
+    protected override IEnumerable<(string, string)> LastKeys => [("LR", "Trees"), ("B", "Close")];
+
+    private Task SetAsync(Func<ISaveEngineSession, HoneyTree> edit, Func<HoneyTree, string> said) => WriteAsync(s => said(edit(s)));
+
+    private async Task WhoAsync(HoneyTree tree)
+    {
+        // Munchlax caught in another trainer's tree would be illegal: it isn't offered there.
+        var who = new List<PickItem> { new(0, "Nobody", Detail: "The tree is empty.") };
+        for (var group = 1; group <= HoneyTreeService.GroupMunchlax; group++)
+        {
+            if (group == HoneyTreeService.GroupMunchlax && !tree.IsMunchlaxTree) continue;
+            var species = HoneyTreeService.GetGroupSpecies(Session, group);
+            for (var slot = 0; slot < (group == HoneyTreeService.GroupMunchlax ? 1 : species.Count); slot++)
+                who.Add(new(group * 10 + slot, species[slot], Detail: $"{HoneyTreeService.GroupNames[group]}, slot {slot + 1}"));
         }
+        if (await PickerMenu.ShowAsync(_host, tree.Location, who, tree.Group * 10 + (tree.Group is 0 or HoneyTreeService.GroupMunchlax ? 0 : tree.Slot)) is not { } picked) return;
+        await SetAsync(s => HoneyTreeService.SetTree(s, tree.Index, tree.Time, picked.Id / 10, picked.Id % 10, tree.Shakes),
+            x => x.Species == 0 ? $"{x.Location} is empty." : $"{NameOf(x)} is in {x.Location}.");
     }
 
-    /// <summary>Munchlax is only offered on this trainer's Munchlax trees: PKHeX warns a
-    /// Munchlax caught anywhere else is illegal for the TID16/SID16.</summary>
-    private static async Task<int?> PickGroupAsync(Grid host, HoneyTree tree)
+    private async Task ShakesAsync()
     {
-        var groups = Enumerable.Range(0, HoneyTreeService.GroupMunchlax + 1)
-            .Where(g => g != HoneyTreeService.GroupMunchlax || tree.IsMunchlaxTree)
-            .ToArray();
-        var labels = groups.Select(g => HoneyTreeService.GroupNames[g]).ToArray();
-        var choice = await EditorMenu.ShowAsync(host, "Encounter group", null, labels);
-        var index = Array.IndexOf(labels, choice);
-        return index < 0 ? null : groups[index];
+        if (Chosen is not { } on || await StatsPopup.ShowSingleAsync(_host, "Shakes", on.Shakes, HoneyTreeService.MaxShakes) is not { } next || next == on.Shakes) return;
+        await SetAsync(s => HoneyTreeService.SetTree(s, on.Index, on.Time, on.Group, on.Slot, next), x => $"{x.Location} shakes {Words.Count(x.Shakes, "time")}.");
     }
-
-    private static async Task<int?> PickSlotAsync(Grid host, IReadOnlyList<string> species)
-    {
-        var labels = species.Select((name, i) => $"Slot {i + 1} · {name}").ToArray();
-        var choice = await EditorMenu.ShowAsync(host, "Encounter slot", null, labels);
-        var index = Array.IndexOf(labels, choice);
-        return index < 0 ? null : index;
-    }
-
-    private static Task<bool> WriteAsync(BoxBrowserViewModel viewModel, int slot,
-        Func<ISaveEngineSession, HoneyTree> edit, Func<HoneyTree, string> message) =>
-        viewModel.RunMutationAsync(s => new GenerationOutcome(true, message(edit(s))),
-            slot, refreshSlot: false, action: Action);
-
-    private static string TreeLabel(HoneyTree tree) =>
-        $"{(tree.IsMunchlaxTree ? "★ " : "")}{tree.Location} · {tree.SpeciesName}{(tree.IsReady ? " · ready" : "")}";
 }

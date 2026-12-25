@@ -10,7 +10,7 @@ namespace PKForge.Domain;
 public enum SaveFormat
 {
     // Persisted in the identity store. Never renumber existing entries.
-    /// <summary>Let the bytes decide (the historical behaviour).</summary>
+    /// <summary>Let the bytes decide (the default).</summary>
     Auto = 0,
     /// <summary>Stock PKHeX layouts: retail games and hacks that keep a retail save layout.</summary>
     Standard = 1,
@@ -79,6 +79,8 @@ public enum SaveLayoutFamily
     CrystalAdvanceRedux = 16,
     /// <summary>Pokémon Boundless Black 2 (Black 2's blocks twice in 1 MB, 40 boxes, sealed hack data).</summary>
     BoundlessBlack2 = 17,
+    /// <summary>Pokémon Battle Revolution: up to four trainers in one file.</summary>
+    BattleRevolution = 18,
 }
 
 /// <summary>
@@ -112,6 +114,7 @@ public sealed record SaveGameChoice(string Id, string Label, SaveFormat Format, 
 /// <param name="Hidden">Kept off Home and every save picker until the player shows it again.</param>
 /// <param name="AcceptedHackRisk">The player chose "Edit at my own risk" for a save the engine
 /// flagged as a suspected ROM hack (<see cref="LayoutRiskKind.SuspectedHack"/>).</param>
+/// <param name="Locked">The player set the save to read only: nothing but going back to a restore point writes it.</param>
 public sealed record SaveIdentity(
     string DocumentId,
     string? DisplayName = null,
@@ -120,7 +123,8 @@ public sealed record SaveIdentity(
     bool Hidden = false,
     bool AcceptedHackRisk = false,
     bool KeepShown = false,
-    string? ArtKey = null)
+    string? ArtKey = null,
+    bool Locked = false)
 {
     // ArtKey: the player's own cartridge, logo and hero images (see CustomGameArt); it
     // follows the save through renames and game choices.
@@ -129,7 +133,7 @@ public sealed record SaveIdentity(
     // there instead of starting in Hidden saves again at the next scan.
 
     /// <summary>True when the user has customised nothing.</summary>
-    public bool IsEmpty => DisplayName is null && ColorKey is null && GameChoiceId is null && !Hidden && !AcceptedHackRisk && !KeepShown && ArtKey is null;
+    public bool IsEmpty => DisplayName is null && ColorKey is null && GameChoiceId is null && !Hidden && !AcceptedHackRisk && !KeepShown && ArtKey is null && !Locked;
 }
 
 /// <summary>Persists <see cref="SaveIdentity"/> per document.</summary>
@@ -139,9 +143,6 @@ public interface ISaveIdentityStore
 
     /// <summary>Replaces the stored identity (an empty identity removes the entry).</summary>
     void Set(SaveIdentity identity);
-
-    /// <summary>Forgets the user's name, color, game choice, hidden flag and ROM-hack risk acceptance ("reset to detected").</summary>
-    void Reset(string documentId);
 
     /// <summary>Raised with the document id after any change.</summary>
     event Action<string>? Changed;
@@ -239,6 +240,7 @@ public static class SaveIdentityRules
         "Fire Red Extended" => SaveLayoutFamily.FireRedExtended,
         "Crystal Advance Redux" => SaveLayoutFamily.CrystalAdvanceRedux,
         "Boundless Black 2" => SaveLayoutFamily.BoundlessBlack2,
+        "Battle Revolution" => SaveLayoutFamily.BattleRevolution,
         _ => SaveLayoutFamily.Other,
     };
 
@@ -336,10 +338,10 @@ public static class SaveIdentityRules
         [
             new("quetzal", "Pokémon Quetzal", SaveFormat.Quetzal, "Pokémon Quetzal", true),
         ],
-        SaveLayoutFamily.Expansion =>
-        [
-            new("expansion", "pokeemerald-expansion hack", SaveFormat.Expansion, null, true),
-        ],
+        // The hacks recognised by name (Lazarus, Perfect Emerald…) keep their name and art.
+        SaveLayoutFamily.Expansion => detectedLabel is "" or "Pokémon pokeemerald-expansion"
+            ? [new("expansion", "pokeemerald-expansion hack", SaveFormat.Expansion, null, true)]
+            : [new("expansion", detectedLabel, SaveFormat.Expansion, detectedLabel, true)],
         SaveLayoutFamily.SoulGold =>
         [
             new("soulgold", "Pokémon Soul Gold", SaveFormat.SoulGold, "Pokémon Soul Gold", true),
@@ -351,6 +353,10 @@ public static class SaveIdentityRules
         SaveLayoutFamily.BoundlessBlack2 =>
         [
             new("boundlessblack2", "Pokémon Boundless Black 2", SaveFormat.BoundlessBlack2, "Pokémon Boundless Black 2", true),
+        ],
+        SaveLayoutFamily.BattleRevolution =>
+        [
+            new("battle-revolution", BattleRevolution, SaveFormat.Standard, BattleRevolution, false),
         ],
         SaveLayoutFamily.EliteRedux =>
         [
@@ -371,6 +377,24 @@ public static class SaveIdentityRules
         ],
     };
 
+    private const string BattleRevolution = "Pokémon Battle Revolution";
+
+    /// <summary>
+    /// The choice that opens one trainer of a Battle Revolution file (1 to 4). It says whose boxes
+    /// open, not which game this is, so it's never one of <see cref="ChoicesFor"/>. Its label reaches the
+    /// engine like an edition's does: everything that opens this save opens the same trainer.
+    /// </summary>
+    public static SaveGameChoice TrainerChoice(int number) =>
+        new($"battle-revolution-{number}", $"{BattleRevolution} (trainer {number})", SaveFormat.Standard, BattleRevolution, false);
+
+    /// <summary>The trainer a <see cref="TrainerChoice"/> label names, or null.</summary>
+    public static int? TrainerNumberOf(string? label) =>
+        Enumerable.Range(1, 4).Where(number => TrainerChoice(number).Label == label).Select(number => (int?)number).FirstOrDefault();
+
+    /// <summary>The trainer a persisted <see cref="SaveIdentity.GameChoiceId"/> stands for, or null when it names a game.</summary>
+    public static int? TrainerOfChoice(string? id) =>
+        Enumerable.Range(1, 4).Where(number => TrainerChoice(number).Id == id).Select(number => (int?)number).FirstOrDefault();
+
     /// <summary>
     /// True for a save of a shared-format pair (Ruby/Sapphire, FireRed/LeafGreen, Diamond/Pearl,
     /// Red/Blue/Green)
@@ -381,6 +405,14 @@ public static class SaveIdentityRules
         gameChoiceId is null && guess.Label.Contains(" / ", StringComparison.Ordinal)
         && guess.Family is SaveLayoutFamily.RubySapphire or SaveLayoutFamily.FireRedLeafGreen
             or SaveLayoutFamily.DiamondPearl or SaveLayoutFamily.RedBlue;
+
+    /// <summary>What the player is asked of a pair its bytes can't tell apart: "FireRed or LeafGreen?".</summary>
+    public static string EditionQuestion(SaveIdentityGuess guess) =>
+        guess.Label.Replace("Pokémon ", "", StringComparison.Ordinal).Replace(" / ", " or ", StringComparison.Ordinal) + "?";
+
+    /// <summary>Whether a save is of a ROM hack: as the player says, else when its layout is one that only hacks write.</summary>
+    public static bool IsHack(SaveIdentityGuess guess, string? gameChoiceId) =>
+        FindChoice(gameChoiceId, guess.Family, guess.Label)?.IsHack ?? ChoicesFor(guess.Family, guess.Label).All(choice => choice.IsHack);
 
     /// <summary>Every choice across families, for resolving a persisted id.</summary>
     public static SaveGameChoice? FindChoice(string? id, SaveLayoutFamily family, string detectedLabel) =>
@@ -403,7 +435,8 @@ public static class SaveIdentityRules
         "crystal-advance-redux" => SaveFormat.CrystalAdvanceRedux,
         "emerald" or "hack-emerald" or "ruby" or "sapphire" or "hack-rs" or "firered" or "leafgreen" or "hack-frlg"
             or "diamond" or "pearl" or "hack-dp"
-            or "red" or "blue-int" or "green-jp" or "blue-jp" or "hack-rb" => SaveFormat.Standard,
+            or "red" or "blue-int" or "green-jp" or "blue-jp" or "hack-rb"
+            or "battle-revolution" or "battle-revolution-1" or "battle-revolution-2" or "battle-revolution-3" or "battle-revolution-4" => SaveFormat.Standard,
         _ => SaveFormat.Auto,
     };
 
@@ -424,6 +457,7 @@ public static class SaveIdentityRules
 }
 
 /// <summary>What the shelf shows for one save once detection and the user's identity are merged.</summary>
+/// <param name="Trainer">Whose boxes open in a file several trainers share (Battle Revolution, 1 to 4); null for the first.</param>
 public sealed record ResolvedSaveIdentity(
     string DisplayName,
     string GameLabel,
@@ -434,7 +468,9 @@ public sealed record ResolvedSaveIdentity(
     string? GameChoiceId = null,
     bool IsRenamed = false,
     bool IsHidden = false,
-    string? ArtKey = null);
+    string? ArtKey = null,
+    bool IsLocked = false,
+    int? Trainer = null);
 
 public static class SaveIdentityResolver
 {
@@ -455,7 +491,9 @@ public static class SaveIdentityResolver
             choice?.Id,
             renamed,
             identity?.Hidden == true || (isCopy && identity?.KeepShown != true),
-            CustomGameArt.IsValidKey(identity?.ArtKey) ? identity!.ArtKey : null);
+            CustomGameArt.IsValidKey(identity?.ArtKey) ? identity!.ArtKey : null,
+            identity?.Locked == true,
+            guess.Family == SaveLayoutFamily.BattleRevolution ? SaveIdentityRules.TrainerOfChoice(identity?.GameChoiceId) : null);
     }
 }
 
@@ -480,7 +518,8 @@ public static class SaveShelf
             save.ArtLabel ?? "",
             identity?.ColorKey ?? "",
             save.Generation.ToString(System.Globalization.CultureInfo.InvariantCulture),
-            identity?.GameChoiceId ?? "",
+            // Saying the game PKForge had already found changes nothing on the shelf.
+            identity?.GameLabel == save.Guess?.Label ? "" : identity?.GameChoiceId ?? "",
             identity?.IsRenamed == true ? "renamed" : "",
             identity?.ArtKey ?? "");
     }
@@ -492,4 +531,13 @@ public static class SaveShelf
         [.. saves
             .GroupBy(GroupKey, StringComparer.Ordinal)
             .Select(g => (IReadOnlyList<DetectedSave>)[.. g.OrderBy(s => s.IsCopy).ThenByDescending(s => s.LastModified ?? DateTimeOffset.MinValue)])];
+
+    /// <summary>Whether two shelves hold the same files, tile by tile. The order inside a tile doesn't count.</summary>
+    public static bool SameTiles(IReadOnlyList<IReadOnlyList<DetectedSave>> one, IReadOnlyList<IReadOnlyList<DetectedSave>> other)
+    {
+        ArgumentNullException.ThrowIfNull(one);
+        ArgumentNullException.ThrowIfNull(other);
+        return one.Count == other.Count && one.Zip(other).All(pair => pair.First.Count == pair.Second.Count
+            && pair.First.Select(save => save.DocumentId).ToHashSet(StringComparer.Ordinal).SetEquals(pair.Second.Select(save => save.DocumentId)));
+    }
 }

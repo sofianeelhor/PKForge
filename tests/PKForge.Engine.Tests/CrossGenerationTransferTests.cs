@@ -70,7 +70,7 @@ public sealed class CrossGenerationTransferTests
         Assert.Equal(species, target.Snapshot.Slots.Single(s => s.Box == 0 && s.Slot == 0).Species);
     }
 
-    /// <summary>The field report: Torchic from X/Y into Emerald lands, sanitized, with warnings.</summary>
+    /// <summary>Torchic from X/Y into Emerald lands, sanitized, with warnings.</summary>
     [Fact]
     public void Gen6TorchicDowngradesIntoEmerald()
     {
@@ -155,7 +155,7 @@ public sealed class CrossGenerationTransferTests
         Assert.DoesNotContain("backwards", explained);
     }
 
-    /// <summary>Downgrades are no longer refused, so the compatibility check has nothing to say.</summary>
+    /// <summary>Downgrades are not refused, so the compatibility check has nothing to say.</summary>
     [Fact]
     public void DowngradeIsNoLongerARefusal()
     {
@@ -239,7 +239,7 @@ public sealed class CrossGenerationTransferTests
             Assert.Contains("Likely flagged", preview.Verdict);
     }
 
-    /// <summary>A form the game taking it has no model for froze Shield's camp and battles: no
+    /// <summary>A form the game taking it has no model for freezes Shield's camp and battles: no
     /// route may leave one there. The Pokémon takes its base form, as a downgrade does.</summary>
     [Fact]
     public void NoRouteLeavesAFormTheGameLacks()

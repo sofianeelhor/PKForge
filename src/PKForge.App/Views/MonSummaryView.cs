@@ -11,9 +11,9 @@ using SkiaSharp.Views.Maui.Controls;
 namespace PKForge.App.Views;
 
 /// <summary>
-/// The read-only Pokémon summary in the designer's art direction, laid out like the
-/// 1240×1080 second screen it was drawn for: on the left the name banner, the Pokémon
-/// (Showdown's static front sprite, or the stats hexagon on the Stats page) and the species
+/// The read-only Pokémon summary, laid out for a 1240×1080 second screen: on the left
+/// the name banner, the Pokémon (Showdown's static front sprite, or the stats hexagon on
+/// the Stats page) and the species
 /// card (legality, types, ability, item); on the right five icon tabs over a panel of
 /// sections - INFO (trainer, character, items and care), STATS (the stat table and
 /// potential), MOVES (type, category, numbers, PP, verdict, effect), ORIGIN (met data,
@@ -100,11 +100,11 @@ public sealed class MonSummaryView : ContentView
     {
         _sprites = sprites;
         _left.PaintSurface += PaintGuard.Wrap("MonSummaryView.PaintLeft", PaintLeft);
-        _left.Touch += OnLeftTouch;
+        _left.Touch += TouchGuard.Wrap("MonSummaryView.OnLeftTouch", OnLeftTouch);
         _tabs.PaintSurface += PaintGuard.Wrap("MonSummaryView.PaintTabs", PaintTabs);
-        _tabs.Touch += OnTabTouch;
+        _tabs.Touch += TouchGuard.Wrap("MonSummaryView.OnTabTouch", OnTabTouch);
         _page.PaintSurface += PaintGuard.Wrap("MonSummaryView.PaintPage", PaintPage);
-        _page.Touch += OnPageTouch;
+        _page.Touch += TouchGuard.Wrap("MonSummaryView.OnPageTouch", OnPageTouch);
 
         _right.RowDefinitions.Add(new RowDefinition(new GridLength(TabsHeight * _unit)));
         _right.RowDefinitions.Add(new RowDefinition(GridLength.Star));
@@ -227,13 +227,12 @@ public sealed class MonSummaryView : ContentView
 
     // ── Touch: drag to scroll, fling, swipe to turn ──────────────────────────
 
-    private const float TouchSlopDp = 8;
-    private const float SwipeTurnDp = 56;
     private const double FlingFriction = 0.94; // velocity kept per 16 ms frame
-    private SKPoint _touchStart;
-    private double _touchStartScroll;
-    private bool _dragging, _swiping;
-    private readonly List<(long Ms, float Y)> _touchTrail = new();
+    private readonly FingerTracker _finger = new();
+    private readonly FingerTracker _tabFinger = new();
+    // The first clear direction holds for the whole gesture, so no diagonal fight: true reads down, false turns the page.
+    private bool? _reading;
+    private double _wantedScroll;
     private VsyncLoop? _fling;
     private double _flingVelocity; // design pixels per ms
 
@@ -243,47 +242,32 @@ public sealed class MonSummaryView : ContentView
 
     private void OnPageTouch(object? sender, SKTouchEventArgs args)
     {
-        args.Handled = true;
-        var widthPx = _page.CanvasSize.Width;
-        var density = widthPx > 0 && _page.Width > 0 ? (float)(widthPx / _page.Width) : 1f;
-        var point = new SKPoint(args.Location.X / density, args.Location.Y / density);
-        var now = Environment.TickCount64;
-        switch (args.ActionType)
+        var result = _finger.Handle(_page, args);
+        if (args.ActionType == SKTouchAction.Pressed)
         {
-            case SKTouchAction.Pressed:
-                StopFling();
-                this.AbortAnimation(ScrollAnimation);
-                _touchStart = point;
-                _touchStartScroll = _scrollY;
-                _dragging = _swiping = false;
-                _touchTrail.Clear();
-                _touchTrail.Add((now, point.Y));
-                break;
-            case SKTouchAction.Moved:
-                var dx = point.X - _touchStart.X;
-                var dy = point.Y - _touchStart.Y;
-                if (!_dragging && !_swiping && Math.Max(Math.Abs(dx), Math.Abs(dy)) > TouchSlopDp)
-                {
-                    // The first decisive direction wins for the whole gesture: no diagonal fight.
-                    if (Math.Abs(dy) >= Math.Abs(dx)) _dragging = true;
-                    else _swiping = true;
-                }
-                if (_dragging)
-                {
-                    ScrollTo(_touchStartScroll - dy / _unit);
-                    _touchTrail.Add((now, point.Y));
-                    if (_touchTrail.Count > 6) _touchTrail.RemoveAt(0);
-                }
-                break;
-            case SKTouchAction.Released:
-                if (_dragging) StartFling(now);
-                else if (_swiping && Math.Abs(point.X - _touchStart.X) > SwipeTurnDp)
-                    TurnPage(point.X < _touchStart.X ? 1 : -1, raise: true);
-                _dragging = _swiping = false;
-                break;
-            case SKTouchAction.Cancelled:
-                _dragging = _swiping = false;
-                break;
+            // A second finger while the first one drags changes nothing.
+            if (_finger.Moving) return;
+            StopFling();
+            this.AbortAnimation(ScrollAnimation);
+            _reading = null;
+            _wantedScroll = _scrollY;
+            return;
+        }
+        var designPerPx = _page.CanvasSize.Width > 0 && _page.Width > 0 ? _page.Width / _page.CanvasSize.Width / _unit : 1;
+        switch (result)
+        {
+            case FingerResult.Drag:
+                _reading ??= Math.Abs(_finger.At.Y - _finger.Start.Y) >= Math.Abs(_finger.At.X - _finger.Start.X);
+                if (_reading == false) return;
+                // Past an end the finger doesn't wind up: on its way back the page follows at once.
+                _wantedScroll = Math.Clamp(_wantedScroll - _finger.Delta.Y * designPerPx, 0, MaxScroll);
+                ScrollTo(_wantedScroll);
+                return;
+            case FingerResult.SwipeLeft when _reading != true: TurnPage(1, raise: true); return;
+            case FingerResult.SwipeRight when _reading != true: TurnPage(-1, raise: true); return;
+            case FingerResult.Lifted or FingerResult.SwipeLeft or FingerResult.SwipeRight or FingerResult.SwipeUp or FingerResult.SwipeDown when _reading == true:
+                StartFling(-_finger.Speed.Y * designPerPx);
+                return;
         }
     }
 
@@ -295,14 +279,10 @@ public sealed class MonSummaryView : ContentView
         _page.InvalidateSurface();
     }
 
-    private void StartFling(long now)
+    /// <param name="velocity">Design pixels per ms; a finger that rested before lifting has none.</param>
+    private void StartFling(double velocity)
     {
-        // Velocity over the last ~100 ms of the trail; a finger that stopped before lifting does not fling.
-        var recent = _touchTrail.Where(t => now - t.Ms <= 100).ToList();
-        if (recent.Count < 2) return;
-        var span = recent[^1].Ms - recent[0].Ms;
-        if (span <= 0) return;
-        _flingVelocity = -(recent[^1].Y - recent[0].Y) / span / _unit;
+        _flingVelocity = velocity;
         if (Math.Abs(_flingVelocity) < 0.1 / _unit) return;
         _fling ??= CreateFlingTimer();
         _fling.Start();
@@ -355,7 +335,7 @@ public sealed class MonSummaryView : ContentView
         for (var i = 1; i < 5; i++)
         {
             var x = TabLeft + i * TabStep;
-            c.DrawLine(x + TabSlant, TabTop, x, bottom, edge);
+            c.DrawLinePx(x + TabSlant, TabTop, x, bottom, edge);
         }
         var active = (int)_pageKind;
         var ax = TabLeft + active * TabStep;
@@ -377,10 +357,11 @@ public sealed class MonSummaryView : ContentView
 
     private void OnTabTouch(object? sender, SKTouchEventArgs args)
     {
-        args.Handled = true;
-        if (args.ActionType != SKTouchAction.Pressed || _tabs.CanvasSize.Width <= 0) return;
+        if (_tabFinger.Tap(_tabs, args) is not { } at || _tabs.CanvasSize.Width <= 0) return;
         var designPerPx = (float)(_tabs.Width / _tabs.CanvasSize.Width) / _unit;
-        var x = args.Location.X * designPerPx;
+        var x = at.X * designPerPx;
+        // The strip is wider than its tabs: the empty end is no tab.
+        if (x > TabLeft + TabStep * 4 + TabWidth) return;
         var index = Math.Clamp((int)Math.Floor((x - TabLeft) / TabStep), 0, 4);
         SetPage((SummaryPage)index, raise: true);
     }
@@ -392,8 +373,8 @@ public sealed class MonSummaryView : ContentView
         args.Handled = false;
         if (args.ActionType != SKTouchAction.Pressed || _cryChip.IsEmpty || _left.CanvasSize.Width <= 0) return;
         var designPerPx = (float)(_left.Width / _left.CanvasSize.Width) / _unit;
-        // A little slack around the chip: it is small for a finger on the lower screen.
-        if (!SKRect.Inflate(_cryChip, 14, 14).Contains(args.Location.X * designPerPx, args.Location.Y * designPerPx)) return;
+        // Wide slack around the chip: it is small for a finger, and nothing else here is touched.
+        if (!SKRect.Inflate(_cryChip, 40, 40).Contains(args.Location.X * designPerPx, args.Location.Y * designPerPx)) return;
         args.Handled = true;
         PlayCry();
     }
@@ -438,7 +419,7 @@ public sealed class MonSummaryView : ContentView
 
         // The name banner, run off the left edge like the games' own.
         using (var frame = new SKPaint { Color = NameFrame, IsAntialias = true })
-            c.DrawRoundRect(new SKRect(-40, 10, 600, 104), 26, 26, frame);
+            c.DrawRoundRectPx(new SKRect(-40, 10, 600, 104), 26, 26, frame);
         using (var banner = Tab(new SKRect(-40, 34, 570, 118), 0, 40))
         {
             Fill(c, banner, StoragePaint.BannerTop, StoragePaint.BannerBottom);
@@ -464,7 +445,7 @@ public sealed class MonSummaryView : ContentView
         {
             // On a chip in the banner's frame colour, so it reads on every theme's backdrop.
             var chip = new SKRect(576 - SummaryInk.Width(level, 30, bold: true) - 36, 124, 590, 168);
-            using (var frame = new SKPaint { Color = NameFrame, IsAntialias = true }) c.DrawRoundRect(chip, 22, 22, frame);
+            using (var frame = new SKPaint { Color = NameFrame, IsAntialias = true }) c.DrawRoundRectPx(chip, 22, 22, frame);
             SummaryInk.Draw(c, level, 572, SummaryInk.Center(146, 30), 30, Pksm.Ink, bold: true, align: SKTextAlign.Right);
         }
         // The cry chip starts the row under the ball, level with the level chip; the caption follows it.
@@ -588,29 +569,29 @@ public sealed class MonSummaryView : ContentView
 
         using (var back = Polygon(_ => radius + 20))
         using (var paint = new SKPaint { Color = StoragePaint.Well.WithAlpha(215), IsAntialias = true })
-            c.DrawPath(back, paint);
+            c.DrawPathPx(back, paint);
         using (var ring = new SKPaint { Color = EditorPaint.Label, IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = 3 })
         {
             foreach (var fraction in new[] { 0.25f, 0.5f, 0.75f, 1f })
             {
                 using var path = Polygon(_ => radius * fraction);
-                c.DrawPath(path, ring);
+                c.DrawPathPx(path, ring);
             }
             ring.StrokeWidth = 2;
             ring.Color = ring.Color.WithAlpha(200);
-            for (var i = 0; i < 6; i++) c.DrawLine(new SKPoint(cx, cy), Point(i, radius), ring);
+            for (var i = 0; i < 6; i++) c.DrawLinePx(new SKPoint(cx, cy), Point(i, radius), ring);
         }
         using (var basePath = Polygon(i => radius * Math.Min(1f, (RadarOrder[i] < s.BaseStats.Count ? s.BaseStats[RadarOrder[i]] : 0) / 180f)))
         using (var baseFill = new SKPaint { Color = ColorTheme.Current.RadarFill.WithAlpha(50), IsAntialias = true })
-            c.DrawPath(basePath, baseFill);
+            c.DrawPathPx(basePath, baseFill);
         using (var shape = Polygon(i => radius * Math.Max(0.04f, s.Stats[RadarOrder[i]] / top)))
         {
             using var fill = new SKPaint { Color = Cyan.WithAlpha(120), IsAntialias = true };
             using var line = new SKPaint { Color = ColorTheme.Current.RadarInk, IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = 4, StrokeJoin = SKStrokeJoin.Round };
-            c.DrawPath(shape, fill);
-            c.DrawPath(shape, line);
+            c.DrawPathPx(shape, fill);
+            c.DrawPathPx(shape, line);
             using var dot = new SKPaint { Color = ColorTheme.Current.RadarInk, IsAntialias = true };
-            for (var i = 0; i < 6; i++) c.DrawCircle(Point(i, radius * Math.Max(0.04f, s.Stats[RadarOrder[i]] / top)), 9, dot);
+            for (var i = 0; i < 6; i++) c.DrawCirclePx(Point(i, radius * Math.Max(0.04f, s.Stats[RadarOrder[i]] / top)), 9, dot);
         }
         var nature = s.Fields?.StatNature ?? s.Nature;
         var up = nature is { } n1 ? NatureFacts.Raised(n1) : null;
@@ -630,8 +611,8 @@ public sealed class MonSummaryView : ContentView
     {
         var card = new SKRect(24, top, 590, top + 430);
         using (var shadow = new SKPaint { Color = ColorTheme.Current.Shadow.WithAlpha(150), IsAntialias = true, MaskFilter = SKMaskFilter.CreateBlur(SKBlurStyle.Normal, 7) })
-            c.DrawRoundRect(SKRect.Create(card.Left, card.Top + 8, card.Width, card.Height), 28, 28, shadow);
-        using (var fill = new SKPaint { Color = CardFill, IsAntialias = true }) c.DrawRoundRect(card, 28, 28, fill);
+            c.DrawRoundRectPx(SKRect.Create(card.Left, card.Top + 8, card.Width, card.Height), 28, 28, shadow);
+        using (var fill = new SKPaint { Color = CardFill, IsAntialias = true }) c.DrawRoundRectPx(card, 28, 28, fill);
 
         // Ability and item rows first, so the card's rim and the tab draw over their ends.
         var ability = s.IsEgg ? "—" : s.AbilityName ?? "—";
@@ -641,17 +622,17 @@ public sealed class MonSummaryView : ContentView
         {
             var y = top + 194 + i * 96;
             using var band = new SKPaint { Color = i == 0 ? CardRow : CardFill };
-            c.DrawRect(new SKRect(27, y, 587, y + 92), band);
+            c.DrawRectPx(new SKRect(27, y, 587, y + 92), band);
             SummaryInk.Draw(c, rows[i].Label, 60, SummaryInk.Center(y + 46, 40), 40, LabelInk);
             SummaryInk.Draw(c, SummaryInk.Fit(rows[i].Value, 40, 360), 560, SummaryInk.Center(y + 46, 40), 40, ValueInk, align: SKTextAlign.Right);
         }
         using (var rim = new SKPaint { Color = CardEdge, IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = 3 })
-            c.DrawRoundRect(SKRect.Inflate(card, -1.5f, -1.5f), 28, 28, rim);
+            c.DrawRoundRectPx(SKRect.Inflate(card, -1.5f, -1.5f), 28, 28, rim);
 
         using (var tab = Tab(new SKRect(24, top, 420, top + 78), 24, 36))
         {
             using var fill = new SKPaint { Color = SpeciesFill, IsAntialias = true };
-            c.DrawPath(tab, fill);
+            c.DrawPathPx(tab, fill);
             Outline(c, tab, SpeciesEdge, 3);
         }
         var species = s.FormName.Length > 0 ? $"{s.SpeciesName} ({s.FormName})" : s.SpeciesName;
@@ -709,10 +690,10 @@ public sealed class MonSummaryView : ContentView
         // The panel the tabs sit on, running off the right and bottom edges.
         var panel = new SKRect(0, PanelTop, size.Width + 40, size.Height + 40);
         using (var shadow = new SKPaint { Color = ColorTheme.Current.Shadow.WithAlpha(150), IsAntialias = true, MaskFilter = SKMaskFilter.CreateBlur(SKBlurStyle.Normal, 7) })
-            c.DrawRoundRect(SKRect.Create(panel.Left - 6, panel.Top + 8, panel.Width, panel.Height), 40, 40, shadow);
-        using (var fill = new SKPaint { Color = PanelFill, IsAntialias = true }) c.DrawRoundRect(panel, 40, 40, fill);
+            c.DrawRoundRectPx(SKRect.Create(panel.Left - 6, panel.Top + 8, panel.Width, panel.Height), 40, 40, shadow);
+        using (var fill = new SKPaint { Color = PanelFill, IsAntialias = true }) c.DrawRoundRectPx(panel, 40, 40, fill);
         using (var rim = new SKPaint { Color = Cyan, IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = 4 })
-            c.DrawRoundRect(SKRect.Inflate(panel, -2, -2), 38, 38, rim);
+            c.DrawRoundRectPx(SKRect.Inflate(panel, -2, -2), 38, 38, rim);
 
         c.Save();
         c.ClipRect(new SKRect(4, TabsHeight + 4, size.Width, size.Height)); // scrolled rows never show between the tabs
@@ -726,7 +707,7 @@ public sealed class MonSummaryView : ContentView
             var length = (float)Math.Max(40, viewport * viewport / _contentHeight);
             var y = ContentTop + (float)(_scrollY / MaxScroll) * (viewport - length);
             using var thumb = new SKPaint { IsAntialias = true, Color = ColorTheme.Current.Bright.WithAlpha(0x70) };
-            c.DrawRoundRect(new SKRect(size.Width - 9, y, size.Width - 4, y + length), 2.5f, 2.5f, thumb);
+            c.DrawRoundRectPx(new SKRect(size.Width - 9, y, size.Width - 4, y + length), 2.5f, 2.5f, thumb);
         }
         PerfTrace.Log("summary.paint-page", watch);
     }
@@ -767,7 +748,7 @@ public sealed class MonSummaryView : ContentView
         var details = string.IsNullOrWhiteSpace(detail) ? [] : SummaryInk.Wrap(detail, 26, right - ValueX - 8);
         var height = 98 + 34 * details.Count;
         if (c is null) return height;
-        using (var column = new SKPaint { Color = LabelColumn }) c.DrawRect(new SKRect(4, y, LabelColumnRight, y + height - 6), column);
+        using (var column = new SKPaint { Color = LabelColumn }) c.DrawRectPx(new SKRect(4, y, LabelColumnRight, y + height - 6), column);
         var valueY = details.Count > 0 ? y + 46 : y + height / 2f;
         // A long caption ("Hidden Power") shrinks a little before it is cut.
         var labelSize = 38f;
@@ -816,10 +797,10 @@ public sealed class MonSummaryView : ContentView
         for (var i = 0; i < rows.Length; i++)
         {
             var (color, edge, middle) = rows[i];
-            using var shader = SKShader.CreateLinearGradient(new SKPoint(left, 0), new SKPoint(right, 0),
+            using var shader = PixelArt.LinearGradient(new SKPoint(left, 0), new SKPoint(right, 0),
                 [color.WithAlpha(edge), color.WithAlpha(middle), color.WithAlpha(edge)], SKShaderTileMode.Clamp);
             using var paint = new SKPaint { Shader = shader };
-            c.DrawRect(new SKRect(left, y + i, right, y + i + 1), paint);
+            c.DrawRectPx(new SKRect(left, y + i, right, y + i + 1), paint);
         }
     }
 
@@ -872,7 +853,7 @@ public sealed class MonSummaryView : ContentView
         if (s.Pokerus is { } rus)
             blocks.Add(rus.Status switch
             {
-                PokerusStatus.Infectious => Row("Pokérus", "Infected", $"Strain {rus.Strain}, {rus.Days} day(s) left"),
+                PokerusStatus.Infectious => Row("Pokérus", "Infected", $"Strain {rus.Strain}, {Words.Count(rus.Days, "day")} left"),
                 PokerusStatus.Cured => Row("Pokérus", "Cured", "EV gains stay doubled"),
                 _ => Row("Pokérus", "Never infected"),
             });
@@ -1080,7 +1061,7 @@ public sealed class MonSummaryView : ContentView
         var lines = groups.Sum(g => (g.Types.Count + perRow - 1) / perRow);
         var height = 24 + lines * (PlateH + PlateGap) + 14;
         if (c is null) return height;
-        using (var column = new SKPaint { Color = LabelColumn }) c.DrawRect(new SKRect(4, y, LabelColumnRight, y + height - 6), column);
+        using (var column = new SKPaint { Color = LabelColumn }) c.DrawRectPx(new SKRect(4, y, LabelColumnRight, y + height - 6), column);
         SummaryInk.Draw(c, label, LabelX, SummaryInk.Center(y + 24 + PlateH / 2, 38), 38, LabelInk);
         var top = y + 24;
         foreach (var (tag, color, types) in groups)
@@ -1123,7 +1104,7 @@ public sealed class MonSummaryView : ContentView
             yield return Row(trip.At.LocalDateTime.ToString("yyyy-MM-dd"), $"{trip.FromGame} → {trip.ToGame}",
                 trip.Restored ? $"Got its {trip.ToGame} data back." : null,
                 null);
-        if (history.Trips.Count > 8) yield return Text($"And {history.Trips.Count - 8} earlier trip(s).", SubInk);
+        if (history.Trips.Count > 8) yield return Text($"And {Words.Count(history.Trips.Count - 8, "earlier trip")}.", SubInk);
         var kept = history.Departures.Select(d => d.Game).Distinct(StringComparer.Ordinal).ToList();
         if (kept.Count > 0)
             yield return Text($"Saved copies: {string.Join("\u00A0· ", kept)}. Each comes back when it returns there.", SubInk);
@@ -1165,7 +1146,7 @@ public sealed class MonSummaryView : ContentView
         {
             // Non-breaking before each dot, so a wrapped line never starts with one.
             blocks.Add(Text(string.Join("\u00A0· ", s.RibbonNames), Gold));
-            blocks.Add(Text($"{s.RibbonCount} ribbon(s)  ·  {s.MarkCount} mark(s)", SubInk));
+            blocks.Add(Text($"{Words.Count(s.RibbonCount, "ribbon")}  ·  {Words.Count(s.MarkCount, "mark")}", SubInk));
         }
         else blocks.Add(Text("No ribbons or marks yet.", SubInk));
         if (history is { Trips.Count: > 0 }) blocks.AddRange(HistoryBlocks(history));
@@ -1215,7 +1196,7 @@ public sealed class MonSummaryView : ContentView
             LegalityJudgement.Fishy => ("Fishy", Orange),
             _ => ("Valid", Pksm.Legal),
         };
-        using (var dot = new SKPaint { Color = tone, IsAntialias = true }) c.DrawCircle(53, y + 39, 11, dot);
+        using (var dot = new SKPaint { Color = tone, IsAntialias = true }) c.DrawCirclePx(53, y + 39, 11, dot);
         SummaryInk.Draw(c, check.Name, 82, SummaryInk.Center(y + 38, 36), 36, check.Judgement == LegalityJudgement.Valid ? ValueInk : Pksm.Ink);
         SummaryInk.Draw(c, word, right - 12, SummaryInk.Center(y + 38, 32), 32, tone, align: SKTextAlign.Right);
         for (var i = 0; i < reasons.Count; i++)
@@ -1275,9 +1256,9 @@ public sealed class MonSummaryView : ContentView
     private static void Fill(SKCanvas c, SKPath path, SKColor top, SKColor bottom)
     {
         var bounds = path.Bounds;
-        using var shader = SKShader.CreateLinearGradient(new SKPoint(0, bounds.Top), new SKPoint(0, bounds.Bottom), [top, bottom], SKShaderTileMode.Clamp);
+        using var shader = PixelArt.LinearGradient(new SKPoint(0, bounds.Top), new SKPoint(0, bounds.Bottom), [top, bottom], SKShaderTileMode.Clamp);
         using var paint = new SKPaint { Shader = shader, IsAntialias = true };
-        c.DrawPath(path, paint);
+        c.DrawPathPx(path, paint);
     }
 
     private static void Outline(SKCanvas c, SKPath path, SKColor color, float width)
@@ -1286,7 +1267,7 @@ public sealed class MonSummaryView : ContentView
         c.Save();
         c.ClipPath(path, antialias: true);
         using var paint = new SKPaint { Color = color, IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = width * 2, StrokeJoin = SKStrokeJoin.Miter };
-        c.DrawPath(path, paint);
+        c.DrawPathPx(path, paint);
         c.Restore();
     }
 }

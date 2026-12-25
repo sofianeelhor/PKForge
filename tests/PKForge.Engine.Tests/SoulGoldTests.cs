@@ -145,9 +145,8 @@ public sealed class SoulGoldTests
         if (sample is null) return;
         using var session = Open(sample);
         var trainer = session.GetTrainer();
-        Assert.Equal("Mia", trainer.Name);
+        Assert.Equal("BE421756109D", PlayerFacts.Of(trainer.Name, trainer.TID, trainer.SID, trainer.Money));
         Assert.Equal(1, trainer.Gender);
-        Assert.Equal(1684u, trainer.Money);
         var stats = session.GetTrainerStats();
         Assert.True(stats.SupportsCoins);
         Assert.Equal(0, stats.Coins);

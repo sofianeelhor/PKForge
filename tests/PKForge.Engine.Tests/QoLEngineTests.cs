@@ -5,7 +5,7 @@ using Xunit;
 
 namespace PKForge.Engine.Tests;
 
-/// <summary>Covers the expert QoL engine surface: dex editing, living-dex gaps,
+/// <summary>The engine's convenience tools: dex editing, living-dex gaps,
 /// shiny-safe nature rerolls, Showdown box export, the Nuzlocke report and presets.</summary>
 public sealed class QoLEngineTests
 {

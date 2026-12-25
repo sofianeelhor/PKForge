@@ -4,17 +4,16 @@ namespace PKForge.App.Views;
 
 /// <summary>
 /// Background music, the same menu from Home and from the Poképark's options: play/pause, skip,
-/// the music of each place (the menus, the park by day, the park by night), the library, order,
-/// autostart.
+/// the music of each place (PKForge's own, or the player's files), the library, order, autostart.
 /// </summary>
 public static class MusicMenu
 {
-    private static readonly (MusicPlace Place, string Name, string Detail)[] Places =
+    internal static readonly (MusicPlace Place, string Name, string Detail)[] Places =
     [
         (MusicPlace.Menus, "Menus", "Everywhere without its own music."),
         (MusicPlace.Home, "Home", ""),
         (MusicPlace.Boxes, "Boxes", ""),
-        (MusicPlace.Bank, "Bank", "Plays in the Bank."),
+        (MusicPlace.Bank, "Bank", ""),
         (MusicPlace.ParkDay, "Park by day", "Morning and afternoon."),
         (MusicPlace.ParkNight, "Park by night", "Evening and night."),
     ];
@@ -23,22 +22,21 @@ public static class MusicMenu
     {
         var music = IPlatformApplication.Current?.Services.GetService<IMusicPlayer>();
         if (music is null) return;
-        var start = 0;
+        string? last = null;
 
         while (true)
         {
             var order = music.Order == MusicOrder.Shuffle ? "Shuffle" : "In order";
             var auto = music.Autostart ? "ON" : "OFF";
-            var message = music.IsPlaying && music.CurrentIndex is { } index && index < music.Library.Count
-                ? $"Playing: {music.Library[index].Title}"
-                : music.IsOn && music.Library.Count > 0 ? $"Silence here ({PlaceName(music.Place)})."
-                : $"Library: {music.Library.Count} track(s)";
+            var message = music.IsPlaying && music.Current is { } track ? $"Playing: {track.Title}"
+                : music.IsOn && music.IsSilent ? $"Silence here ({PlaceName(music.Place)})."
+                : "";
             if (music is Platforms.Android.MusicPlayer { LastError: { } error })
-                message += $"\nLast error: {error}";
+                message = $"{message}\nLast error: {error}".Trim();
             PadOption[] options =
             [
                 new(music.IsOn ? "Pause" : "Play", IconPath: music.IsOn ? "pause" : "play"),
-                new("Skip to next track", IconPath: "skip"),
+                .. music.CanSkip ? new PadOption[] { new("Skip to next track", IconPath: "skip") } : [],
                 new($"Volume: {music.Volume}%", IconPath: "music"),
                 .. Places.Select(p => new PadOption($"{p.Name}: {MusicPlaces.Describe(p.Place, music.SourceFor(p.Place), music.Library)}",
                     IconPath: p.Place switch
@@ -55,8 +53,10 @@ public static class MusicMenu
                 new($"Order: {order}", IconPath: "shuffle"),
                 new($"Autostart: {auto}", IconPath: "settings", Detail: "When PKForge opens."),
             ];
+            // Rows come and go and their values change: the cursor goes back to the same one by its name.
+            var start = Math.Max(0, Array.FindIndex(options, o => Row(o.Label) == last));
             var choice = await PadMenu.ShowAtAsync(host, "Background music", message, start, options);
-            start = Math.Max(0, Array.FindIndex(options, o => o.Label == choice));
+            last = choice is null ? null : Row(choice);
             if (Places.FirstOrDefault(p => choice?.StartsWith(p.Name + ": ", StringComparison.Ordinal) == true) is { Name: not null } place)
             {
                 await PickAsync(host, music, place.Place, status);
@@ -71,20 +71,9 @@ public static class MusicMenu
                 case "Pause": music.Pause(); break;
                 case "Skip to next track": music.Skip(); break;
                 case var add when add?.StartsWith("Add music files", StringComparison.Ordinal) == true:
-                {
-                    var picker = IPlatformApplication.Current?.Services.GetService<IDocumentPicker>();
-                    if (picker is null) break;
-                    var documents = await picker.PickManyAsync();
-                    if (documents.Count == 0) break;
-                    var added = music.Add(documents);
-                    status(added > 0 ? $"Added {added} track(s) to the music library." : "Those files are already in the library.");
+                    await AddAsync(music, status);
                     break;
-                }
-                case "Clear library":
-                    var confirmed = await PadMenu.ConfirmAsync(host, "Clear music library?",
-                        "Your audio files stay on the device.", "Clear");
-                    if (confirmed) music.Clear();
-                    break;
+                case "Clear library": await ClearAsync(host, music); break;
                 case var o when o?.StartsWith("Order: ", StringComparison.Ordinal) == true:
                     music.SetOrder(music.Order == MusicOrder.InOrder ? MusicOrder.Shuffle : MusicOrder.InOrder);
                     break;
@@ -96,6 +85,33 @@ public static class MusicMenu
             }
         }
     }
+
+    private static async Task AddAsync(IMusicPlayer music, Action<string> status)
+    {
+        var picker = IPlatformApplication.Current?.Services.GetService<IDocumentPicker>();
+        if (picker is null) return;
+        var documents = await picker.PickManyAsync();
+        if (documents.Count == 0) return;
+        var added = music.Add(documents);
+        status(added > 0 ? $"Added {Words.Count(added, "track")} to the music library." : "Those files are already in the library.");
+    }
+
+    private static async Task ClearAsync(Grid host, IMusicPlayer music)
+    {
+        if (await PadMenu.ConfirmAsync(host, "Clear music library?", "Your audio files stay on the device.", "Clear")) music.Clear();
+    }
+
+    /// <summary>The player's own files: adds some; once there are, they can all go too.</summary>
+    internal static async Task FilesAsync(Grid host, IMusicPlayer music, Action<string> status)
+    {
+        if (music.Library.Count == 0) { await AddAsync(music, status); return; }
+        var choice = await PadMenu.ShowAsync(host, "Music files", null,
+            new PadOption("Add music files", IconPath: "folder"), new PadOption("Clear library", IconPath: "delete", Detail: "Your audio files stay on the device."));
+        if (choice == "Add music files") await AddAsync(music, status);
+        else if (choice == "Clear library") await ClearAsync(host, music);
+    }
+
+    private static string Row(string label) => label.Split(':', '(')[0];
 
     /// <summary>A screen with music of its own came to the front.</summary>
     public static void Enter(MusicPlace place) =>
@@ -121,7 +137,7 @@ public static class MusicMenu
         while (true)
         {
             var current = MusicPlaces.StepVolume(music.Volume, 0);
-            var options = steps.Select(v => new PadOption($"{v}%", IconPath: v == current ? "check" : "music",
+            var options = steps.Select(v => new PadOption($"{v}%", IconPath: v == current ? "legal" : "music",
                 Detail: v == 0 ? "Muted." : null)).ToArray();
             var choice = await PadMenu.ShowAtAsync(host, "Music volume", "",
                 Array.IndexOf(steps, current), options);
@@ -131,44 +147,43 @@ public static class MusicMenu
     }
 
     /// <summary>
-    /// A place's music: the default (the whole library for the menus, the menus' music for the
-    /// park), every track, silence, or the tracks ticked in the list. Ticking a track keeps the
-    /// menu open on it, so several can be ticked in a row; B goes back.
+    /// A place's music: PKForge's own, the menus', every track, silence, or the tracks ticked in the
+    /// list (PKForge's, then the player's). Ticking a track keeps the menu open on it, so several can
+    /// be ticked in a row; B goes back.
     /// </summary>
-    private static async Task PickAsync(Grid host, IMusicPlayer music, MusicPlace place, Action<string> status)
+    internal static async Task PickAsync(Grid host, IMusicPlayer music, MusicPlace place, Action<string> status)
     {
         var (_, name, detail) = Places.First(p => p.Place == place);
         var start = 0;
         while (true)
         {
-            var source = music.SourceFor(place);
             var library = music.Library;
-            var titles = UniqueTitles(library);
-            var fallback = place == MusicPlace.Menus ? "All tracks" : "Same as menus";
+            var source = MusicPlaces.Resolve(music.SourceFor(place), library);
+            MusicTrack[] tracks = [.. PkforgeMusic.Tracks, .. library];
+            var titles = UniqueTitles(tracks);
             var ticked = source.Kind == MusicSourceKind.Tracks ? source.Tracks.ToHashSet() : [];
             PadOption Option(string label, bool on, string icon, string? optionDetail = null) =>
-                new(label, IconPath: on ? "check" : icon, Detail: optionDetail);
+                new(label, IconPath: on ? "legal" : icon, Detail: optionDetail);
             var options = new List<PadOption>
             {
-                Option(fallback, source.Kind == MusicSourceKind.Default || (source.Kind == MusicSourceKind.AllTracks && place == MusicPlace.Menus), "music",
-                    place == MusicPlace.Menus ? "The whole library." : ""),
             };
+            if (MusicPlaces.HasItsOwn(place))
+                options.Add(Option("Default", source.Kind == MusicSourceKind.Default, "music", PkforgeMusic.For(place).Title));
             if (place != MusicPlace.Menus)
-                options.Add(Option("All tracks", source.Kind == MusicSourceKind.AllTracks, "music", "The whole library."));
+                options.Add(Option("Same as menus", MusicPlaces.FollowsMenus(place, source), "music"));
+            options.Add(Option("All tracks", source.Kind == MusicSourceKind.AllTracks, "music", library.Count > 0 ? "Your whole library." : null));
             options.Add(Option("Shuffle", source.Kind == MusicSourceKind.Shuffle, "shuffle", ""));
             options.Add(Option("Silence", source.Kind == MusicSourceKind.Silence, "close", "No music here."));
-            for (var i = 0; i < library.Count; i++)
-                options.Add(Option(titles[i], ticked.Contains(library[i].DocumentId), "music"));
-            var message = library.Count == 0
-                ? $"{detail} Add music files first to pick tracks."
-                : $"{detail} Tick one or more tracks.";
+            for (var i = 0; i < tracks.Length; i++)
+                options.Add(Option(titles[i], ticked.Contains(tracks[i].DocumentId), "music"));
+            var message = $"{detail} Tick one or more tracks.".Trim();
             var choice = await PadMenu.ShowAtAsync(host, $"Music: {name}", message, start, options.ToArray());
             if (choice is null) return;
             start = Math.Max(0, options.FindIndex(o => o.Label == choice));
             var track = Array.IndexOf(titles, choice);
             if (track >= 0)
             {
-                var id = library[track].DocumentId;
+                var id = tracks[track].DocumentId;
                 music.SetSource(place, MusicSource.Of(ticked.Contains(id) ? ticked.Where(t => t != id) : ticked.Append(id)));
                 continue;
             }
@@ -176,7 +191,8 @@ public static class MusicMenu
             {
                 "Silence" => MusicSource.Silence,
                 "Shuffle" => MusicSource.Shuffle,
-                "All tracks" when place != MusicPlace.Menus => MusicSource.AllTracks,
+                "All tracks" => MusicSource.AllTracks,
+                "Same as menus" when MusicPlaces.HasItsOwn(place) => MusicSource.SameAsMenus,
                 _ => MusicSource.Default,
             });
             status($"{name}: {MusicPlaces.Describe(place, music.SourceFor(place), library)}.");
@@ -193,7 +209,7 @@ public static class MusicMenu
         {
             var title = library[i].Title;
             seen[title] = seen.GetValueOrDefault(title) + 1;
-            titles[i] = seen[title] == 1 && title is not ("All tracks" or "Same as menus" or "Silence" or "Shuffle") ? title : $"{title} ({seen[title]})";
+            titles[i] = seen[title] == 1 && title is not ("Default" or "All tracks" or "Same as menus" or "Silence" or "Shuffle") ? title : $"{title} ({seen[title]})";
         }
         return titles;
     }

@@ -48,7 +48,7 @@ public sealed class GameSound
     public async Task<Task?> StartAsync()
     {
         if (!IsOn || _away) return null;
-        return await Task.Run(OpenAsync) is { } ended ? Task.WhenAny(ended, Task.Delay(_longest)) : null;
+        return await Task.Run<Task?>(Open) is { } ended ? Task.WhenAny(ended, Task.Delay(_longest)) : null;
     }
 
     /// <summary>Cuts this sound if it is the one playing.</summary>
@@ -74,12 +74,13 @@ public sealed class GameSound
     private static Platforms.Android.MusicPlayer? Music =>
         IPlatformApplication.Current?.Services.GetService<Domain.IMusicPlayer>() as Platforms.Android.MusicPlayer;
 
-    private async Task<Task?> OpenAsync()
+    private Task? Open()
     {
         global::Android.Media.MediaPlayer? player = null;
         try
         {
-            var path = await CopyAsync();
+            // MediaPlayer cannot read the APK's compressed assets: the sound plays from the package's copy on the device.
+            var path = AppPackage.PathOf("sounds/" + _file);
             player = new global::Android.Media.MediaPlayer();
             player.SetAudioAttributes(new global::Android.Media.AudioAttributes.Builder()
                 .SetUsage(global::Android.Media.AudioUsageKind.Game)!
@@ -115,18 +116,6 @@ public sealed class GameSound
             AppLog.Warn("sound", $"{_file} could not play: {error.Message}");
             return null;
         }
-    }
-
-    /// <summary>MediaPlayer cannot read the APK's compressed assets: the sound plays from a copy in the cache.</summary>
-    private async Task<string> CopyAsync()
-    {
-        var path = Path.Combine(FileSystem.CacheDirectory, _file);
-        if (File.Exists(path)) return path;
-        await using var asset = await FileSystem.OpenAppPackageFileAsync("sounds/" + _file);
-        var partial = path + ".part";
-        await using (var file = File.Create(partial)) await asset.CopyToAsync(file);
-        File.Move(partial, path, overwrite: true);
-        return path;
     }
 
     private static void StopAny()

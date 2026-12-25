@@ -1,99 +1,52 @@
 using PKForge.App.Services;
-using PKForge.App.Theme;
+using SkiaSharp;
+using SkiaSharp.Views.Maui.Controls;
 
 namespace PKForge.App.Views;
 
 /// <summary>
-/// The About window: version, authorship, and credits, in the same paper-panel
-/// chrome as the trainer card. Gamepad-native: B or the CLOSE capsule dismisses.
+/// The About window: version, authorship and credits, painted as the app's other menus
+/// (<see cref="AboutCard"/>). B, the Close key or a tap outside the card dismisses it.
 /// </summary>
 public static class AboutPopup
 {
-
     public static Task ShowAsync(Grid host)
     {
         var result = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var version = AppInfo.Current.VersionString;
         var diagnostic = AppInfo.Current.PackageName?.EndsWith(".debug", StringComparison.OrdinalIgnoreCase) == true;
 
-        View Row(string caption, string value)
-        {
-            var valueLabel = new Label
-            {
-                Text = value,
-                FontSize = 14,
-                FontFamily = DsChrome.PixelFont,
-                TextColor = UiTokens.Ink0,
-                VerticalTextAlignment = TextAlignment.Center,
-            };
-            var grid = new Grid
-            {
-                ColumnSpacing = 8,
-                ColumnDefinitions = [new(new GridLength(140)), new(GridLength.Star)],
-                Children =
-                {
-                    new Label { Text = caption, FontSize = UiTokens.TextSmall, FontFamily = DsChrome.PixelFont, FontAttributes = FontAttributes.Bold, TextColor = UiTokens.InkSoft, VerticalTextAlignment = TextAlignment.Center },
-                    valueLabel,
-                },
-            };
-            Grid.SetColumn(valueLabel, 1);
-            return grid;
-        }
+        SKImage? logo = null;
+        if (ThemeLogo.Png() is { } png) logo = SKImage.FromEncodedData(png);
+        var scene = new AboutScene(logo, diagnostic ? $"v{version} · diagnostic" : $"v{version}");
 
+        var canvas = new SKCanvasView { EnableTouchEvents = true };
+        var finger = new FingerTracker();
+        SKRect card = SKRect.Empty;
+        List<(string, SKRect)> keys = [];
         Grid overlay = null!;
         PadOverlay pad = null!;
+        var closed = false;
         void Close()
         {
+            if (closed) return;
+            closed = true;
             host.Remove(overlay);
             pad?.Dispose();
+            logo?.Dispose();
             result.TrySetResult();
         }
 
-        var close = Kit.Capsule("Close", UiTokens.Ink1);
-        close.Clicked += (_, _) => Close();
-
-        Label Small(string text, Color? color = null) => new()
+        canvas.PaintSurface += PaintGuard.Wrap("AboutPopup.OnPaint", (_, args) =>
         {
-            Text = text,
-            FontSize = UiTokens.TextSmall,
-            FontFamily = DsChrome.PixelFont,
-            TextColor = color ?? UiTokens.InkSoft,
-            HorizontalTextAlignment = TextAlignment.Center,
-        };
-
-        var content = new VerticalStackLayout
+            args.Surface.Canvas.Clear(SKColors.Transparent);
+            (card, keys) = AboutCard.Paint(args.Surface.Canvas, args.Info, scene);
+        });
+        canvas.Touch += TouchGuard.Wrap("AboutPopup.Touch", (_, args) =>
         {
-            Spacing = 10,
-            Children =
-            {
-                Kit.HeaderBar("About PKForge"),
-                new Label { Text = "PKForge", FontSize = 20, FontAttributes = FontAttributes.Bold, FontFamily = DsChrome.PixelFont, TextColor = UiTokens.Ink0, HorizontalTextAlignment = TextAlignment.Center },
-                Small("Pokémon save manager and bank"),
-                Row("Version", diagnostic ? $"v{version} · diagnostic" : $"v{version}"),
-                Row("Developed by", "@22sh"),
-                Row("Design by", "@spritedmistery"),
-                Small("Engine PKHeX · chrome PKSM (GPL-3)"),
-                Small("Sprites © Nintendo · Creatures · Game Freak"),
-                Small("github.com/sofianeelhor/pkforge", UiTokens.MenuBlue),
-                new HorizontalStackLayout { Spacing = 8, HorizontalOptions = LayoutOptions.End, Children = { close } },
-            },
-        };
-
-        var source = ThemeLogo.Source();
-        if (source is not null)
-        {
-            content.Children.Insert(1, new Image
-            {
-                Source = source,
-                HeightRequest = 112,
-                WidthRequest = 112,
-                Aspect = Aspect.AspectFit,
-                HorizontalOptions = LayoutOptions.Center,
-            });
-        }
-
-        var window = Kit.OverlayWindow(host, content, preferredMaxWidth: 420);
-        overlay = Kit.AttachOverlay(host, window, () => Close());
+            if (finger.Tap(canvas, args) is { } at && (keys.Any(k => k.Item2.Contains(at)) || !card.Contains(at))) Close();
+        });
+        overlay = Kit.AttachOverlay(host, new Grid { Children = { canvas } });
         // ↑↑↓↓←→←→ B A plays the easter egg. B and A keep closing the window unless they
         // finish the code.
         PadButton[] konami = [PadButton.Up, PadButton.Up, PadButton.Down, PadButton.Down,

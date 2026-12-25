@@ -3,7 +3,7 @@ using Xunit;
 
 namespace PKForge.Domain.Tests;
 
-/// <summary>The held-item filter, finder and marks: "I have 100s of Pokémon and can't find my Exp. Share".</summary>
+/// <summary>The held-item filter, finder and marks.</summary>
 public sealed class HeldItemSearchTests
 {
     private const int ExpShare = 216;

@@ -1,5 +1,9 @@
+using PKForge.App.Services;
+using PKForge.App.Theme;
 using PKForge.Chrome;
 using SkiaSharp;
+using SkiaSharp.Views.Maui;
+
 namespace PKForge.App.Views;
 
 /// <summary>
@@ -29,6 +33,8 @@ public static class PksmIcons
     public const string White = "white";
     /// <summary>Pale on the dark themes' panels, ink on a light theme's: an icon that sits on the theme's own panel.</summary>
     public const string Ink = "ink";
+    /// <summary>The danger red: a problem beside plain choices.</summary>
+    public const string Bad = "bad";
     public const string Native = "native";
 
     /// <summary>Semantic → bundled asset file (the vocabulary lives in <see cref="PksmIconCatalog"/>).</summary>
@@ -67,6 +73,7 @@ public static class PksmIcons
                 White => SKColors.White,
                 Ink => Pksm.PanelWhite,
                 Dark => Pksm.LogoVoid,
+                Bad => UiTokens.Bad.ToSKColor(),
                 Cyan => Pksm.LogoCyan,
                 _ => Pksm.LogoCyan,
             };
@@ -94,7 +101,7 @@ public static class PksmIcons
 
     /// <summary>A tinted icon as a MAUI image source.</summary>
     public static ImageSource Source(string name, string tint = Indigo)
-        => ImageSource.FromStream(() => new MemoryStream(GetPng(name, tint)));
+        => IconStream.Source(() => GetPng(name, tint));
 
     /// <summary>A ready icon view at a given display size (nearest-neighbor crispness comes from the pixel art itself).</summary>
     public static Image Icon(string name, double size = 28, string tint = Indigo)

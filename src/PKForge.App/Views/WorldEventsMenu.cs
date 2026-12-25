@@ -33,6 +33,7 @@ public static class WorldEventsMenu
     /// </summary>
     public static async Task ShowAsync(Grid host, Func<ISaveEngineSession?> currentSession, BoxBrowserViewModel viewModel)
     {
+        var sprites = IPlatformApplication.Current!.Services.GetRequiredService<ISpriteService>();
         while (true)
         {
             if (currentSession() is not { } session) return;
@@ -40,15 +41,20 @@ public static class WorldEventsMenu
             if (options.Length == 0) return;
             var note = HardcoreMode.IsOn ? HardcoreMode.StatusFor(SaveAction.EditWorld) : null;
             var choice = await PadMenu.ShowAsync(host, "World & events", note, options);
+            if (TouchMode.On && choice switch { Roamers => Sister.Roaming, Honey => Sister.Honey, KeyItems => Sister.KeyItems, _ => (Sister?)null } is { } page)
+            {
+                await SisterWindows.ShowAsync(host, sprites, currentSession, viewModel, page);
+                continue;
+            }
             switch (choice)
             {
                 case Clock: await ClockRepairEditor.ShowAsync(host, session, viewModel); break;
-                case Roamers: await RoamerEditor.ShowAsync(host, session, viewModel); break;
+                case Roamers: await RoamerEditor.ShowAsync(host, sprites, session, viewModel); break;
                 case Resets: await EventResetEditor.ShowAsync(host, session, viewModel); break;
                 case Entralink: await EntralinkEditor.ShowAsync(host, session, viewModel); break;
                 case Apricorns: await HgssGadgetsEditor.ShowApricornsAsync(host, session, viewModel); break;
                 case Walker: await PokewalkerEditor.ShowAsync(host, session, viewModel); break;
-                case Honey: await HoneyTreeEditor.ShowAsync(host, session, viewModel); break;
+                case Honey: await HoneyTreeEditor.ShowAsync(host, sprites, session, viewModel); break;
                 case KeyItems: await KeyItemEventsEditor.ShowAsync(host, session, viewModel); break;
                 default: return;
             }

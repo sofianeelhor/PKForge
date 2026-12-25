@@ -43,6 +43,15 @@ public sealed class WonderCardAlbumTests
     }
 
     [Fact]
+    public void SourceReadsTheLegendsZaFolder()
+    {
+        var source = WonderCardSource.Parse("ZA/Wondercards/2003 ZA - Event Mission Project M (Mewtwonite X & Mewtwonite Y).wa9")!;
+        Assert.Equal(("2003", "ZA"), (source.Number, source.Games));
+        Assert.StartsWith("Event Mission Project M", source.Name);
+        Assert.Equal("", source.Collection);
+    }
+
+    [Fact]
     public void SourceKeepsVariantTagsAndCollection()
     {
         var source = WonderCardSource.Parse("Wondercards/SPA/0538 ORAS - JUN2015 Dragonite (SPA) (F) (C).wc6")!;
@@ -165,6 +174,23 @@ public sealed class WonderCardAlbumTests
     // ── Variants ────────────────────────────────────────────────────────────
 
     [Fact]
+    public void LegendsZaPatternsOfOneCardAreSeparateGifts()
+    {
+        EventGift Spewpa(int id, int form) => Gift(id, "Spewpa Gift", 665, cardId: 1615) is var card
+            ? card with { Generation = 9, Details = card.Details! with { Format = "WA9", Form = form } } : null!;
+        Assert.Equal(3, WonderCardAlbum.CollapseVariants(Entries(Spewpa(0, 0), Spewpa(1, 1), Spewpa(2, 18)), "ENG").Count);
+        Assert.Single(WonderCardAlbum.CollapseVariants(Entries(Spewpa(0, 1), Spewpa(1, 1)), "ENG"));
+    }
+
+    [Fact]
+    public void AMissionCardIsFoundByWhatItOpens()
+    {
+        var card = Gift(0, "Project M", kind: EventGiftKind.Item, item: "Mewtwonite X");
+        var entries = Entries(card with { Details = card.Details! with { Opens = "Mewtwo's mission" } });
+        Assert.Equal(1, WonderCardAlbum.Query(entries, new WonderCardQuery { Search = "mewtwo's" }, EnglishSave).Total);
+    }
+
+    [Fact]
     public void LanguageCopiesCollapseToTheSavesLanguage()
     {
         var entries = Entries(
@@ -220,6 +246,18 @@ public sealed class WonderCardAlbumTests
         Assert.Equal(1, page.Groups[1].Start);
         Assert.Equal(2, page.Groups[1].Count);
         Assert.Equal(3, page.Groups[2].Start);
+    }
+
+    [Fact]
+    public void MissingKeepsOnlyPokemonTheSaveHasNoneOf()
+    {
+        var shelf = Shelf();
+        var species = shelf.First(e => e.Gift.Kind == EventGiftKind.Pokemon).Gift.Species;
+        var page = WonderCardAlbum.Query(shelf, new WonderCardQuery { MissingOnly = true, Missing = new HashSet<int> { species } }, EnglishSave);
+
+        Assert.NotEmpty(page.Items);
+        Assert.All(page.Items, e => Assert.Equal(species, e.Gift.Species));
+        Assert.All(page.Items, e => Assert.Equal(EventGiftKind.Pokemon, e.Gift.Kind));
     }
 
     [Fact]
@@ -349,6 +387,57 @@ public sealed class WonderCardAlbumTests
         Assert.True(entry[1].Compatible);
         Assert.Single(WonderCardAlbum.Query(entry, new WonderCardQuery { CompatibleOnly = true }, EnglishSave).Items);
         Assert.True(WonderCardAlbum.CreateEntries([jpnOnly], Name, null, _ => false)[0].Compatible); // no save, never narrows
+    }
+
+    // ── The gift of the day ────────────────────────────────────────────────
+
+    [Fact]
+    public void TheGiftOfTheDayIsAnAnniversaryAndPrefersAPokemonThenAShinyOne()
+    {
+        var today = new DateOnly(2026, 12, 23);
+        var entries = Entries(
+            Gift(0, "Item", kind: EventGiftKind.Item, item: "Rare Candy", date: new(2010, 12, 23)),
+            Gift(1, "Plain", cardId: 2, date: new(2011, 12, 23)),
+            Gift(2, "Shiny", cardId: 3, shiny: true, date: new(2015, 12, 23)),
+            Gift(3, "Yesterday", cardId: 4, shiny: true, date: new(2015, 12, 22)),
+            Gift(4, "Tomorrow", cardId: 5, shiny: true, date: new(2015, 12, 24)));
+
+        var gift = WonderCardAlbum.OfTheDay(entries, today)!.Value;
+
+        Assert.Equal("Shiny", gift.Entry.Title);
+        Assert.Equal((11, 0), (gift.Years, gift.DaysAgo));
+    }
+
+    [Fact]
+    public void WithNoAnniversaryTheNearestDayBeforeIsTaken()
+    {
+        var entries = Entries(Gift(0, "New Year's Eve", date: new(2012, 12, 31)), Gift(1, "Summer", cardId: 2, date: new(2012, 7, 1)));
+
+        var gift = WonderCardAlbum.OfTheDay(entries, new DateOnly(2027, 1, 3))!.Value;
+
+        Assert.Equal("New Year's Eve", gift.Entry.Title);
+        Assert.Equal((14, 3), (gift.Years, gift.DaysAgo));
+    }
+
+    [Fact]
+    public void ALeapDayGiftComesBackOnThe28thAndUndatedCardsNever()
+    {
+        var gift = WonderCardAlbum.OfTheDay(Entries(Gift(0, "Leap", date: new(2012, 2, 29))), new DateOnly(2027, 2, 28))!.Value;
+
+        Assert.Equal((15, 0), (gift.Years, gift.DaysAgo));
+        Assert.Null(WonderCardAlbum.OfTheDay(Entries(Gift(0, "Undated")), new DateOnly(2027, 2, 28)));
+        // Given out this very year: not an anniversary yet.
+        Assert.Null(WonderCardAlbum.OfTheDay(Entries(Gift(0, "New", date: new(2027, 2, 1))), new DateOnly(2027, 2, 28)));
+    }
+
+    [Fact]
+    public void GiftsOfSeveralGenerationsGroupByGeneration()
+    {
+        var entries = Entries(Gift(0, "A") with { Generation = 6 }, Gift(1, "B", cardId: 2) with { Generation = 4 }, Gift(2, "C", cardId: 3) with { Generation = 6 });
+
+        var page = WonderCardAlbum.Query(entries, new WonderCardQuery { Grouping = WonderCardGrouping.Generation }, null);
+
+        Assert.Equal([("Gen 4", 0, 1), ("Gen 6", 1, 2)], page.Groups.Select(g => (g.Title, g.Start, g.Count)));
     }
 }
 

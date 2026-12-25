@@ -61,13 +61,13 @@ public sealed class BankEntityFormatTests : IDisposable
     [Fact]
     public void ContextFreeReadMisreadsTheSameSizeSiblings()
     {
-        // The bug, reproduced: this is how bank bytes used to be reopened.
+        // Read without its format, a PB8 is taken for another one.
         var pb8 = Native(GameVersion.BD).ExportSlot(0, 0);
         Assert.IsType<PK8>(EntityFormat.GetFromBytes(pb8.Data));
         var pk6 = Native(GameVersion.AS).ExportSlot(0, 0);
         Assert.IsType<PK7>(EntityFormat.GetFromBytes(pk6.Data));
 
-        // And the old deposit recorded the misread's generation: a PK6 banked as Gen 7.
+        // And a deposit that trusts that reading records its generation: a PK6 banked as Gen 7.
         var legacy = EntityFormat.GetFromBytes(pk6.Data)!;
         Assert.Equal(7, legacy.Format);
     }
@@ -147,7 +147,7 @@ public sealed class BankEntityFormatTests : IDisposable
     public void LegacyIndexLoadsAndMigratesOnlyWhatItCanProve()
     {
         var pk6 = Native(GameVersion.AS).ExportSlot(0, 0).Data;
-        var pk6Legacy = Native(GameVersion.Y, 26).ExportSlot(0, 0).Data; // banked as "Gen 7" by the old misread
+        var pk6Legacy = Native(GameVersion.Y, 26).ExportSlot(0, 0).Data; // banked as "Gen 7" by an older version
         var pk7 = Native(GameVersion.UM, 803).ExportSlot(0, 0).Data;     // Poipole: provably PK7
         var pb8Named = Native(GameVersion.BD).ExportSlot(0, 0).Data;
         var pb8Unnamed = Native(GameVersion.SP, 26).ExportSlot(0, 0).Data;
@@ -170,7 +170,7 @@ public sealed class BankEntityFormatTests : IDisposable
             (ids[6], pk7Ambiguous, Pikachu, 7, "my save"));
 
         var bank = new FileBankService(dir);
-        Assert.All(bank.GetAll(), e => Assert.Null(e.Info.Format)); // old index loads, field optional
+        Assert.All(bank.GetAll(), e => Assert.Null(e.Info.Format)); // an index without the field loads
 
         var (migrated, unresolved) = EntityBytes.MigrateFormats(bank);
         Assert.Equal(5, migrated);
@@ -226,7 +226,7 @@ public sealed class BankEntityFormatTests : IDisposable
     public void PksmImportRecordsTheFormatItsTagNames()
     {
         var pk6 = PksmEntityConversion.Decode(6, false, Stored(Native(GameVersion.AS).GetEntity(0, 0)), "PKSM bank");
-        Assert.Null(pk6.Reason); // formerly refused: the PK6 would have been read back as PK7
+        Assert.Null(pk6.Reason); // read without its format, it would come back as a PK7
         Assert.Equal("PK6", pk6.Info!.Format);
         Assert.IsType<PK6>(EntityBytes.Parse(pk6.Bytes!, pk6.Info.Format));
 
@@ -246,14 +246,14 @@ public sealed class BankEntityFormatTests : IDisposable
     public void PksmExportRefusesABankPb8InsteadOfFilingItAsSwordShield()
     {
         var pb8 = Native(GameVersion.BD).ExportSlot(0, 0).Data;
-        Assert.Equal(8, PksmEntityConversion.Encode(pb8).Generation); // the bug: context-free → PK8
+        Assert.Equal(8, PksmEntityConversion.Encode(pb8).Generation); // context-free: read as a PK8
         var refused = PksmEntityConversion.Encode(pb8, "PB8");
         Assert.Null(refused.Data);
         Assert.Contains("PB8", refused.Reason);
 
         var pk6 = Native(GameVersion.AS).ExportSlot(0, 0).Data;
         Assert.Equal(6, PksmEntityConversion.Encode(pk6, "PK6").Generation);
-        Assert.Equal(7, PksmEntityConversion.Encode(pk6).Generation); // the bug again
+        Assert.Equal(7, PksmEntityConversion.Encode(pk6).Generation); // context-free: read as a PK7
     }
 
     // ── Transfer from the bank ──

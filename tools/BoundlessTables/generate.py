@@ -230,7 +230,7 @@ FORM_PKHEX_OVERRIDES = {(1008, 1): "10%-C", (1008, 2): "50%-C", (1008, 3): "10%"
 
 # Form 0 where it isn't PKHeX's form 0. The hack names Vivillon's forms 1-19 Meadow,
 # Modern, Fancy, Icy Snow… Poké Ball: every pattern but Archipelago, so form 0 is
-# Archipelago. Inferred from the names; to confirm in the game.
+# Archipelago. Inferred from the names, not checked in the game.
 FORM_ZERO = {885: "Archipelago"}
 
 

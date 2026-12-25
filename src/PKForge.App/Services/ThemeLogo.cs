@@ -13,7 +13,7 @@ public static class ThemeLogo
     public static ImageSource? Source()
     {
         var png = Png(ColorTheme.Current.Id);
-        return png is null ? null : ImageSource.FromStream(() => new MemoryStream(png));
+        return png is null ? null : IconStream.Source(() => png);
     }
 
     /// <summary>The logo's PNG in the current color scheme.</summary>

@@ -235,7 +235,7 @@ public static class ParkTalk
     {
         [ParkWeather.Rain] = ["{0} shakes the rain off its head and shuffles under your arm.", "{0} watches the raindrops land in the lake, one by one."],
         [ParkWeather.Storm] = ["{0} flinches at the thunder and stays very close to you.", "{0} counts the seconds between the flash and the boom."],
-        [ParkWeather.Cloudy] = ["{0} looks at the grey sky and sighs. It wanted sunshine."],
+        [ParkWeather.Cloudy] = ["{0} looks at the gray sky and sighs. It wanted sunshine."],
         [ParkWeather.Sunny] = ["{0} is warm from lying in the sun and smells like summer."],
     };
 

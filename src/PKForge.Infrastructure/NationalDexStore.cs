@@ -57,13 +57,20 @@ public sealed class NationalDexStore(string root)
         Update(book => NationalDex.Merge(book, source, digest, now));
 
     /// <summary>Merges several readings in one write.</summary>
-    public bool MergeMany(IReadOnlyList<(NationalDexSource Source, SaveDexDigest Digest)> readings, DateTimeOffset now) =>
-        readings.Count > 0 && Update(book =>
+    public bool MergeMany(IReadOnlyList<(NationalDexSource Source, SaveDexDigest Digest)> readings, DateTimeOffset now)
+    {
+        ArgumentNullException.ThrowIfNull(readings);
+        // Two files of one playthrough may carry two names: the last one names it for all, or each
+        // reading would rename the game and the book would be written every time.
+        var named = readings.Select(reading => reading.Source).GroupBy(source => source.Id, StringComparer.Ordinal)
+            .ToDictionary(sources => sources.Key, sources => sources.Last(), StringComparer.Ordinal);
+        return readings.Count > 0 && Update(book =>
         {
             var changed = false;
-            foreach (var (source, digest) in readings) changed |= NationalDex.Merge(book, source, digest, now);
+            foreach (var (source, digest) in readings) changed |= NationalDex.Merge(book, named[source.Id], digest, now);
             return changed;
         });
+    }
 
     /// <summary>Takes in another copy (the PKForge folder's, an archive's): the union of both.</summary>
     public bool MergeIn(byte[] incoming)
@@ -158,7 +165,7 @@ public sealed class NationalDexMirrorSource(NationalDexStore store) : IMirrorSou
         {
             if (!NationalDexStore.IsNationalDex(file.Bytes)) { leftAlone.Add((file.Path, "not a National Pokédex file PKForge can read")); continue; }
             try { store.MergeIn(file.Bytes); }
-            catch (IOException error) { leftAlone.Add((file.Path, $"the National Pokédex here could not be written ({error.Message})")); }
+            catch (IOException) { leftAlone.Add((file.Path, "the National Pokédex here could not be written")); }
         }
         return ValueTask.FromResult(new MirrorApplied(leftAlone, 0));
     }

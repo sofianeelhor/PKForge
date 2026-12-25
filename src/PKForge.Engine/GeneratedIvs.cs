@@ -6,9 +6,8 @@ namespace PKForge.Engine;
 
 /// <summary>
 /// The generator's IV modes on a legal Pokémon. Auto-Legality asks for 31 everywhere, and in
-/// Gen 3/4 it even searches the PID that gives six 31s, so every created Pokémon came out
-/// perfect. "Random" and "legal minimum" re-roll the IVs within what the encounter allows: its
-/// guaranteed perfect IVs stay, fixed IVs stay, and where the PID and IVs come from one seed
+/// Gen 3/4 it even searches the PID that gives six 31s. "Random" and "legal minimum"
+/// re-roll the IVs within what the encounter allows: its guaranteed perfect IVs stay, fixed IVs stay, and where the PID and IVs come from one seed
 /// (Gen 3/4, Sword/Shield overworld) the encounter itself rolls a new matching pair with the
 /// same nature, gender, ability and shininess. Every candidate must stay legal, or the Pokémon
 /// is returned as it was.

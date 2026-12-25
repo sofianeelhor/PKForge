@@ -17,7 +17,7 @@ namespace PKForge.App.Views;
 /// the game's language has; the focused course's catches read in the status line. Writes are world
 /// state (<see cref="SaveAction.EditWorld"/>) through the safe mutation pipeline.
 /// </summary>
-public sealed class PokewalkerEditor : IPadHandler
+public sealed partial class PokewalkerEditor : IPadHandler
 {
     private const SaveAction Action = SaveAction.EditWorld;
 
@@ -27,8 +27,10 @@ public sealed class PokewalkerEditor : IPadHandler
     private readonly ISpriteService? _sprites;
     private readonly TaskCompletionSource _closed = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly SKCanvasView _canvas = new() { EnableTouchEvents = true };
+    private readonly FingerTracker _finger = new();
     private readonly SKTypeface _face = BoxBrowserPage.PixelTypeface();
     private Grid _overlay = null!;
+    private readonly GamepadRouter? _router = IPlatformApplication.Current?.Services.GetService<GamepadRouter>();
     private PokewalkerState _state;
     private PokewalkerPokemon? _paired;
     private SKImage? _art;
@@ -57,7 +59,12 @@ public sealed class PokewalkerEditor : IPadHandler
         _paired = PokewalkerService.GetPairedPokemon(session);
         _sprites = IPlatformApplication.Current?.Services.GetService<ISpriteService>();
         _canvas.PaintSurface += PaintGuard.Wrap("PokewalkerEditor.OnPaint", OnPaint);
-        _canvas.Touch += OnTouch;
+        _canvas.Touch += TouchGuard.Wrap("PokewalkerEditor.OnTouch", OnTouch);
+        if (TouchMode.On)
+        {
+            _overlay = Kit.AttachOverlay(host, _canvas);
+            return;
+        }
         var footer = DsChrome.Footer(
             ("A", "Change", () => OnPadButton(PadButton.A)),
             ("<>", "Move", () => OnPadButton(PadButton.Right)),
@@ -77,13 +84,13 @@ public sealed class PokewalkerEditor : IPadHandler
 
     private async Task RunAsync()
     {
-        var router = IPlatformApplication.Current?.Services.GetService<GamepadRouter>();
-        router?.Push(this);
+        _router?.Push(this);
         try { await _closed.Task; }
         finally
         {
-            router?.Remove(this);
+            _router?.Remove(this);
             _host.Remove(_overlay);
+            FreeTouch();
         }
     }
 
@@ -93,6 +100,7 @@ public sealed class PokewalkerEditor : IPadHandler
     {
         var c = args.Surface.Canvas;
         c.Clear(SKColors.Transparent);
+        if (TouchMode.On) { Board.Paint(c, args.Info, PaintTouch); return; }
         var canEdit = !HardcoreMode.Blocks(Action, out var blocked);
         var mon = _paired is { } p
             ? new PokewalkerSceneMon(DisplayName(p), DisplayName(p) == p.SpeciesName ? "Paired with the Pokéwalker" : p.SpeciesName, p.Level, Art(p))
@@ -257,11 +265,11 @@ public sealed class PokewalkerEditor : IPadHandler
 
     private void OnTouch(object? sender, SKTouchEventArgs args)
     {
-        args.Handled = true;
-        if (args.ActionType != SKTouchAction.Released || _hits is not { } hits || _busy) return;
+        if (TouchMode.On) { args.Handled = true; _frame?.Hide(); Board.Touch(args); return; }
+        if (_finger.Tap(_canvas, args) is not { } at || _hits is not { } hits || _busy) return;
         for (var i = 0; i < hits.Items.Count; i++)
         {
-            if (!hits.Items[i].Contains(args.Location)) continue;
+            if (!hits.Items[i].Contains(at)) continue;
             // A tap picks the item; a second tap changes it.
             if (i == _cursor) _ = ActAsync();
             else Focus(i);
@@ -271,10 +279,15 @@ public sealed class PokewalkerEditor : IPadHandler
 
     public bool OnPadButton(PadButton button)
     {
-        if (_busy) return true;
+        if (TouchMode.On) { PressTouch(button); return true; }
+        if (_busy) { _router?.Still(); return true; }
         switch (button)
         {
-            case PadButton.Up or PadButton.Down or PadButton.Left or PadButton.Right: Move(button); return true;
+            case PadButton.Up or PadButton.Down or PadButton.Left or PadButton.Right:
+                var was = _cursor;
+                Move(button);
+                if (_cursor == was) _router?.Still();
+                return true;
             case PadButton.A: _ = ActAsync(); return true;
             case PadButton.B: _closed.TrySetResult(); return true;
             default: return true;

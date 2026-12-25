@@ -6,7 +6,6 @@ public sealed partial class ParkLife
 {
     private readonly List<ParkEffect> _effects = new();
 
-    /// <summary>Bursts drawn over the park for a few seconds (sparks, flames, hearts…).</summary>
     /// <summary>The effects showing now (a copy, safe to draw from another thread).</summary>
     public IReadOnlyList<ParkEffect> Effects { get { lock (_gate) return _effects.ToArray(); } }
 

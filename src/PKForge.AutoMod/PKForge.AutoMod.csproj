@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <!--
     Shim that compiles the pinned PKHeX-Plugins (santacrab2 fork) AutoMod sources
-    against our pristine PKHeX.Core submodule instead of the NuGet package,
+    against our pinned PKHeX fork instead of the NuGet package,
     so both always share one engine revision. No upstream file is modified.
   -->
   <PropertyGroup>

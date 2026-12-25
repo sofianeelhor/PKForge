@@ -234,29 +234,17 @@ public readonly record struct GenderRatio(int Value)
         : string.Create(System.Globalization.CultureInfo.InvariantCulture, $"♂ {100 - FemalePercent!.Value:0.#}% · ♀ {FemalePercent!.Value:0.#}%");
 }
 
-/// <summary>
-/// Effort points against their caps: Gen 3+ allow 510 in total (252 per stat from Gen 6,
-/// 255 before), Gen 1/2 stat experience and Let's Go AVs have no shared total.
-/// </summary>
-public static class TrainingBudget
-{
-    public static int? TotalCap(int generation, TrainingCaps caps) =>
-        generation >= 3 && caps.EvMax is 252 or 255 ? 510 : null;
-
-    public static int Total(IReadOnlyList<int> values) => values.Sum();
-
-    /// <summary>"508 / 510" style label, or "Total 1200" without a cap.</summary>
-    public static string Label(IReadOnlyList<int> values, int? cap) =>
-        cap is { } c ? $"Total {Total(values)} / {c}" : $"Total {Total(values)}";
-
-    public static bool IsOver(IReadOnlyList<int> values, int? cap) => cap is { } c && Total(values) > c;
-}
-
 /// <summary>What a level edit means: EXP for the level, EXP to the next, and the met-level floor.</summary>
 public sealed record LevelInfo(int Level, long ExpAtLevel, long ExpForNext, int MetLevel, IReadOnlyList<int> StatsNow, IReadOnlyList<int> StatsAtLevel)
 {
+    /// <summary>The EXP the Pokémon holds, somewhere between its level's first point and the next level's.</summary>
+    public long ExpNow { get; init; }
+
     /// <summary>EXP needed from the start of this level to reach the next (0 at Lv 100).</summary>
     public long ExpToNext => Level >= 100 ? 0 : Math.Max(0, ExpForNext - ExpAtLevel);
+
+    /// <summary>What it still needs from the points it has.</summary>
+    public long ExpLeft => Level >= 100 ? 0 : Math.Max(0, ExpForNext - ExpNow);
 
     /// <summary>A Pokémon can never be below the level it was met (or hatched) at.</summary>
     public bool BelowMetLevel => MetLevel > 0 && Level < MetLevel;
@@ -302,6 +290,10 @@ public interface IMonInfoService
 
     /// <summary>EXP and stat effects of moving the slot's mon to <paramref name="level"/>.</summary>
     LevelInfo? GetLevelInfo(ISaveEngineSession session, int box, int slot, int level, StatPreviewOverrides? pending = null);
+
+    /// <summary>EXP from the start of <paramref name="level"/> to the next for the slot's mon, as <see cref="LevelInfo.ExpToNext"/>
+    /// says it but without working its stats out; null for an empty slot or where it can't be told.</summary>
+    long? GetExpToNext(ISaveEngineSession session, int box, int slot, int level);
 
     /// <summary>Types, base stats, abilities and gender ratio of a species/form in the open game.</summary>
     SpeciesCard? GetSpeciesCard(ISaveEngineSession session, int species, int form);

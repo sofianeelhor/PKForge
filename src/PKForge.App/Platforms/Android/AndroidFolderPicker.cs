@@ -16,7 +16,7 @@ public sealed class AndroidFolderPicker : Java.Lang.Object, IFolderPicker
         if (_pending is not null)
             throw new InvalidOperationException("A folder picker is already open.");
 
-        var activity = Platform.CurrentActivity ?? throw new InvalidOperationException("No foreground Android activity is available.");
+        var activity = Platform.CurrentActivity ?? throw new InvalidOperationException("PKForge has to be on screen to pick a folder.");
         _pending = new TaskCompletionSource<PickedFolder?>(TaskCreationOptions.RunContinuationsAsynchronously);
         _cancellationRegistration = cancellationToken.Register(() =>
         {
@@ -26,7 +26,15 @@ public sealed class AndroidFolderPicker : Java.Lang.Object, IFolderPicker
         });
         var intent = new Intent(Intent.ActionOpenDocumentTree);
         intent.AddFlags(ActivityFlags.GrantReadUriPermission | ActivityFlags.GrantWriteUriPermission | ActivityFlags.GrantPersistableUriPermission);
-        activity.StartActivityForResult(intent, RequestCode);
+        try { activity.StartActivityForResult(intent, RequestCode); }
+        catch (Exception error)
+        {
+            // Nothing will answer: left waiting, it would refuse every later pick.
+            _pending = null;
+            _cancellationRegistration.Dispose();
+            if (error is ActivityNotFoundException or Java.Lang.SecurityException) throw new NoPickerException(error);
+            throw;
+        }
         return new ValueTask<PickedFolder?>(_pending.Task);
     }
 
@@ -47,9 +55,8 @@ public sealed class AndroidFolderPicker : Java.Lang.Object, IFolderPicker
         try
         {
             AndroidSafFileAccess.PersistPermission(uri, data);
-            var treeId = uri.ToString() ?? throw new InvalidOperationException("The picked folder URI could not be serialized.");
-            var name = uri.LastPathSegment ?? "folder";
-            pending.TrySetResult(new PickedFolder(treeId, name));
+            var treeId = uri.ToString() ?? throw new InvalidOperationException("Android didn't give PKForge this folder. Choose it again.");
+            pending.TrySetResult(new PickedFolder(treeId, PickedFolder.NameOf(uri.LastPathSegment)));
         }
         catch (Exception error)
         {

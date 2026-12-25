@@ -313,6 +313,50 @@ public sealed class BankOrganizationTests
     }
 
     [Fact]
+    public void FromCursorTakesTheFreeSlotsFromTheCursorOn()
+    {
+        var sitting = Entry(1, box: 1, slot: 11);
+        var first = Entry(4, box: 0, slot: 0);
+        var second = Entry(7, box: 0, slot: 1);
+        BankEntry[] all = [sitting, first, second];
+
+        var placements = BankPlacement.FromCursor([first.Id, second.Id], 1, 10, all);
+
+        Assert.Equal([(first.Id, 1, 10), (second.Id, 1, 12)], placements);
+    }
+
+    [Fact]
+    public void FromCursorGoesBackToTheStartOfTheBoxWhenItsEndComesFirst()
+    {
+        var first = Entry(4, box: 0, slot: 0);
+        var second = Entry(7, box: 0, slot: 1);
+
+        var placements = BankPlacement.FromCursor([first.Id, second.Id], 1, 29, [first, second]);
+
+        Assert.Equal([(first.Id, 1, 29), (second.Id, 1, 0)], placements);
+    }
+
+    [Fact]
+    public void FromCursorCountsTheSlotsTheHandCameFromAsFree()
+    {
+        var all = Enumerable.Range(0, IBankService.SlotsPerBox).Select(slot => Entry(slot + 1, box: 0, slot: slot)).ToArray();
+
+        var placements = BankPlacement.FromCursor([all[3].Id, all[8].Id], 0, 8, all);
+
+        Assert.Equal([(all[3].Id, 0, 8), (all[8].Id, 0, 3)], placements);
+    }
+
+    [Fact]
+    public void FromCursorNeverSplitsTheHand()
+    {
+        var full = Enumerable.Range(0, IBankService.SlotsPerBox - 1).Select(slot => Entry(slot + 1, box: 1, slot: slot));
+        var first = Entry(4, box: 0, slot: 0);
+        var second = Entry(7, box: 0, slot: 1);
+
+        Assert.Empty(BankPlacement.FromCursor([first.Id, second.Id], 1, 0, [.. full, first, second]));
+    }
+
+    [Fact]
     public void InsertRunSlidesTheDisplacedBack()
     {
         var a = Entry(1, box: 0, slot: 0);

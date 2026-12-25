@@ -28,6 +28,40 @@ public sealed class InjectedGiftHistoryTests : IDisposable
     }
 
     [Fact]
+    public void TheDayACardWasReceivedSurvivesAReload()
+    {
+        var key = InjectedGiftHistory.KeyFor(Gift(), Moon);
+        var history = new InjectedGiftHistory(PathFor());
+        history.Record(key, new DateOnly(2025, 3, 14));
+        history.Record(key, new DateOnly(2026, 1, 2));
+
+        Assert.Equal(new DateOnly(2025, 3, 14), new InjectedGiftHistory(PathFor()).ReceivedOn(key));
+    }
+
+    [Fact]
+    public void TheLedgerStaysAPlainListOfKeys()
+    {
+        var key = InjectedGiftHistory.KeyFor(Gift(), Moon);
+        new InjectedGiftHistory(PathFor()).Record(key, new DateOnly(2025, 3, 14));
+
+        // Data archives and older versions read this file as a list.
+        Assert.Equal([key], System.Text.Json.JsonSerializer.Deserialize<string[]>(File.ReadAllText(PathFor()))!);
+    }
+
+    [Fact]
+    public void MarksFromBeforeDatesHaveNone()
+    {
+        var key = InjectedGiftHistory.KeyFor(Gift(), Moon);
+        Directory.CreateDirectory(_root);
+        File.WriteAllText(PathFor(), System.Text.Json.JsonSerializer.Serialize(new[] { key }));
+
+        var history = new InjectedGiftHistory(PathFor());
+
+        Assert.True(history.IsInjected(key));
+        Assert.Null(history.ReceivedOn(key));
+    }
+
+    [Fact]
     public void RecordingTheSameCardTwiceCountsOnce()
     {
         var history = new InjectedGiftHistory(PathFor());
@@ -93,6 +127,8 @@ public sealed class InjectedGiftHistoryTests : IDisposable
 
         Assert.Equal(0, history.Count);
         history.Record(InjectedGiftHistory.KeyFor(Gift(), Moon)); // still usable afterwards
+        Assert.Equal("{ not json", File.ReadAllText(PathFor() + ".damaged")); // and the old file is kept aside
+        Assert.False(File.Exists(PathFor() + ".tmp"));
         Assert.Equal(1, new InjectedGiftHistory(PathFor()).Count);
     }
 
@@ -106,6 +142,24 @@ public sealed class InjectedGiftHistoryTests : IDisposable
 
         Assert.True(history.IsInjected(key));
         Assert.Equal(1, history.Count);
+    }
+
+    [Fact]
+    public void ACardReceivedInOneGameIsKnownFromAnyOther()
+    {
+        var history = new InjectedGiftHistory(PathFor());
+        Assert.False(history.IsInjectedAnywhere(Gift()));
+        history.Record(InjectedGiftHistory.KeyFor(Gift(), Moon), new DateOnly(2025, 3, 14));
+        history.Record(InjectedGiftHistory.KeyFor(Gift(), new EventGiftSaveProfile(7, 0, InjectedGiftHistory.Bank)), new DateOnly(2026, 1, 2));
+
+        Assert.True(history.IsInjectedAnywhere(Gift()));
+        Assert.False(history.IsInjectedAnywhere(Gift(cardId: 2)));
+        Assert.False(history.IsInjectedAnywhere(Gift() with { Generation = 8 }));
+        Assert.Equal(new DateOnly(2026, 1, 2), history.ReceivedAnywhereOn(Gift()));
+        Assert.Null(history.ReceivedAnywhereOn(Gift(cardId: 2)));
+
+        history.Clear();
+        Assert.False(history.IsInjectedAnywhere(Gift()));
     }
 
     public void Dispose()

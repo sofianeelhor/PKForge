@@ -28,7 +28,7 @@ internal sealed class EliteReduxEntity : IHackRecord
     {
         var national = Data.NationalIdOf(mon.Species);
         var (form, traits) = RomhackForms.Resolve(national, Data.SpeciesName(mon.Species));
-        return (national, form, traits with { Female = GenderOf(mon) == 1 });
+        return (national, form, traits with { Female = GenderOf(mon) == 1, Own = ShowdownCatalog.HackPicture(ShowdownCatalog.EliteRedux, mon.Species) });
     }
 
     private static int GenderOf(EliteReduxMon mon) => Data.GenderOf(mon.Pid, mon.Species);

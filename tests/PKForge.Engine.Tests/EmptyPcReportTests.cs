@@ -7,15 +7,16 @@ using Xunit;
 namespace PKForge.Engine.Tests;
 
 /// <summary>
-/// "My PC boxes are empty" (3.2.0), on the two saves the report came with (gitignored; skipped
-/// when absent): Soul Gold 1.2, whose boxes start 4 bytes later and whose records pack the fourth
-/// move, the ability and the met level differently; and Crystal Advance Redux 13-11-26-2, which
-/// Radical Red claimed because it now seals its sectors over the same windows.
+/// The boxes of two saves (gitignored; skipped when absent): Soul Gold 1.2, whose boxes start
+/// 4 bytes later and whose records pack the fourth move, the ability and the met level
+/// differently; and Crystal Advance Redux 13-11-26-2, which seals its sectors over the same
+/// windows as Radical Red.
 /// </summary>
 public sealed class EmptyPcReportTests
 {
     private const string SoulGold12 = "soulgold-1.2.srm";
     private const string Crystal = "crystal-advance-redux.sav";
+    private const string CrystalLate = "../reports/crystal-advance-redux-late.sav";
 
     private static byte[]? Sample(string file)
     {
@@ -212,6 +213,40 @@ public sealed class EmptyPcReportTests
         Assert.Throws<InvalidOperationException>(() => session.MoveSlot(0, 0, -1, 4)); // and so are its stats
         Assert.True(session.Serialize().Span.SequenceEqual(bytes));
     }
+
+    /// <summary>A later save of the same version, whose Noctowl holds Hoothoot's id where the others hold
+    /// zero: it is not Radical Red's.</summary>
+    [Fact]
+    public void ExpandedCrystalAdvanceReduxIsRecognisedWithAFormerSpeciesInTheParty()
+    {
+        if (Sample(CrystalLate) is not { } bytes) return;
+        Assert.Equal(SaveFormat.CrystalAdvanceRedux, SaveParser.HackRoute(bytes));
+        Assert.False(SaveParser.IsPokemonRadicalRed(bytes));
+        Assert.Equal("Crystal Advance Redux", new SaveEngine().TryDescribe(bytes)?.GameName);
+
+        byte[] written;
+        using (var session = Open(bytes))
+        {
+            Assert.True(session.Serialize().Span.SequenceEqual(bytes));
+            Assert.Equal(["Bayleef", "Cyndaquil", "Heracross", "Noctowl", "Totodile"], Enumerable.Range(0, 5).Select(i => session.ReadEntity(-1, i).SpeciesName));
+            Assert.Equal(55, session.Snapshot.Slots.Count(slot => slot is { Box: >= 0, Species: > 0 }));
+            Assert.Equal([451, 442, 445], new[] { 3, 14, 12 }.Select(n => BinaryPrimitives.ReadUInt16LittleEndian(Stored(bytes, 2, n - 1).AsSpan(0x20))));
+            Assert.Equal(["Staraptor", "Torterra", "Infernape"], new[] { 3, 14, 12 }.Select(n => session.ReadEntity(2, n - 1).SpeciesName));
+            session.ApplyEdit(-1, 3, new EntityEdit(Nickname: "Owl"));
+            session.ApplyEdit(2, 7, new EntityEdit(Nickname: "Blaze"));
+            written = session.Serialize().ToArray();
+        }
+        Assert.Null(new SaveEngine().CheckWriteSafety(bytes, written, null));
+        Assert.Equal(SaveFormat.CrystalAdvanceRedux, SaveParser.HackRoute(written));
+        var party = FireRedHackFormat.ReadBlock(written, FireRedHackFormat.LiveSectors(written), 1, FireRedHackFormat.SaveBlock1Size);
+        Assert.Equal(163, BinaryPrimitives.ReadUInt16LittleEndian(party.AsSpan(0x38 + 300 + 0x1C))); // Hoothoot's id stays
+        Assert.Equal(6, BinaryPrimitives.ReadUInt16LittleEndian(Stored(written, 2, 7).AsSpan(0x1C)));
+        using var reopened = Open(written);
+        Assert.Equal(("Owl", "Blaze"), (reopened.ReadEntity(-1, 3).Nickname, reopened.ReadEntity(2, 7).Nickname));
+    }
+
+    private static byte[] Stored(byte[] save, int box, int slot) =>
+        FireRedHackFormat.ReadBlock(save, FireRedHackFormat.LiveSectors(save), 5, FireRedHackFormat.StorageSize).AsSpan(4 + (box * 30 + slot) * 80, 80).ToArray();
 
     /// <summary>The same save earlier in the game: an empty PC, then an empty party, then renamed
     /// boxes. Nothing may hand it to Radical Red, whose 58-byte records would wreck its PC.</summary>

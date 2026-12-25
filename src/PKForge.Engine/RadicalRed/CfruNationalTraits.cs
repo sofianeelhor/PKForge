@@ -105,7 +105,7 @@ internal static class CfruNationalTraits
         for (var i = 1; i < 6; i++)
         {
             // App order (HP, Atk, Def, SpA, SpD, Spe) -> storage order (Spe=3, SpA=4, SpD=5).
-            var storageIndex = i is 3 ? 4 : i is 5 ? 3 : i;
+            var storageIndex = i switch { 3 => 4, 4 => 5, 5 => 3, _ => i };
             var raw = (2 * baseStats[i] + ivs[i] + evs[i] / 4) * level / 100 + 5;
             result[i] = raw * NatureBoost(mon.Nature, storageIndex) / 100;
         }

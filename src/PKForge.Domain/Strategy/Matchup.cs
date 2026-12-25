@@ -122,6 +122,27 @@ public static class Matchup
         return new DefenseCard(era, relations, notes);
     }
 
+    /// <summary>The attacking types that do more or less to a Pokémon once it has changed, as when it evolves; the hardest now first.</summary>
+    public static IReadOnlyList<(int Type, double Before, double After)> Changes(DefenseCard before, DefenseCard after)
+    {
+        ArgumentNullException.ThrowIfNull(before);
+        ArgumentNullException.ThrowIfNull(after);
+        double Of(DefenseCard card, int type) => card.Relations.FirstOrDefault(relation => relation.Type == type)?.Factor ?? 1;
+        return [.. TypeChart.Types(after.Era).Select(type => (type, Of(before, type), Of(after, type)))
+            .Where(change => change.Item2 != change.Item3).OrderByDescending(change => change.Item3).ThenBy(change => change.type)];
+    }
+
+    /// <summary>What losing or gaining an ability that stops a type changes, in a sentence; null when no ability does.</summary>
+    public static string? Said(DefenseCard before, DefenseCard after)
+    {
+        foreach (var (type, was, now) in Changes(before, after))
+        {
+            if (was == 0 && before.Immune.First(relation => relation.Type == type).Ability is { } lost) return $"Without {lost}, {TypeFacts.Name(type)} moves land";
+            if (now == 0 && after.Immune.First(relation => relation.Type == type).Ability is not null) return $"{TypeFacts.Name(type)} moves do nothing to it now";
+        }
+        return null;
+    }
+
     /// <summary>A move's factor against one defending type (Freeze-Dry and Flying Press included).</summary>
     public static double MoveAgainst(TypeEra era, AttackMove move, int defend)
     {

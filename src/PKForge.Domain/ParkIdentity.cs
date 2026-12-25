@@ -10,7 +10,7 @@ public static class ParkIdentity
         "soul:" + CollectionAudit.CloneKey(new MonFingerprint(pid, encryptionConstant, trainer ?? "", tid, "", ""));
 
     /// <summary>The identity of a Gen 1/2 Pokémon, which has no PID (PKHeX reads 0 for every one,
-    /// so the PID identity made every Pokémon of a trainer the same one): its DVs, which never
+    /// so by PID every Pokémon of a trainer would be the same one): its DVs, which never
     /// change, Crystal's caught data when it has some, and its trainer. It survives moves, levels
     /// and evolution like <see cref="Soul"/>.</summary>
     public static string GameBoySoul(ushort dvs, ushort caughtData, string trainer, int tid) =>

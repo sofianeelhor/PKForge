@@ -56,51 +56,60 @@ public static class LivingDexPlanSummary
             .Select(g => new LivingDexSourceShare(g.Key, LabelOf(g.Key), g.Count()))
             .OrderByDescending(s => s.Count).ThenBy(s => s.Label, StringComparer.Ordinal)];
 
-        static string FromWhere(IReadOnlyList<LivingDexSourceShare> from) => from switch
-        {
-            [] => "",
-            [var one] => $" from {Place(one.Id, one.Label)}",
-            _ when from.All(s => s.Id != LivingDexPlanner.BankId) => $" from {from.Count} games",
-            _ => $" from {Count(from.Count(s => s.Id != LivingDexPlanner.BankId), "game", "games")} and the Bank",
-        };
-
         static string Breakdown(IReadOnlyList<LivingDexSourceShare> from) =>
             string.Join(" · ", from.Take(4).Select(s => $"{(s.Id == LivingDexPlanner.BankId ? "Bank" : s.Label)} {s.Count}"))
             + (from.Count > 4 ? $" · +{from.Count - 4} more" : "");
 
         var groups = new List<LivingDexGroup>();
-        var into = Place(plan.Options.DestinationId, plan.DestinationLabel);
 
         var moves = plan.Steps.Where(s => s.Kind == LivingDexStepKind.Move && !Stuck(s)).ToList();
         if (moves.Count > 0)
         {
             var from = Shares(moves);
             groups.Add(new(LivingDexGroupKind.Move, $"Move {Count(moves.Count, "Pokémon", "Pokémon")}{FromWhere(from)}",
-                from.Count > 1 ? Breakdown(from) : $"Spare ones only: they leave {Place(from[0].Id, from[0].Label)} and land in {into}.", moves, from));
+                from.Count > 1 ? Breakdown(from) : "Spare ones only.", moves, from));
         }
 
         var evolves = plan.Steps.Where(s => s.Kind == LivingDexStepKind.EvolveAndMove && !Stuck(s)).ToList();
         if (evolves.Count > 0)
             groups.Add(new(LivingDexGroupKind.Evolve, $"Evolve {evolves.Count} by trade on the way",
-                "A spare one that only evolves by trading evolves first, then moves in.", evolves, Shares(evolves)));
+                "", evolves, Shares(evolves)));
 
         var sorts = plan.Steps.Where(s => s.Kind == LivingDexStepKind.Arrange && !Stuck(s)).ToList();
         if (sorts.Count > 0)
             groups.Add(new(LivingDexGroupKind.Sort, $"Sort {Count(sorts.Count, "Pokémon", "Pokémon")} already in the Bank",
-                "They move to their own slot in the living dex boxes, in dex order.", sorts, []));
+                "", sorts, []));
 
         var stuck = plan.Steps.Where(Stuck).ToList();
         if (stuck.Count > 0)
             groups.Add(new(LivingDexGroupKind.CannotMove, $"{Count(stuck.Count, "Pokémon", "Pokémon")} can't move",
-                "They stay exactly where they are. Pick one to see why.", stuck, Shares(stuck)));
+                "Pick one to see why.", stuck, Shares(stuck)));
 
         var catches = plan.Steps.Where(s => s.Kind == LivingDexStepKind.Guide).ToList();
         if (catches.Count > 0)
             groups.Add(new(LivingDexGroupKind.Catch, $"Still to catch: {catches.Count}",
-                "Nobody on your shelf has one yet. Pick one to see where to find it.", catches, []));
+                "Pick one to see where.", catches, []));
 
         return groups;
     }
+
+    private static string FromWhere(IReadOnlyList<LivingDexSourceShare> from) => from switch
+    {
+        [] => "",
+        [var one] => $" from {Place(one.Id, one.Label)}",
+        _ when from.All(s => s.Id != LivingDexPlanner.BankId) => $" from {from.Count} games",
+        _ => $" from {Count(from.Count(s => s.Id != LivingDexPlanner.BankId), "game", "games")} and the Bank",
+    };
+
+    /// <summary>A group's name on its plate, which shows the count apart ("Move from the Bank").</summary>
+    public static string PlateTitle(LivingDexGroup group) => group.Kind switch
+    {
+        LivingDexGroupKind.Move => $"Move{FromWhere(group.From)}",
+        LivingDexGroupKind.Evolve => "Evolve by trade on the way",
+        LivingDexGroupKind.Sort => "Sort what's in the Bank",
+        LivingDexGroupKind.CannotMove => "Can't move",
+        _ => "Still to catch",
+    };
 
     /// <summary>The review's first sentence: what the destination becomes.</summary>
     public static string Headline(LivingDexPlan plan)
@@ -118,15 +127,15 @@ public static class LivingDexPlanSummary
     {
         var list = new List<LivingDexCaveat>();
         if (landsLegal == false)
-            list.Add(new("may be flagged", "It would land flagged as illegal (the game still loads it).", true));
+            list.Add(new("may be flagged", "It would be flagged as illegal there. The game will still load it.", true));
         if (warnings.HasFlag(LivingDexWarnings.IllegalSource))
-            list.Add(new("already flagged", "It is already flagged illegal where it lives.", true));
+            list.Add(new("already flagged", "It's already flagged as illegal where it is now.", true));
         if (warnings.HasFlag(LivingDexWarnings.LastCopy))
-            list.Add(new("only copy", "Its game keeps no other one (you allowed this).", true));
+            list.Add(new("only copy", "Its game won't have another one. You allowed this.", true));
         if (warnings.HasFlag(LivingDexWarnings.Downgrade))
             list.Add(new("older game", "It goes to an older game: its moves, Ability or Ball may change to fit.", false));
         if (warnings.HasFlag(LivingDexWarnings.FromParty))
-            list.Add(new("from party", "It leaves the party (you allowed this).", false));
+            list.Add(new("from party", "It leaves your party. You allowed this.", false));
         return list;
     }
 }

@@ -14,10 +14,10 @@ public sealed class TrainerProfileStore : IGenerationOwnershipSettings
 
     public bool UseCurrentTrainerForGeneration => Preferences.Default.Get(GenerationKey, true);
 
-    /// <summary>ON (default, as before 3.2.1): created Pokémon get every ribbon they could have earned.</summary>
+    /// <summary>ON by default: created Pokémon get every ribbon they could have earned.</summary>
     public bool AddRibbonsToGenerated => Preferences.Default.Get(RibbonsKey, true);
 
-    /// <summary>Perfect by default, as before 3.2.1.</summary>
+    /// <summary>Perfect by default.</summary>
     public GeneratedIvMode GeneratedIvs =>
         Enum.TryParse<GeneratedIvMode>(Preferences.Default.Get(IvsKey, nameof(GeneratedIvMode.Perfect)), out var mode)
             ? mode

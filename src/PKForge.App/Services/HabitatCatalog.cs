@@ -3,8 +3,6 @@ using PKHeX.Core;
 
 namespace PKForge.App.Services;
 
-public sealed record HabitatProfile(string Name, string Subtitle, string Ground, string Water, string Accent);
-
 public static class HabitatCatalog
 {
     private static readonly object CacheGate = new();
@@ -60,15 +58,5 @@ public static class HabitatCatalog
     {
         foreach (var (species, form) in forms.Distinct())
             _ = TypesFor(species, form);
-    }
-
-    public static HabitatProfile Profile(IReadOnlyList<int> types)
-    {
-        if (types.Contains(ParkType.Water)) return new("Cascade Lake", "Cool shallows and open swimming water", "#B7DCE0", "#4DA6BB", "#E6FBFF");
-        if (types.Contains(ParkType.Fire)) return new("Ember Grove", "Warm basalt shelves and sleepy sparks", "#D99B70", "#BA604A", "#FFE0A8");
-        if (types.Contains(ParkType.Flying) || types.Contains(ParkType.Ice)) return new("Sky Summit", "Mountain breezes above the cloud line", "#D5E2ED", "#8DA9C5", "#FFFFFF");
-        if (types.Contains(ParkType.Grass)) return new("Verdant Grove", "Broad leaves, flowers, and soft moss", "#B9D990", "#6FAE76", "#F0F6BE");
-        if (types.Contains(ParkType.Electric)) return new("Static Meadow", "Tall grass humming with little lights", "#D7D38E", "#93B06A", "#FFF5A6");
-        return new("Meadow Commons", "A welcoming green meadow for everyone", "#C8E5A0", "#80B477", "#F8E7B4");
     }
 }

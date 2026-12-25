@@ -348,6 +348,218 @@ public sealed class FolderMirrorSyncTests : IDisposable
         Assert.Equal([1, 2, 3], device.Removed.Read(Assert.Single(device.Removed.List())));
     }
 
+    private static string File_(int slot, int species, string box = "01 - Box 1") => $"Bank/{box}/{slot:000} - Mon{species}.pk7";
+
+    private static IReadOnlyList<BankEntry> Fill(Device device, int count) =>
+        device.Bank.AddMany([.. Enumerable.Range(0, count).Select(i => new BankDeposit(Mon((byte)(i + 1)), Describe(Mon((byte)(i + 1)), "x", "PK7")!, i / 30, i % 30))]);
+
+    private static void Corrupt(Device device, string name) => File.WriteAllText(Path.Combine(device.Root, "bank", name), "{ not json");
+
+    private static string DataFile(Device device, BankEntry entry) => Path.Combine(device.Root, "bank", entry.Id.ToString("N") + ".bin");
+
+    [Fact]
+    public async Task An_emptied_folder_is_filled_again_and_nothing_is_deleted_here()
+    {
+        var device = NewDevice("a");
+        Fill(device, 12);
+        var folder = new MemoryFolder();
+        await Sync(device, folder);
+        var before = Contents(device.Bank);
+
+        folder.Files.Clear();
+        var report = await Sync(device, folder);
+
+        Assert.Equal(before, Contents(device.Bank));
+        Assert.Empty(device.Removed.List());
+        Assert.Equal((12, 0, true), (report.Pushed, report.MovedToRecentlyRemoved, report.FolderHadLostItsFiles));
+        Assert.Equal(12, folder.Files.Keys.Count(k => k.EndsWith(".pk7")));
+        var again = await Sync(device, folder);
+        Assert.Equal((0, 0, 0, false), (again.Pushed, again.Pulled, again.DeletedRemote, again.FolderHadLostItsFiles));
+    }
+
+    [Fact]
+    public async Task A_whole_box_folder_moved_there_still_moves_its_pokemon()
+    {
+        var device = NewDevice("a");
+        var ids = Fill(device, 30).Select(e => e.Id).ToList();
+        var folder = new MemoryFolder();
+        await Sync(device, folder);
+
+        foreach (var path in folder.Files.Keys.Where(k => k.EndsWith(".pk7")).ToList())
+        {
+            var bytes = folder.Files[path].Bytes;
+            folder.Files.Remove(path);
+            folder.Put(path.Replace("01 - Box 1", "05 - Favourites"), bytes);
+        }
+        var report = await Sync(device, folder);
+
+        Assert.Equal(ids, device.Bank.GetAll().OrderBy(e => e.Slot).Select(e => e.Id));
+        Assert.All(device.Bank.GetAll(), e => Assert.Equal(4, e.Box));
+        Assert.Equal("Favourites", device.Names.Get(4));
+        Assert.Empty(device.Removed.List());
+        Assert.False(report.FolderHadLostItsFiles);
+        Assert.Equal(30, folder.Files.Keys.Count(k => k.EndsWith(".pk7")));
+    }
+
+    [Fact]
+    public async Task One_file_deleted_among_many_is_still_a_deletion()
+    {
+        var device = NewDevice("a");
+        Fill(device, 50);
+        var folder = new MemoryFolder();
+        await Sync(device, folder);
+        folder.Files.Remove(File_(3, 3));
+        var report = await Sync(device, folder);
+        Assert.Equal(49, device.Bank.Count);
+        Assert.Equal(1, report.MovedToRecentlyRemoved);
+        Assert.Equal(Mon(3), device.Removed.Read(Assert.Single(device.Removed.List())));
+    }
+
+    [Fact]
+    public async Task A_bank_file_missing_here_stops_nothing_and_keeps_its_copy_in_the_folder()
+    {
+        var device = NewDevice("a");
+        var added = Fill(device, 3);
+        var folder = new MemoryFolder();
+        await Sync(device, folder);
+
+        File.Delete(DataFile(device, added[1]));
+        File.WriteAllBytes(DataFile(device, added[2]), []); // what a power cut can leave
+        var state = device.State;
+        device = NewDevice("a");
+        device.State = state;
+        device.Bank.Add(Mon(9), Describe(Mon(9), "x", "PK7")!);
+        var report = await Sync(device, folder);
+
+        Assert.Equal((1, 0, 0), (report.Pushed, report.DeletedRemote, report.MovedToRecentlyRemoved));
+        Assert.Equal(Mon(9), folder.Files[File_(4, 9)].Bytes);
+        Assert.Equal(Mon(2), folder.Files[File_(2, 2)].Bytes);
+        Assert.Equal(Mon(3), folder.Files[File_(3, 3)].Bytes);
+        Assert.Equal(4, device.Bank.Count);
+
+        // Its box takes a name, so its path changes: the copy under the old one stays.
+        device.Names.SetMany([(0, "Team")]);
+        report = await Sync(device, folder);
+        Assert.Equal(Mon(2), folder.Files[File_(2, 2)].Bytes);
+        Assert.Equal(Mon(3), folder.Files[File_(3, 3)].Bytes);
+        Assert.False(folder.Files.ContainsKey(File_(1, 1)));
+        Assert.Equal(Mon(1), folder.Files[File_(1, 1, "01 - Team")].Bytes);
+
+        // An edit made to that copy there comes in as a Pokémon of its own.
+        folder.Put(File_(2, 2), Mon(2, 5));
+        await Sync(device, folder);
+        Assert.Equal(5, device.Bank.Count);
+        Assert.Single(folder.Files, f => f.Value.Bytes.SequenceEqual(Mon(2, 5)));
+    }
+
+    [Fact]
+    public async Task A_bank_that_cannot_be_read_leaves_the_folder_untouched()
+    {
+        var device = NewDevice("a");
+        Fill(device, 12);
+        device.Bank.AddBox(); // so there is a backup index too
+        var folder = new MemoryFolder();
+        await Sync(device, folder);
+        var before = folder.Files.Keys.Order().ToList();
+
+        Corrupt(device, "index.json");
+        Corrupt(device, "index.json.bak");
+        var state = device.State;
+        device = NewDevice("a");
+        device.State = state;
+        await Assert.ThrowsAsync<MirrorNotReadyException>(() => Sync(device, folder));
+
+        Assert.Equal(before, folder.Files.Keys.Order());
+        Assert.Equal("{ not json", File.ReadAllText(Path.Combine(device.Root, "bank", "index.json")));
+    }
+
+    [Fact]
+    public async Task A_deposit_missing_from_the_backup_index_comes_back_from_the_folder()
+    {
+        var device = NewDevice("a");
+        Fill(device, 3);
+        device.Bank.Add(Mon(40), Describe(Mon(40), "x", "PK7")!);
+        var folder = new MemoryFolder();
+        await Sync(device, folder);
+
+        Corrupt(device, "index.json");
+        var state = device.State;
+        device = NewDevice("a");
+        Assert.Equal(3, device.Bank.Count);
+        // The player deposits another of the same kind into the slot that looks free, then restarts PKForge.
+        device.Bank.Add(Mon(40, 1), Describe(Mon(40, 1), "x", "PK7")!);
+        device = NewDevice("a");
+        device.State = state;
+        Assert.True(device.Bank.LoadedFromBackup);
+        await Sync(device, folder);
+
+        var hashes = device.Bank.GetAll().Select(e => MirrorPlan.Hash(device.Bank.GetData(e.Id))).ToList();
+        Assert.Equal(5, hashes.Count);
+        Assert.Contains(MirrorPlan.Hash(Mon(40)), hashes);
+        Assert.Contains(MirrorPlan.Hash(Mon(40, 1)), hashes);
+        Assert.Equal(5, folder.Files.Keys.Count(k => k.EndsWith(".pk7")));
+
+        // Settled: a release is a release again.
+        Assert.False(device.Bank.LoadedFromBackup);
+        Assert.False(NewDevice("a").Bank.LoadedFromBackup);
+        device.Bank.Remove(device.Bank.GetAll().First(e => e.Info.Species == 1).Id);
+        Assert.Equal(1, (await Sync(device, folder)).DeletedRemote);
+        Assert.Equal(4, device.Bank.Count);
+    }
+
+    [Fact]
+    public async Task Pokemon_the_backup_index_shows_in_their_old_slots_are_not_doubled()
+    {
+        var device = NewDevice("a");
+        var added = Fill(device, 20);
+        device.Bank.Place([.. added.Select(e => (e.Id, 2, 29 - e.Slot))]);
+        var folder = new MemoryFolder();
+        await Sync(device, folder);
+
+        Corrupt(device, "index.json");
+        var state = device.State;
+        device = NewDevice("a");
+        device.State = state;
+        await Sync(device, folder);
+
+        Assert.Equal(added.Select(e => e.Id).Order(), device.Bank.GetAll().Select(e => e.Id).Order());
+        Assert.Equal(20, folder.Files.Keys.Count(k => k.EndsWith(".pk7")));
+        Assert.Empty(device.Removed.List());
+    }
+
+    [Fact]
+    public async Task A_pokemon_released_while_the_sync_sends_the_others_is_skipped()
+    {
+        var device = NewDevice("a");
+        var added = Fill(device, 3);
+        var folder = new MemoryFolder();
+        folder.AfterWrite = path => { if (path == File_(1, 1)) device.Bank.Remove(added[2].Id); };
+        var report = await Sync(device, folder);
+        Assert.False(report.Failed);
+        Assert.Equal([File_(1, 1), File_(2, 2)], folder.Files.Keys.Where(k => k.EndsWith(".pk7")).Order());
+    }
+
+    [Fact]
+    public async Task The_bank_map_is_written_only_when_it_changes()
+    {
+        var device = NewDevice("a");
+        Fill(device, 2);
+        var folder = new MemoryFolder();
+        await Sync(device, folder);
+        var writes = new List<string>();
+        folder.AfterWrite = writes.Add;
+        await Sync(device, folder);
+        Assert.Empty(writes);
+
+        device.Bank.SetBoxLocked(0, true);
+        await Sync(device, folder);
+        Assert.Equal([BankMirrorSource.MappingPath], writes);
+
+        folder.Files.Remove(BankMirrorSource.MappingPath);
+        await Sync(device, folder);
+        Assert.True(folder.Files.ContainsKey(BankMirrorSource.MappingPath));
+    }
+
     [Fact]
     public async Task Unchanged_folder_files_are_not_read_again()
     {

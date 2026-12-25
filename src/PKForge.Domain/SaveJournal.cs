@@ -16,7 +16,8 @@ public sealed record JournalState(
 public enum JournalFactKind { Badge, Caught, Evolved, LevelUp, Pokedex, Money, PlayTime, Left }
 
 /// <summary>One thing that happened between two readings, as a sentence.</summary>
-public sealed record JournalFact(JournalFactKind Kind, string Text);
+/// <param name="Subject">The species it is about, by name; null when it is about no Pokémon in particular.</param>
+public sealed record JournalFact(JournalFactKind Kind, string Text, string? Subject = null, int Species = 0);
 
 /// <summary>
 /// The game journal: "what changed since last time". Two readings of a save in, a list of
@@ -60,15 +61,15 @@ public static class SaveJournal
             if (!earlier.TryGetValue(mon.Key, out var twins) || twins.Count == 0)
             {
                 var where = string.IsNullOrWhiteSpace(mon.MetPlace) ? "" : $" ({mon.MetPlace})";
-                caught.Add(new JournalFact(JournalFactKind.Caught, $"New: {Name(mon, speciesName)}, Lv. {mon.Level}{where}"));
+                caught.Add(new JournalFact(JournalFactKind.Caught, $"New: {Name(mon, speciesName)}, Lv. {mon.Level}{where}", speciesName(mon.Species), mon.Species));
                 continue;
             }
             var old = twins.Dequeue();
             if (old.Species != mon.Species)
                 evolved.Add(new JournalFact(JournalFactKind.Evolved,
-                    $"{Name(old, speciesName)} evolved into {speciesName(mon.Species)}" + (mon.Level != old.Level ? $" (Lv. {mon.Level})" : "")));
+                    $"{Name(old, speciesName)} evolved into {speciesName(mon.Species)}" + (mon.Level != old.Level ? $" (Lv. {mon.Level})" : ""), speciesName(mon.Species), mon.Species));
             else if (mon.Level > old.Level)
-                levelled.Add(new JournalFact(JournalFactKind.LevelUp, $"{Name(mon, speciesName)}: Lv. {old.Level} → {mon.Level}"));
+                levelled.Add(new JournalFact(JournalFactKind.LevelUp, $"{Name(mon, speciesName)}: Lv. {old.Level} → {mon.Level}", speciesName(mon.Species), mon.Species));
         }
         facts.AddRange(caught);
         facts.AddRange(evolved);
@@ -108,6 +109,31 @@ public static class SaveJournal
                 && !string.Equals(point.Sha256, currentSha256, StringComparison.OrdinalIgnoreCase))
             .OrderByDescending(point => point.CreatedUtc)
             .FirstOrDefault();
+    }
+
+    /// <summary>
+    /// The facts in two or three words: "Glaceon and 2 more", the Pokémon first since that is what
+    /// is remembered, else what changed ("Money and 1 more"), "Nothing" when nothing did.
+    /// </summary>
+    public static string Headline(IReadOnlyList<JournalFact> facts)
+    {
+        ArgumentNullException.ThrowIfNull(facts);
+        var subjects = facts.Where(fact => fact.Subject is { Length: > 0 }).Select(fact => fact.Subject!).Distinct(StringComparer.Ordinal).ToList();
+        if (subjects.Count == 0)
+            subjects = [.. facts.Select(fact => fact.Kind switch
+            {
+                JournalFactKind.Badge => "Badges",
+                JournalFactKind.Pokedex => "Pokédex",
+                JournalFactKind.Money => "Money",
+                JournalFactKind.PlayTime => "Play time",
+                _ => "Pokémon gone",
+            }).Distinct(StringComparer.Ordinal)];
+        return subjects.Count switch
+        {
+            0 => "Nothing",
+            1 => subjects[0],
+            _ => $"{subjects[0]} and {subjects.Count - 1} more",
+        };
     }
 
     /// <summary>The facts as the lines of a message, at most <paramref name="maxLines"/>; the rest is counted.</summary>

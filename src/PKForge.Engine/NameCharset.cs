@@ -17,7 +17,7 @@ public sealed class NameNotStorableException(string message) : InvalidOperationE
 /// <summary>
 /// Checks a typed name against the character set of the game it goes into, before anything is
 /// written. PKHeX's Gen 1-3 encoders stop at the first character the game cannot store, so a
-/// Latin nickname typed on a Japanese Gen 3 save used to become an empty one.
+/// Latin nickname typed on a Japanese Gen 3 save would become an empty one.
 /// What can be mapped is mapped: half-width Latin becomes full-width on a Japanese save (its
 /// charset has Ａ-Ｚ, ａ-ｚ, ０-９), full-width becomes half-width on an international one.
 /// Anything else is refused with a message that names the characters, and nothing is written.

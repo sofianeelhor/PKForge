@@ -193,8 +193,8 @@ public sealed class StorageMarksTests
     [Fact]
     public void Released_marks_follow_their_own_Pokemon_when_a_Game_Boy_box_closes_up()
     {
-        // Yellow, 3.1.1: after "Move to Bank" the box closed up and the three Pokémon that slid
-        // into the freed slots came out marked, ready to be sent next by mistake.
+        // In Yellow the box closes up after "Move to Bank": the three Pokémon that slide into the
+        // freed slots must not come out marked, ready to be sent next by mistake.
         var marks = new StorageMarks();
         foreach (var slot in new[] { 0, 1, 2, 5 }) marks.Toggle(Slots, 0, slot);
         marks.Toggle(Slots, 1, 7);

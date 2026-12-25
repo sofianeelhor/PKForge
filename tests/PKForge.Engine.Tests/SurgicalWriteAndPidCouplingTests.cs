@@ -6,10 +6,9 @@ using Xunit;
 namespace PKForge.Engine.Tests;
 
 /// <summary>
-/// Regression tests for two classes of critical bugs: PKHeX slot setters silently
-/// marking the dex, bumping trainer records, and rewriting handler data on every
-/// write; and PID-coupled edits (Gen 3-5 nature/gender/ability) landing as silent
-/// no-ops or PID-desynced (illegal) data.
+/// A write touches nothing but its target: PKHeX's slot setters can silently mark the dex, bump
+/// trainer records and rewrite handler data. PID-coupled edits (Gen 3-5 nature/gender/ability)
+/// land, never as silent no-ops or PID-desynced (illegal) data.
 /// </summary>
 public sealed class SurgicalWriteAndPidCouplingTests
 {
@@ -179,10 +178,9 @@ public sealed class SurgicalWriteAndPidCouplingTests
     [Fact]
     public void ShinyGenderEditNeverFailsByChance()
     {
-        // The old random PID search needed shiny + nature + ability + a rare gender at
-        // once (~1 in 3.3M per attempt) and could exhaust 5M attempts about a fifth of
-        // the time. The guided construction pins everything but nature, so repeated
-        // shiny gender flips must always land.
+        // A random PID search needs shiny + nature + ability + a rare gender at once (~1 in 3.3M
+        // per attempt). The guided construction pins everything but nature, so repeated shiny
+        // gender flips must always land.
         using var session = OpenFirst("*.pk4", d => d.Species != 0 && AllowsBothGenders(d.Species) && d.Gender is 0 or 1);
         session.ApplyEdit(0, 0, new EntityEdit(IsShiny: true));
         var start = session.ReadEntity(0, 0);

@@ -1,4 +1,3 @@
-using PKForge.App.Theme;
 using PKForge.Domain;
 using PKHeX.Core;
 
@@ -14,75 +13,7 @@ public static class PotentialEditor
 {
     private static readonly string[] StatNames = ["HP", "Atk", "Def", "SpA", "SpD", "Spe"];
 
-    public static async Task<bool> ShowAsync(Grid host, ISaveEngineSession session, int box, int slot)
-    {
-        var dirty = false;
-        while (true)
-        {
-            PotentialInfo p;
-            try { p = session.GetPotential(box, slot); }
-            catch (Exception error) { await EditorMenu.ShowAsync(host, "Potential", error.Message, "OK"); return dirty; }
-
-            var options = new List<PadOption>();
-            if (p.SupportsTera)
-                options.Add(new PadOption($"Tera type · {p.TeraTypeName}{(p.TeraLocked ? " (fixed)" : "")}"));
-            if (p.SupportsHyperTrain)
-                options.Add(new PadOption($"Hyper Training · {p.HyperTrained.Count(t => t)}/6",
-                    Detail: "Stats that count as perfect."));
-            if (p.SupportsAwakening)
-                options.Add(new PadOption($"Awakening Values · {p.Awakening.Sum()}/1200",
-                    Detail: "From candies, up to 200 per stat."));
-            if (p.SupportsGanbaru)
-                options.Add(new PadOption($"Grit Effort Levels · {p.Ganbaru.Sum()}/{p.GanbaruMaximums.Sum()}",
-                    Detail: "From Grit items."));
-            if (p.SupportsAbilitySlot)
-                options.Add(new PadOption($"Ability slot · {p.AbilitySlots[p.AbilitySlot].Name}"));
-
-            if (options.Count == 0)
-            {
-                await EditorMenu.ShowAsync(host, "Potential",
-                    "This format has no Tera type, Hyper Training, or ability slot data.", "OK");
-                return dirty;
-            }
-
-            var choice = await EditorMenu.ShowAsync(host, "Potential", null, options.ToArray());
-            if (choice is null) return dirty;
-
-            if (choice.StartsWith("Tera type", StringComparison.Ordinal))
-            {
-                if (p.TeraLocked)
-                {
-                    await EditorMenu.ShowAsync(host, "Tera type",
-                        "This Pokémon's Tera Type is fixed by its form and cannot be changed.", "OK");
-                    continue;
-                }
-                var mon = session.ReadEntity(box, slot);
-                var ownTypes = InfoPickers.Info?.GetSpeciesCard(session, mon.Species, mon.Form)?.Types
-                    ?? session.GetSpeciesTypes(mon.Species);
-                var pick = (await InfoPickers.ShowTeraAsync(host, session.GetTeraTypeChoices(), p.TeraType, ownTypes))?.Id;
-                if (pick is { } v && v != p.TeraType) { session.ApplyPotentialEdit(box, slot, new PotentialEdit(TeraType: v)); dirty = true; }
-            }
-            else if (choice.StartsWith("Hyper Training", StringComparison.Ordinal))
-            {
-                if (await EditHyperTrainingAsync(host, session, box, slot)) dirty = true;
-            }
-            else if (choice.StartsWith("Awakening Values", StringComparison.Ordinal))
-            {
-                if (await EditTrainingAsync(host, session, box, slot, awakening: true)) dirty = true;
-            }
-            else if (choice.StartsWith("Grit Effort Levels", StringComparison.Ordinal))
-            {
-                if (await EditTrainingAsync(host, session, box, slot, awakening: false)) dirty = true;
-            }
-            else if (choice.StartsWith("Ability slot", StringComparison.Ordinal))
-            {
-                var pick = await PickChoiceAsync(host, "Ability slot (capsule / patch)", p.AbilitySlots, p.AbilitySlot);
-                if (pick is { } v) { session.ApplyPotentialEdit(box, slot, new PotentialEdit(AbilitySlot: v)); dirty = true; }
-            }
-        }
-    }
-
-    private static async Task<bool> EditTrainingAsync(Grid host, ISaveEngineSession session, int box, int slot, bool awakening)
+    internal static async Task<bool> EditTrainingAsync(Grid host, ISaveEngineSession session, int box, int slot, bool awakening)
     {
         var p = session.GetPotential(box, slot);
         var values = (awakening ? p.Awakening : p.Ganbaru).ToArray();
@@ -109,51 +40,7 @@ public static class PotentialEditor
         return true;
     }
 
-    /// <summary>Per-stat Hyper Training toggles, plus train-all / clear-all.</summary>
-    private static async Task<bool> EditHyperTrainingAsync(Grid host, ISaveEngineSession session, int box, int slot)
-    {
-        var dirty = false;
-        while (true)
-        {
-            var p = session.GetPotential(box, slot);
-            var options = new List<PadOption>();
-            for (var i = 0; i < StatNames.Length; i++)
-            {
-                var trained = p.HyperTrained[i];
-                options.Add(new PadOption($"{StatNames[i]} · {(trained ? "trained" : "-")}"));
-            }
-            options.Add(new PadOption("Train all", IconPath: "train"));
-            options.Add(new PadOption("Clear all", IconPath: "clear"));
-
-            var choice = await EditorMenu.ShowAsync(host, "Hyper training", null, options.ToArray());
-            if (choice is null) return dirty;
-
-            if (choice.StartsWith("Train all", StringComparison.Ordinal))
-            {
-                session.ApplyPotentialEdit(box, slot, new PotentialEdit(HyperTrained: [true, true, true, true, true, true]));
-                dirty = true;
-            }
-            else if (choice.StartsWith("Clear all", StringComparison.Ordinal))
-            {
-                session.ApplyPotentialEdit(box, slot, new PotentialEdit(HyperTrained: [false, false, false, false, false, false]));
-                dirty = true;
-            }
-            else
-            {
-                for (var i = 0; i < StatNames.Length; i++)
-                {
-                    if (!choice.StartsWith(StatNames[i], StringComparison.Ordinal)) continue;
-                    var next = p.HyperTrained.ToArray();
-                    next[i] = !next[i];
-                    session.ApplyPotentialEdit(box, slot, new PotentialEdit(HyperTrained: next));
-                    dirty = true;
-                    break;
-                }
-            }
-        }
-    }
-
-    private static async Task<int?> PickChoiceAsync(Grid host, string title, IReadOnlyList<NamedChoice> choices, int current)
+    internal static async Task<int?> PickChoiceAsync(Grid host, string title, IReadOnlyList<NamedChoice> choices, int current)
     {
         var items = choices.Select(c => new PickItem(c.Id, c.Name)).ToList();
         var picked = await PickerMenu.ShowAsync(host, title, items, current);

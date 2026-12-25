@@ -38,37 +38,36 @@ public sealed class DetectionMatrixTests
         finally { File.Delete(copy); }
     }
 
-    public static TheoryData<string, SaveFormat?, string, string, string> Matrix => new()
+    public static TheoryData<string, SaveFormat?, string, string> Matrix => new()
     {
-        { "issues/22/Pokemon - Emerald Version (USA, Europe).sav", null, "Emerald", "Stefan", "54:22:32" },
-        // Discord: French Emerald with a Hall of Fame and a recorded battle (sectors 28 and 31).
-        { "issues/emerald-fr-hof/Pokemon - Version Emeraude (France).srm", null, "Emerald", "Sobas", "112:51:16" },
-        { "thor/retroarch/POKEMON_EMER_BPEJ_00.srm", null, "Emerald", "ハルカ", "14:06:51" },
-        { "thor/retroarch/mGBA/POKEMON_EMER_BPEJ_00.srm", null, "Emerald", "ハルカ", "14:06:51" },
-        { "thor/retroarch/mGBA/POKEMON_EMER_BPEJ_00_trimmed.sav", null, "Emerald", "ハルカ", "14:06:51" },
-        { "thor/retroarch/mGBA/Pokemon Fire Red.sav", null, "FireRed", "RoC", "34:34:31" },
-        { "thor/retroarch/mGBA/Pokémon Unbound (v2.1.1.1).srm", SaveFormat.Unbound, "Unbound", "Sof", "0:26:38" },
-        { "thor/retroarch/mGBA/Radical-red-champ.sav", SaveFormat.RadicalRed, "Radical Red", "sri", "23:37:25" },
-        { "thor/nds/Pokemon - HeartGold Version (axekin.com).sav", null, "HeartGold", "SOF", "0:48:47" },
-        { "thor/nds/Pokemon - Version Or HeartGold (France).sav", null, "HeartGold", "SOF", "0:48:47" },
-        { "thor/nds/Pokemon - Platinum Version (Europe).sav", null, "Platinum", "VWWXX", "0:23:32" },
-        { "thor/nds/Pokemon - Version Noire (France) (NDSi Enhanced).sav", null, "Black", "mok", "8:13:19" },
-        { "thor/dolphin/GC/EUR/Card A/01-GXXP-PokemonXD.gci", null, "XD: Gale of Darkness", "MICHAEL", "0:02:23" },
-        { "romhacks/recharged-yellow.sav", SaveFormat.RechargedYellow, "Recharged Yellow", "YELLOW", "0:25:16" },
-        { "romhacks/quetzal-9.1.sav", SaveFormat.Quetzal, "Quetzal", "Camron", "15:03:24" },
-        { "romhacks/quetzal-bills.sav", SaveFormat.Quetzal, "Quetzal", "Mia", "35:07:46" },
-        // 3.2.0 report (RetroArch, Galaxy Note 10+): Quetzal English Alpha 9 v1 with a single
-        // Pokémon in the PC, whose box stayed hidden because every record stride read it.
-        { "issues/quetzal-pc/PokemonQuetzalEnglishAlpha9v1.srm", SaveFormat.Quetzal, "Quetzal", "Gaster", "0:11:44" },
-        { "romhacks/soulgold.sav", SaveFormat.SoulGold, "Soul Gold", "Mia", "0:54:23" },
-        { "romhacks/heart-and-soul.sav", SaveFormat.Expansion, "Heart and Soul 2.0", "Mia", "0:12:14" },
-        { "romhacks/lazarus.sav", SaveFormat.Expansion, "Lazarus", "Mia", "0:30:43" },
-        { "romhacks/lazarus-pokedex.srm", SaveFormat.Expansion, "Lazarus", "Shae", "177:03:08" },
-        { "romhacks/emerald-seaglass.sav", SaveFormat.Expansion, "pokeemerald-expansion", "Mia", "1:13:45" },
-        { "romhacks/emerald-enhanced.sav", SaveFormat.Expansion, "Emerald Enhanced", "Mia", "1:23:21" },
-        { "romhacks/perfect-emerald.sav", SaveFormat.Expansion, "Perfect Emerald", "Mia", "0:01:10" },
+        { "issues/22/Pokemon - Emerald Version (USA, Europe).sav", null, "Emerald", "5AACE8054CBB" },
+        // French Emerald with a Hall of Fame and a recorded battle (sectors 28 and 31).
+        { "issues/emerald-fr-hof/Pokemon - Version Emeraude (France).srm", null, "Emerald", "AD30702BCE02" },
+        { "thor/retroarch/POKEMON_EMER_BPEJ_00.srm", null, "Emerald", "FCA4BDE8F0AC" },
+        { "thor/retroarch/mGBA/POKEMON_EMER_BPEJ_00.srm", null, "Emerald", "FCA4BDE8F0AC" },
+        { "thor/retroarch/mGBA/POKEMON_EMER_BPEJ_00_trimmed.sav", null, "Emerald", "FCA4BDE8F0AC" },
+        { "thor/retroarch/mGBA/Pokemon Fire Red.sav", null, "FireRed", "F5EF3E3D7352" },
+        { "thor/retroarch/mGBA/Pokémon Unbound (v2.1.1.1).srm", SaveFormat.Unbound, "Unbound", "23314C581CB5" },
+        { "thor/retroarch/mGBA/Radical-red-champ.sav", SaveFormat.RadicalRed, "Radical Red", "268E1C75CF1C" },
+        { "thor/nds/Pokemon - HeartGold Version (USA).sav", null, "HeartGold", "9C5FF117423C" },
+        { "thor/nds/Pokemon - Version Or HeartGold (France).sav", null, "HeartGold", "9C5FF117423C" },
+        { "thor/nds/Pokemon - Platinum Version (Europe).sav", null, "Platinum", "AEED08D74390" },
+        { "thor/nds/Pokemon - Version Noire (France) (NDSi Enhanced).sav", null, "Black", "8B4FA73E766D" },
+        { "thor/dolphin/GC/EUR/Card A/01-GXXP-PokemonXD.gci", null, "XD: Gale of Darkness", "02CF6AA9445E" },
+        { "romhacks/recharged-yellow.sav", SaveFormat.RechargedYellow, "Recharged Yellow", "FEEE80D0D88F" },
+        { "romhacks/quetzal-9.1.sav", SaveFormat.Quetzal, "Quetzal", "FF0C85975420" },
+        { "romhacks/quetzal-bills.sav", SaveFormat.Quetzal, "Quetzal", "1FAEF4887FC2" },
+        // Quetzal English Alpha 9 v1 with a single Pokémon in the PC, which every record stride reads.
+        { "issues/quetzal-pc/PokemonQuetzalEnglishAlpha9v1.srm", SaveFormat.Quetzal, "Quetzal", "F4B1E722C453" },
+        { "romhacks/soulgold.sav", SaveFormat.SoulGold, "Soul Gold", "396E209A7C0A" },
+        { "romhacks/heart-and-soul.sav", SaveFormat.Expansion, "Heart and Soul 2.0", "4D2A31BF54BE" },
+        { "romhacks/lazarus.sav", SaveFormat.Expansion, "Lazarus", "AE94ADE7EC94" },
+        { "romhacks/lazarus-pokedex.srm", SaveFormat.Expansion, "Lazarus", "010442ADF3E7" },
+        { "romhacks/emerald-seaglass.sav", SaveFormat.Expansion, "pokeemerald-expansion", "76F33DAE5B29" },
+        { "romhacks/emerald-enhanced.sav", SaveFormat.Expansion, "Emerald Enhanced", "4B72B99FB202" },
+        { "romhacks/perfect-emerald.sav", SaveFormat.Expansion, "Perfect Emerald", "8B31B381022F" },
         // Issue #98: Boundless Black 2 v1.0.9 (NDS, 1 MB, melonDS).
-        { "romhacks/boundless-black-2-issue98.sav", SaveFormat.BoundlessBlack2, "Boundless Black 2", "Elliot", "3:24:05" },
+        { "romhacks/boundless-black-2-issue98.sav", SaveFormat.BoundlessBlack2, "Boundless Black 2", "8ACB38B38219" },
     };
 
     private const string Batch = "romhacks/batch-2026-11-12/";
@@ -104,7 +103,7 @@ public sealed class DetectionMatrixTests
         // Blade / Leaf Storm, Kyurem with Freeze Shock / Ice Burn, round-tripping byte for byte.
         { Batch + "mgba/mGBA Romhack Saves/Pokemon - Lucid.srm", SaveFormat.Expansion, "Lucid", null },
         { Batch + "romhack/romhack saves/Pokemon - Emerald Ex.sav", SaveFormat.Expansion, "pokeemerald-expansion", null },
-        // The batch Heart & Soul save (player "Yuki", standing at X = 2): the same 14-box, 3968-byte
+        // The batch Heart & Soul save (standing at X = 2): the same 14-box, 3968-byte
         // layout as the other two samples, detected by its SaveBlock1 magic (never the player's X).
         { Batch + "romhack/romhack saves/Pokemon - Heart and Soul.sav", SaveFormat.Expansion, "Heart and Soul 2.0", null },
         // Team Rocket Edition: its own expansion profile (4084-byte chunks, 14 boxes, its own
@@ -125,9 +124,11 @@ public sealed class DetectionMatrixTests
         // flat 0xF80 window, plain G-A-E-M records with a zero checksum).
         { Batch + "loose/Pokemon Fire Red Extended 3.5.3.sav", SaveFormat.FireRedExtended, "Fire Red Extended", null },
         { Batch + "romhack/romhack saves/Pokemon - Crystal Advance - Redux.sav", SaveFormat.CrystalAdvanceRedux, "Crystal Advance Redux", null },
-        // 3.2.0 report, "my boxes are empty": Crystal's later version moved to the CFRU windows and
-        // was claimed by Radical Red; Soul Gold 1.2 keeps its boxes 4 bytes further.
+        // Crystal's later version uses the CFRU windows, like Radical Red; Soul Gold 1.2 keeps its
+        // boxes 4 bytes further.
         { "boxes-empty/crystal-advance-redux.sav", SaveFormat.CrystalAdvanceRedux, "Crystal Advance Redux", null },
+        // A later save of it, whose Noctowl holds a former species.
+        { "reports/crystal-advance-redux-late.sav", SaveFormat.CrystalAdvanceRedux, "Crystal Advance Redux", null },
         { "boxes-empty/soulgold-1.2.srm", SaveFormat.SoulGold, "Soul Gold", null },
         // Recognized hacks with no editor: opened read-only under their own name (CorruptingLayout:
         // no confirmation lifts it), or refused naming them when no parser reads them (null game).
@@ -215,7 +216,7 @@ public sealed class DetectionMatrixTests
 
     [Theory]
     [MemberData(nameof(Matrix))]
-    public void EverySaveRoutesToExactlyItsOwnEngine(string file, SaveFormat? route, string game, string trainer, string playTime)
+    public void EverySaveRoutesToExactlyItsOwnEngine(string file, SaveFormat? route, string game, string player)
     {
         if (Sample(file) is not { } bytes) return;
         var engine = new SaveEngine();
@@ -227,8 +228,7 @@ public sealed class DetectionMatrixTests
         var description = engine.TryDescribe(bytes, file);
         Assert.NotNull(description);
         Assert.Equal(game, description.GameName);
-        Assert.Equal(trainer, description.TrainerName);
-        Assert.Equal(playTime, description.PlayTime);
+        Assert.Equal(player, PlayerFacts.Of(description.TrainerName, description.PlayTime));
 
         Assert.Null(engine.AssessLayoutRisk(bytes));
         using var session = engine.OpenSession(bytes, file);
@@ -458,8 +458,8 @@ public sealed class DetectionMatrixTests
     [Fact]
     public void ARecordedBattleNoLongerLocksAVanillaEmerald()
     {
-        // GitHub #22: Emerald's recorded battle (sector 31) leaves 0xFF4 at zero, PKHeX stamped a
-        // checksum there on every write, and the round-trip guard locked the save read-only.
+        // GitHub #22: Emerald's recorded battle (sector 31) leaves 0xFF4 at zero, and PKHeX stamps a
+        // checksum there on every write: the round-trip guard must not lock the save for that.
         if (Sample("thor/retroarch/mGBA/POKEMON_EMER_BPEJ_00_trimmed.sav") is not { } bytes) return;
         var save = bytes.ToArray();
         var sector31 = save.AsSpan(0x1F000, 0x1000);
@@ -486,7 +486,8 @@ public sealed class DetectionMatrixTests
                 grown = Mutate(grown, sector, 0xF40, [0x42, 0, 0, 0], window: 0xF80);
         var risk = new SaveEngine().AssessLayoutRisk(grown);
         Assert.Equal(LayoutRiskKind.SuspectedHack, risk?.Kind);
-        Assert.Contains("section 0", risk!.Reason);
+        Assert.Equal("it looks like a ROM hack.", risk!.Reason);
+        Assert.Contains("section 0", risk.Detail);
     }
 
     private static readonly uint[] Signatures = [0x0801_2025, SaveParser.UnboundSectorSignature, SaveParser.GsChroniclesSectorSignature];

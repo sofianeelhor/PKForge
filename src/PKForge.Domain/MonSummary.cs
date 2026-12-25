@@ -1,3 +1,5 @@
+using System.Diagnostics.CodeAnalysis;
+
 namespace PKForge.Domain;
 
 /// <summary>The pages of the Pokémon summary, in the order the tabs and page buttons walk them.</summary>
@@ -6,7 +8,18 @@ public enum SummaryPage { Info, Stats, Moves, Origin, Legality }
 /// <summary>One move slot as the summary's MOVES page shows it: in-game type and category, numbers, PP.</summary>
 public sealed record SummaryMove(
     int Id, string Name, int Type, MoveCategory Category, int Power, int Accuracy,
-    int PP, int MaxPP, int PPUps, string Effect);
+    int PP, int MaxPP, int PPUps, string Effect)
+{
+    /// <summary>The same move; one of a ROM hack's own (<see cref="Id"/> 0) goes by its name.</summary>
+    public bool Is(SummaryMove other) => Id != 0 && other.Id != 0 ? Id == other.Id : string.Equals(Name, other.Name, StringComparison.OrdinalIgnoreCase);
+}
+
+/// <summary>What a game keeps as training: EVs, the Game Boy's stat experience, Let's Go's Awakening
+/// Values from candies, or the effort levels of Legends: Arceus.</summary>
+public enum EffortKind { Evs, StatExp, Awakening, Levels }
+
+/// <summary>A Pokémon's training, six values in display order, and the most one of them can be.</summary>
+public sealed record EffortInfo(EffortKind Kind, IReadOnlyList<int> Values, int Most);
 
 /// <summary>
 /// Everything the read-only summary shows about one Pokémon, decoded once from a save
@@ -87,9 +100,32 @@ public sealed record MonSummary(
     /// <summary>The nature's lowered stat (display order HP..Spe), or null for neutral / Gen 1-2.</summary>
     public int? NatureDown => Nature is { } n ? NatureFacts.Lowered(n) : null;
 
+    /// <summary>The nature its stats follow, a mint's when it had one.</summary>
+    public string? StatNatureName => Fields?.StatNatureName ?? NatureName;
+
+    /// <summary>The stat that one raises (display order HP..Spe), or null for neutral / Gen 1-2.</summary>
+    public int? StatNatureUp => (Fields?.StatNature ?? Nature) is { } n ? NatureFacts.Raised(n) : null;
+
+    /// <summary>The stat that one lowers (display order HP..Spe), or null for neutral / Gen 1-2.</summary>
+    public int? StatNatureDown => (Fields?.StatNature ?? Nature) is { } n ? NatureFacts.Lowered(n) : null;
+
+    /// <summary>What its game keeps as training: its EVs, unless the game counts otherwise.</summary>
+    [AllowNull]
+    public EffortInfo Effort { get => field ?? new(ClassicTraining ? EffortKind.StatExp : EffortKind.Evs, EVs, Caps.EvMax); init; }
+
+    /// <summary>Its moves with those of a ROM hack that have no number elsewhere: <see cref="SummaryMove.Id"/> 0,
+    /// <see cref="SummaryMove.Type"/> -1 and nothing known but the name.</summary>
+    public IReadOnlyList<SummaryMove> AllMoves { get => field ?? Moves; init; }
+
+    /// <summary>False for a ROM hack whose ribbons can't be read: none is not a count of zero.</summary>
+    public bool KeepsRibbons { get; init; } = true;
+
     /// <summary>Per-slot legality of <see cref="Moves"/>' underlying four move slots (index = move
     /// slot, empty slots included), or null when legality was not analyzed.</summary>
     public MoveLegality? MoveVerdicts { get; init; }
+
+    /// <summary>The bundled art of each of <see cref="RibbonNames"/>, in the same order (<see cref="RibbonEntry.ArtName"/>).</summary>
+    public IReadOnlyList<string> RibbonArt { get; init; } = [];
 
     /// <summary>The identity Pokémon History knows this Pokémon by, or null when history cannot follow it.</summary>
     public string? HistoryKey { get; init; }

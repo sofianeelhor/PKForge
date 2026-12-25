@@ -5,12 +5,12 @@ using Xunit;
 namespace PKForge.Engine.Tests;
 
 /// <summary>
-/// QA 3.2 #5: hack editors showed wrong fields. The editor names an ability and a move by its
-/// PKHeX id and a held item through <see cref="ISaveEngineSession.GetHeldItemNames"/>, so every
-/// engine must hand it those ids (not a slot, not the ROM's own numbering), give a name for the
-/// ones PKHeX has no id for, and read "no item" as the retail "(None)". The editor echoes every
-/// field it was shown on save: that echo must leave the file byte for byte. Real saves only
-/// (.local-testdata, gitignored); a missing one skips.
+/// The fields a hack editor shows. The editor names an ability and a move by its PKHeX id and a
+/// held item through <see cref="ISaveEngineSession.GetHeldItemNames"/>, so every engine must hand
+/// it those ids (not a slot, not the ROM's own numbering), give a name for the ones PKHeX has no
+/// id for, and read "no item" as the retail "(None)". The editor echoes every field it was shown
+/// on save: that echo must leave the file byte for byte. Real saves only (.local-testdata,
+/// gitignored); a missing one skips.
 /// </summary>
 public sealed class HackEditorFieldMappingTests
 {
@@ -57,10 +57,10 @@ public sealed class HackEditorFieldMappingTests
 
         var wooper = session.ReadEntity(0, 0);
         Assert.Equal((int)Species.Wooper, wooper.Species);
-        Assert.Equal((int)Ability.Damp, wooper.Ability); // slot 0, was "(None)"
+        Assert.Equal((int)Ability.Damp, wooper.Ability); // slot 0
         var budew = session.ReadEntity(0, 1);
         Assert.Equal((int)Species.Budew, budew.Species);
-        Assert.NotEqual((int)Ability.Stench, budew.Ability); // slot 1, was ability id 1
+        Assert.NotEqual((int)Ability.Stench, budew.Ability); // slot 1, not ability id 1
         Assert.Contains(budew.Ability, session.GetAbilityChoices(budew.Species, 0));
         Assert.Null(budew.AbilityName);
 
@@ -133,7 +133,7 @@ public sealed class HackEditorFieldMappingTests
         var names = session.GetHeldItemNames();
         var emolga = session.ReadEntity(0, 5);
         Assert.Equal((int)Species.Emolga, emolga.Species);
-        Assert.Equal("Cheri Berry", names[emolga.HeldItem]); // was the ROM table's "Bluk Berry"
+        Assert.Equal("Cheri Berry", names[emolga.HeldItem]); // the ROM's own table says "Bluk Berry"
         Assert.Equal("Occa Berry", names[session.ReadEntity(0, 6).HeldItem]);
         // Every name offered is one the hack can store.
         Assert.Contains(names, name => name.Length == 0);

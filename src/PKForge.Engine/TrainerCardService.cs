@@ -91,7 +91,11 @@ public static class TrainerCardService
             badges.Count != 0, badges,
             rivalOk, rival, rivalOk ? save.MaxStringLengthTrainer : 0,
             ReadGeo(save), ReadStart(save), ReadFame(save), ReadLastSaved(save),
-            fly.Count != 0, fly);
+            fly.Count != 0, fly)
+        {
+            // Battle Revolution dresses each battle pass, and says nothing of the trainer.
+            HasGender = save is not SAV4BR,
+        };
     }
 
     private static void Validate(TrainerCardDetails d, TrainerCardEdit e)
@@ -270,7 +274,11 @@ public static class TrainerCardService
 
     private static TrainerGeoField Geo3ds(byte country, byte region, byte console)
     {
-        var (countryName, regionName) = GeoLocation.GetCountryRegionText(country, region, "en");
+        var countryName = GeoLocation.GetCountryName("en", country);
+        // A save with no country (or one PKHeX has no regions for) has no region to name: asking for it throws.
+        string? regionName;
+        try { regionName = GeoLocation.GetRegionName("en", country, region); }
+        catch (IndexOutOfRangeException) { regionName = null; }
         return new(true, country, region, Blank(countryName), Blank(regionName), byte.MaxValue, true, console);
     }
 

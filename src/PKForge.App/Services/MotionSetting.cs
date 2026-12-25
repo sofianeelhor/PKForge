@@ -18,11 +18,17 @@ public enum MotionLevel
 public static class MotionSetting
 {
     private const string Key = "motion_level";
+    private static MotionLevel? _level;
 
+    /// <summary>Read once and kept: the animations ask at every frame. (An import of settings asks for a restart.)</summary>
     public static MotionLevel Level
     {
-        get => (MotionLevel)Math.Clamp(Preferences.Default.Get(Key, (int)MotionLevel.Full), 0, 2);
-        set => Preferences.Default.Set(Key, (int)value);
+        get => _level ??= (MotionLevel)Math.Clamp(Preferences.Default.Get(Key, (int)MotionLevel.Full), 0, 2);
+        set
+        {
+            _level = value;
+            Preferences.Default.Set(Key, (int)value);
+        }
     }
 
     /// <summary>True when decorative motion plays (glides, pulses, walking dashes).</summary>

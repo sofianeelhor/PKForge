@@ -6,7 +6,6 @@ namespace PKForge.Domain.Tests;
 /// <summary>The sprite sizes (issue #48).</summary>
 public sealed class ParkSpriteScaleTests
 {
-
     [Theory]
     [InlineData(20, 1f)]
     [InlineData(34, 1f)]

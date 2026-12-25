@@ -13,7 +13,7 @@ public sealed class PkhexBumpRegressionTests
 {
     private static readonly string[] HeartGoldSaves =
     [
-        "thor/nds/Pokemon - HeartGold Version (axekin.com).sav",
+        "thor/nds/Pokemon - HeartGold Version (USA).sav",
         "thor/nds/Pokemon - Version Or HeartGold (France).sav",
     ];
 
@@ -96,7 +96,7 @@ public sealed class PkhexBumpRegressionTests
             OT = "SOF", TID16 = 12345, SID16 = 54321, Language = (int)LanguageID.English, Context = EntityContext.Gen3,
         };
         var template = new PK3 { Species = (ushort)Species.Psyduck };
-        var encounter = EncounterMovesetGenerator.GenerateEncounters(template, trainer, ReadOnlyMemory<ushort>.Empty, GameVersion.FR)
+        var encounter = EncounterSearch.Find(template, trainer, ReadOnlyMemory<ushort>.Empty, _ => true, int.MaxValue, GameVersion.FR)
             .OfType<EncounterSlot3>().First();
         var pk3 = (PK3)encounter.ConvertToPKM(trainer);
         var home = PKH.ConvertFromPKM(pk3);
@@ -195,7 +195,7 @@ public sealed class PkhexBumpRegressionTests
 
     /// <summary>
     /// Ported from upstream WallpaperUtil (86afdc9f4): Diamond/Pearl's special wallpapers 17-24
-    /// are the "dp" pictures; the old port asked for "box_wp17" with no suffix, which does not exist.
+    /// are the "dp" pictures; "box_wp17" with no suffix does not exist.
     /// </summary>
     [Theory]
     [InlineData(GameVersion.DP, 16, "box_wp17dp")]

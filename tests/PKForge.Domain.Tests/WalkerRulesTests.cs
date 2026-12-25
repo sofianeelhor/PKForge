@@ -175,8 +175,8 @@ public sealed class WalkerRulesTests
     [Fact]
     public void The_sequence_that_handed_out_a_hundred_thousand_steps_now_adds_none()
     {
-        // The walk was at 107,540 when the screen's read timed out on a replayed 106,000. Taken as a
-        // reboot, the whole 106,000 was added: 5,300 watts from nowhere.
+        // The walk is at 107,540 when the screen's read times out on a replayed 106,000. Taken as a
+        // reboot, the whole 106,000 would be added: 5,300 watts from nowhere.
         var state = FeedIn(Walking(), boot: 2, 103_640, 107_540);
         Assert.Equal(3_900, state.Walk!.Steps);
         var watts = state.Watts;

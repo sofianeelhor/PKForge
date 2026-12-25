@@ -7,11 +7,11 @@ using Xunit;
 namespace PKForge.Engine.Tests;
 
 /// <summary>
-/// Pokémon from other games entering Radical Red and Unbound (GitHub #78). The import used
-/// to downgrade everything to a PK3 first, which PKHeX never does from Generation 4 on, so
-/// every later Pokémon was refused; a PK3 was refused too when the hack's table put its
-/// ability in the other slot, or gave its species other abilities. A CFRU record reads
-/// nature, gender, shininess and ability slot from the PID, so those must survive the trip.
+/// Pokémon from other games entering Radical Red and Unbound (GitHub #78). PKHeX never converts
+/// one from Generation 4 on down to a PK3, so the import can't go through that; and a PK3 is
+/// taken even when the hack's table puts its ability in the other slot, or gives its species
+/// other abilities. A CFRU record reads nature, gender, shininess and ability slot from the PID,
+/// so those must survive the trip.
 /// </summary>
 public sealed class CfruInboundTransferTests
 {
@@ -120,7 +120,7 @@ public sealed class CfruInboundTransferTests
     [Fact]
     public void AFireRedAbilityTheHackChangedTakesTheHacksAbilityAndSaysSo()
     {
-        // Radical Red uses the modern abilities: Gengar's Generation 3 Levitate is now Cursed Body.
+        // Radical Red uses the modern abilities: Gengar's Generation 3 Levitate is Cursed Body there.
         var pk = Named(new PK3 { Species = Gengar });
         pk.PID = 0x0BAD_F00D;
         pk.SetMoves([(ushort)Move.ShadowBall, 0, 0, 0]);
@@ -191,5 +191,19 @@ public sealed class CfruInboundTransferTests
         using var session = RadicalRed();
         Assert.Contains("form", CfruEntity.ImportRefusal(pk, session.Snapshot.Format));
         Assert.False(session.ImportSlot(0, 0, pk.Data.ToArray(), "PK8"));
+    }
+
+    /// <summary>A species is asked by its national number, not by the hack's own id (Sylveon and Garchomp differ there).</summary>
+    [Theory]
+    [InlineData(700, new[] { 17 })]
+    [InlineData(445, new[] { 15, 4 })]
+    [InlineData(6, new[] { 9, 2 })]
+    public void The_hacks_give_the_types_of_the_national_species(int species, int[] types)
+    {
+        using var red = RadicalRed();
+        using var unbound = Unbound();
+        Assert.Equal(types, red.GetSpeciesTypes(species));
+        Assert.Equal(types, unbound.GetSpeciesTypes(species));
+        Assert.Equal(new SaveEngine().OpenBlankSession(9).GetBaseStats(445), red.GetBaseStats(445));
     }
 }

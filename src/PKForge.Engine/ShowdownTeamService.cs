@@ -66,13 +66,14 @@ public static class ShowdownTeamService
                     previews.Add(new ShowdownSetPreview(i, text, title, set.Species, set.Form, set.Shiny, false, false,
                         set.Species > engine.SaveFile.MaxSpeciesID
                             ? "This game cannot store this species"
-                            : "No legal combination found in this game", problems, default));
+                            : BattleRevolutionTrainers.FormRefusal(engine.SaveFile, set.Species, set.Form)
+                                ?? "No legal combination found in this game", problems, default));
                 }
                 else
                 {
                     var la = new LegalityAnalysis(pk);
                     previews.Add(new ShowdownSetPreview(i, text, title, pk.Species, pk.Form, pk.IsShiny, true, la.Valid,
-                        la.Valid ? $"Legal · Lv. {pk.CurrentLevel}" : "Generated, legality imperfect",
+                        la.Valid ? $"Legal · Lv. {pk.CurrentLevel}" : "Created, but not legal",
                         problems, generated!.Data));
                 }
             }
@@ -148,12 +149,7 @@ public static class ShowdownTeamService
 
     private static bool PlaceEntity(SaveFile save, SlotRef slot, PKM pk)
     {
-        if (slot.Box == -1)
-        {
-            if (save.PartyCount >= 6) return false;
-            save.SetPartySlotAtIndex(pk, save.PartyCount, NewcomerImport.For(save, pk));
-            return true;
-        }
+        if (slot.Box == -1) return SaveEngineSession.JoinParty(save, pk, NewcomerImport.For(save, pk)) is null;
         save.SetBoxSlotAtIndex(pk, slot.Box, slot.Slot, NewcomerImport.For(save, pk));
         return true;
     }
@@ -164,7 +160,7 @@ public static class ShowdownTeamService
         var pk = EntityFormat.GetFromBytes(data.ToArray(), save.Context);
         if (pk is null) return null;
         if (pk.GetType() == save.PKMType) return pk;
-        var converted = EntityConverter.ConvertToType(pk, save.PKMType, out var result);
+        var converted = BattleRevolutionTrainers.Convert(pk, save.PKMType, out var result);
         return result == EntityConverterResult.Success ? converted : null;
     }
 

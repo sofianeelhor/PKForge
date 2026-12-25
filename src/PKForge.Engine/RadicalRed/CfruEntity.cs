@@ -9,9 +9,9 @@ namespace PKForge.Engine.RadicalRed;
 /// <summary>
 /// The entity format of a CFRU Pokémon (Bank entries, exports): the 58-byte compact PC
 /// record exactly as the game boxes it, tagged with the hack it came from. Every id in
-/// it is the hack's own, so no PKHeX format can carry it: the old .pk3 export reset the
-/// ball, friendship, met data, markings, language and hidden ability, and could not hold
-/// any species past Deoxys at all. The game it came from takes these bytes back as they
+/// it is the hack's own, so no PKHeX format can carry it: a .pk3 would lose the ball,
+/// friendship, met data, markings, language and hidden ability, and can't hold any
+/// species past Deoxys at all. The game it came from takes these bytes back as they
 /// are; an official game reads them through <see cref="CfruTraveler"/>.
 /// </summary>
 internal static class CfruEntity
@@ -27,8 +27,8 @@ internal static class CfruEntity
         EntityBytes.Normalize(format) is { } name && Formats.Contains(name) ? name : null;
 
     /// <summary>The CFRU format of <paramref name="bytes"/>, null when they are not such a record
-    /// whatever their label says: the Poképark daycare and the Pokéwalker used to bring a hack's
-    /// Pokémon back into the Bank as a PK3 that kept the hack's label.</summary>
+    /// whatever their label says: Banks written by older versions hold PK3s that kept a hack's
+    /// label.</summary>
     public static string? Recognize(string? format, byte[] bytes) =>
         bytes.Length == RadicalRedFormat.PcMonSize ? Recognize(format) : null;
 

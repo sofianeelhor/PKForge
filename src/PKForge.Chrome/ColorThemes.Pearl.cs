@@ -7,7 +7,7 @@ public static partial class ColorThemes
     /// <summary>
     /// Pearl: the white handheld's shell. Paper-white decks and panels, pale grey wells and
     /// bands, black ink and black structure (outlines, rims, focus, key discs), no backdrop.
-    /// Hand-made; the first light theme.
+    /// A light theme.
     /// </summary>
     private static ColorTheme Pearl() => new()
     {

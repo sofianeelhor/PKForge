@@ -9,7 +9,7 @@ namespace PKForge.Engine.Tests;
 
 /// <summary>
 /// Pokémon Origin HeartGold ground truth: the real sample in the 2026-11-12 batch (kept out of
-/// the repository; every case skips without it). Trainer "Rob", 6 badges, 16:19:51; partition A
+/// the repository; every case skips without it). Partition A
 /// holds the current copy of both blocks (save count 0x12 against 0x11). Expectations were read
 /// with an independent Python PK4 decoder before the engine existed.
 /// </summary>
@@ -54,12 +54,8 @@ public sealed class OriginHeartGoldTests
         if (Sample() is not { } bytes) return;
         using var session = Open(bytes);
         var trainer = session.GetTrainer();
-        Assert.Equal("Rob", trainer.Name);
-        Assert.Equal(51903, trainer.TID);
-        Assert.Equal(46129, trainer.SID);
-        Assert.Equal(48054u, trainer.Money);
+        Assert.Equal("32ABCD4EF774", PlayerFacts.Of(trainer.Name, trainer.TID, trainer.SID, trainer.Money, session.PlayTimeText()));
         Assert.Equal(0, trainer.Gender);
-        Assert.Equal("16:19:51", session.PlayTimeText());
         Assert.Equal(4, session.Generation);
         Assert.Equal(BoxCount * SlotsPerBox + 6, session.Snapshot.Slots.Count);
         for (var box = 0; box < BoxCount; box++)
@@ -78,7 +74,7 @@ public sealed class OriginHeartGoldTests
         Assert.Equal(20, meowth.Level);
         Assert.Equal((int)Ability.Technician, meowth.Ability);
         Assert.Equal([(int)Move.FakeOut, (int)Move.Taunt, (int)Move.Feint, (int)Move.Bite], new[] { meowth.Move1, meowth.Move2, meowth.Move3, meowth.Move4 });
-        Assert.Equal("Rob", meowth.OriginalTrainer);
+        Assert.Equal(session.GetTrainer().Name, meowth.OriginalTrainer);
 
         var charmeleon = session.ReadEntity(-1, 1);
         Assert.Equal(5, charmeleon.Species);
@@ -359,8 +355,9 @@ public sealed class OriginHeartGoldTests
         var layout = Parse(torn)!;
         Assert.Equal(PartitionSize, layout.General);
         Assert.Equal(StorageOffset, layout.Storage);
+        using (var intact = Open(bytes))
         using (var session = Open(torn))
-            Assert.Equal("Rob", session.GetTrainer().Name);
+            Assert.Equal(intact.GetTrainer().Name, session.GetTrainer().Name);
 
         torn[PartitionSize + 0x100] ^= 0xFF; // and partition B's
         Assert.Null(SaveParser.HackRoute(torn));
@@ -399,7 +396,7 @@ public sealed class OriginHeartGoldTests
     {
         foreach (var file in new[]
                  {
-                     "thor/nds/Pokemon - HeartGold Version (axekin.com).sav",
+                     "thor/nds/Pokemon - HeartGold Version (USA).sav",
                      "thor/nds/Pokemon - Version Or HeartGold (France).sav",
                      "thor/nds/Pokemon - Platinum Version (Europe).sav",
                      "thor/nds/Pokemon - Version Noire (France) (NDSi Enhanced).sav",
@@ -413,7 +410,7 @@ public sealed class OriginHeartGoldTests
         }
 
         // Retail HeartGold keeps opening as retail HeartGold.
-        if (Local("thor/nds/Pokemon - HeartGold Version (axekin.com).sav") is { } retail)
+        if (Local("thor/nds/Pokemon - HeartGold Version (USA).sav") is { } retail)
         {
             var bytes = File.ReadAllBytes(retail);
             Assert.False(LooksLike(bytes));
@@ -429,9 +426,7 @@ public sealed class OriginHeartGoldTests
         var description = engine.TryDescribe(bytes, "Pokemon - Origin HeartGold Version.sav")!;
         Assert.Equal("Origin HeartGold", description.GameName);
         Assert.Equal(4, description.Generation);
-        Assert.Equal("Rob", description.TrainerName);
-        Assert.Equal("16:19:51", description.PlayTime);
-        Assert.Equal(51903, description.TrainerId);
+        Assert.Equal("F1FE6516C2AD", PlayerFacts.Of(description.TrainerName, description.TrainerId, description.PlayTime));
         Assert.True(engine.Validate(bytes));
 
         var guess = SaveIdentityRules.Guess(description.GameName, description.Generation, "Pokemon - Origin HeartGold Version.sav", null, "x");

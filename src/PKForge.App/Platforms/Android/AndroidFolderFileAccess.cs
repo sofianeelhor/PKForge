@@ -18,22 +18,26 @@ public sealed class AndroidFolderFileAccess : IFolderFileAccess, IFolderTreeAcce
     public ValueTask<IReadOnlyList<PickedDocument>> ListFilesAsync(string treeId, CancellationToken cancellationToken = default)
     {
         return new ValueTask<IReadOnlyList<PickedDocument>>(
-            Task.Run<IReadOnlyList<PickedDocument>>(() => ListFiles(treeId), cancellationToken));
+            Task.Run<IReadOnlyList<PickedDocument>>(() => Told(() => ListFiles(treeId)), cancellationToken));
     }
 
     public async ValueTask<ReadOnlyMemory<byte>> ReadFileAsync(string documentId, CancellationToken cancellationToken = default)
     {
         var uri = Parse(documentId);
-        await using var input = Resolver.OpenInputStream(uri)
-            ?? throw new IOException($"The document provider could not open {uri} for reading.");
-        using var buffer = new MemoryStream();
-        await input.CopyToAsync(buffer, cancellationToken).ConfigureAwait(false);
-        return buffer.ToArray();
+        try
+        {
+            await using var input = Resolver.OpenInputStream(uri)
+                ?? throw new IOException($"The document provider could not open {uri} for reading.");
+            using var buffer = new MemoryStream();
+            await input.CopyToAsync(buffer, cancellationToken).ConfigureAwait(false);
+            return buffer.ToArray();
+        }
+        catch (Exception error) when (SafErrors.Translate(error) is { } said) { throw said; }
     }
 
     public ValueTask WriteFileAsync(string treeId, string fileName, ReadOnlyMemory<byte> bytes, CancellationToken cancellationToken = default)
     {
-        return new ValueTask(Task.Run(async () =>
+        return new ValueTask(Task.Run(() => ToldAsync(async () =>
         {
             cancellationToken.ThrowIfCancellationRequested();
             var treeUri = Resolve(treeId);
@@ -42,33 +46,34 @@ public sealed class AndroidFolderFileAccess : IFolderFileAccess, IFolderTreeAcce
                 ?? throw new IOException($"The document provider could not open {target} for writing.");
             await output.WriteAsync(bytes.ToArray(), cancellationToken).ConfigureAwait(false);
             await output.FlushAsync(cancellationToken).ConfigureAwait(false);
-        }, cancellationToken));
+            return true;
+        }), cancellationToken));
     }
 
     public ValueTask<string> WriteBesideAsync(string documentId, string fileName, ReadOnlyMemory<byte> bytes, CancellationToken cancellationToken = default)
     {
-        return new ValueTask<string>(Task.Run(async () =>
+        return new ValueTask<string>(Task.Run(() => ToldAsync(async () =>
         {
             cancellationToken.ThrowIfCancellationRequested();
             var uri = Parse(documentId);
             // Only a document reached through a folder grant has a folder PKForge may write in;
             // a path-shaped id ("primary:ROMs/nds/game.sav") names its parent.
-            if (!DocumentsContract.IsDocumentUri(Platform.AppContext, uri)) throw new NotSupportedException("This file was not found through a linked folder.");
+            if (!DocumentsContract.IsDocumentUri(Platform.AppContext, uri)) throw new NotSupportedException("This file isn't in a linked folder.");
             string treeDocId, docId;
             try
             {
-                treeDocId = DocumentsContract.GetTreeDocumentId(uri) ?? throw new NotSupportedException("This file was not found through a linked folder.");
-                docId = DocumentsContract.GetDocumentId(uri) ?? throw new NotSupportedException("This file has no document id.");
+                treeDocId = DocumentsContract.GetTreeDocumentId(uri) ?? throw new NotSupportedException("This file isn't in a linked folder.");
+                docId = DocumentsContract.GetDocumentId(uri) ?? throw new NotSupportedException("This file isn't in a linked folder.");
             }
             catch (Java.Lang.IllegalArgumentException)
             {
-                throw new NotSupportedException("This file was not found through a linked folder.");
+                throw new NotSupportedException("This file isn't in a linked folder.");
             }
             var slash = docId.LastIndexOf('/');
             var parentDocId = slash > 0 ? docId[..slash] : null;
             if (parentDocId is null || !(parentDocId == treeDocId || parentDocId.StartsWith(treeDocId.TrimEnd('/') + "/", StringComparison.Ordinal)
                 || (treeDocId.EndsWith(':') && parentDocId.StartsWith(treeDocId, StringComparison.Ordinal))))
-                throw new NotSupportedException("This file's folder is outside the linked folder.");
+                throw new NotSupportedException("This file isn't in a linked folder.");
 
             var childrenUri = DocumentsContract.BuildChildDocumentsUriUsingTree(uri, parentDocId)
                 ?? throw new IOException("The file's folder could not be listed.");
@@ -94,7 +99,7 @@ public sealed class AndroidFolderFileAccess : IFolderFileAccess, IFolderTreeAcce
             await output.WriteAsync(bytes.ToArray(), cancellationToken).ConfigureAwait(false);
             await output.FlushAsync(cancellationToken).ConfigureAwait(false);
             return free;
-        }, cancellationToken));
+        }), cancellationToken));
     }
 
     private static List<PickedDocument> ListFiles(string treeId)
@@ -117,7 +122,7 @@ public sealed class AndroidFolderFileAccess : IFolderFileAccess, IFolderTreeAcce
     private static AndroidUri CreateDocument(AndroidUri treeUri, string fileName)
     {
         var rootDocId = DocumentsContract.GetTreeDocumentId(treeUri)
-            ?? throw new InvalidOperationException("The folder grant has no tree document id.");
+            ?? throw new InvalidOperationException("Android didn't give PKForge this folder. Choose it again.");
         var parent = DocumentsContract.BuildDocumentUriUsingTree(treeUri, rootDocId)
             ?? throw new IOException("The folder grant could not be resolved to a document.");
         var mime = fileName.EndsWith(".json", StringComparison.OrdinalIgnoreCase)
@@ -132,7 +137,7 @@ public sealed class AndroidFolderFileAccess : IFolderFileAccess, IFolderTreeAcce
     private static List<Child> QueryChildren(AndroidUri treeUri)
     {
         var rootDocId = DocumentsContract.GetTreeDocumentId(treeUri)
-            ?? throw new InvalidOperationException("The folder grant has no tree document id.");
+            ?? throw new InvalidOperationException("Android didn't give PKForge this folder. Choose it again.");
         var childrenUri = DocumentsContract.BuildChildDocumentsUriUsingTree(treeUri, rootDocId);
         if (childrenUri is null) return [];
 
@@ -167,7 +172,7 @@ public sealed class AndroidFolderFileAccess : IFolderFileAccess, IFolderTreeAcce
     // ── The whole tree by relative path (the PKForge folder mirror) ──────────
 
     public ValueTask<IReadOnlyList<FolderEntry>> ListTreeAsync(string treeId, CancellationToken cancellationToken = default) =>
-        new(Task.Run<IReadOnlyList<FolderEntry>>(() =>
+        new(Task.Run<IReadOnlyList<FolderEntry>>(() => Told(() =>
         {
             var treeUri = Resolve(treeId);
             var found = new List<FolderEntry>();
@@ -177,17 +182,17 @@ public sealed class AndroidFolderFileAccess : IFolderFileAccess, IFolderTreeAcce
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 var (docId, prefix) = pending.Pop();
-                foreach (var child in QueryEntries(treeUri, docId))
+                foreach (var child in QueryLoaded(treeUri, docId, cancellationToken))
                 {
                     if (child.IsFolder) pending.Push((child.DocId, prefix + child.Name + "/"));
                     else found.Add(new FolderEntry(prefix + child.Name, child.Size, DateTimeOffset.FromUnixTimeMilliseconds(child.Modified)));
                 }
             }
             return found;
-        }, cancellationToken));
+        }), cancellationToken));
 
     public ValueTask<byte[]> ReadAsync(string treeId, string path, CancellationToken cancellationToken = default) =>
-        new(Retrying(() => Task.Run(async () =>
+        new(Retrying(() => Task.Run(() => ToldAsync(async () =>
         {
             var treeUri = Resolve(treeId);
             var docId = Walk(treeUri, path, create: false) ?? throw new FileNotFoundException($"{path} is not in the folder any more.");
@@ -196,10 +201,10 @@ public sealed class AndroidFolderFileAccess : IFolderFileAccess, IFolderTreeAcce
             using var buffer = new MemoryStream();
             await input.CopyToAsync(buffer, cancellationToken).ConfigureAwait(false);
             return buffer.ToArray();
-        }, cancellationToken)));
+        }), cancellationToken)));
 
     public ValueTask WriteAsync(string treeId, string path, ReadOnlyMemory<byte> bytes, CancellationToken cancellationToken = default) =>
-        new(Retrying(() => Task.Run(async () =>
+        new(Retrying(() => Task.Run(() => ToldAsync(async () =>
         {
             var treeUri = Resolve(treeId);
             var docId = Walk(treeUri, path, create: true)!;
@@ -208,15 +213,28 @@ public sealed class AndroidFolderFileAccess : IFolderFileAccess, IFolderTreeAcce
             await output.WriteAsync(bytes.ToArray(), cancellationToken).ConfigureAwait(false);
             await output.FlushAsync(cancellationToken).ConfigureAwait(false);
             return true;
-        }, cancellationToken)));
+        }), cancellationToken)));
 
     public ValueTask<bool> DeleteAsync(string treeId, string path, CancellationToken cancellationToken = default) =>
-        new(Retrying(() => Task.Run(() =>
+        new(Retrying(() => Task.Run(() => Told(() =>
         {
             var treeUri = Resolve(treeId);
             if (Walk(treeUri, path, create: false) is not { } docId) return false;
             return DocumentsContract.DeleteDocument(Resolver, DocumentsContract.BuildDocumentUriUsingTree(treeUri, docId)!);
-        }, cancellationToken)));
+        }), cancellationToken)));
+
+    /// <summary>Runs it, and says Android's file errors as .NET's.</summary>
+    private static T Told<T>(Func<T> run)
+    {
+        try { return run(); }
+        catch (Exception error) when (SafErrors.Translate(error) is { } said) { throw said; }
+    }
+
+    private static async Task<T> ToldAsync<T>(Func<Task<T>> run)
+    {
+        try { return await run().ConfigureAwait(false); }
+        catch (Exception error) when (SafErrors.Translate(error) is { } said) { throw said; }
+    }
 
     // Folder ids met on the way, so a sync's thousand writes do not list each parent again.
     // Forgotten whenever a call fails (the user may have moved or deleted a folder).
@@ -235,7 +253,7 @@ public sealed class AndroidFolderFileAccess : IFolderFileAccess, IFolderTreeAcce
     private sealed record Entry(string DocId, string Name, bool IsFolder, long Size, long Modified);
 
     private static string RootDocId(AndroidUri treeUri) => DocumentsContract.GetTreeDocumentId(treeUri)
-        ?? throw new InvalidOperationException("The folder grant has no tree document id.");
+        ?? throw new InvalidOperationException("Android didn't give PKForge this folder. Choose it again.");
 
     /// <summary>The document id at <paramref name="path"/>; with <paramref name="create"/>, missing
     /// folders and the file itself are made (names matched exactly, so nothing becomes "name (1)").</summary>
@@ -267,8 +285,25 @@ public sealed class AndroidFolderFileAccess : IFolderFileAccess, IFolderTreeAcce
         return current;
     }
 
-    private static List<Entry> QueryEntries(AndroidUri treeUri, string parentDocId)
+    /// <summary>A folder's whole listing. A cloud folder may answer with what it has so far and load the
+    /// rest: it is asked again for a while, then refused, since a file not listed yet reads as deleted.</summary>
+    private static List<Entry> QueryLoaded(AndroidUri treeUri, string parentDocId, CancellationToken cancellationToken)
     {
+        for (var tries = 0; tries < 20; tries++)
+        {
+            var entries = QueryEntries(treeUri, parentDocId, out var loading);
+            if (!loading) return entries;
+            cancellationToken.WaitHandle.WaitOne(500);
+            cancellationToken.ThrowIfCancellationRequested();
+        }
+        throw new MirrorNotReadyException("The folder is still loading. Try again in a moment.");
+    }
+
+    private static List<Entry> QueryEntries(AndroidUri treeUri, string parentDocId) => QueryEntries(treeUri, parentDocId, out _);
+
+    private static List<Entry> QueryEntries(AndroidUri treeUri, string parentDocId, out bool loading)
+    {
+        loading = false;
         var childrenUri = DocumentsContract.BuildChildDocumentsUriUsingTree(treeUri, parentDocId);
         if (childrenUri is null) return [];
         string[] projection =
@@ -284,6 +319,7 @@ public sealed class AndroidFolderFileAccess : IFolderFileAccess, IFolderTreeAcce
         var entries = new List<Entry>();
         try
         {
+            loading = cursor.Extras?.GetBoolean(DocumentsContract.ExtraLoading, false) ?? false;
             while (cursor.MoveToNext())
             {
                 var docId = cursor.GetString(0);

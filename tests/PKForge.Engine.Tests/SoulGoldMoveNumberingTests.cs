@@ -84,8 +84,8 @@ public sealed class SoulGoldMoveNumberingTests
         Assert.Equal(0, data.MoveToNational(RawShadowBlast));
         Assert.Equal((int)Move.HyperspaceFury, data.MoveToNational(621));
 
-        // Every move a Pokémon can know, named as PKHeX names its id (the pack once held Max
-        // moves at 0-51 and lost the ids written as MOVES_COUNT_GENn, Sketch to Tera Blast).
+        // Every move a Pokémon can know, named as PKHeX names its id: no Max move at 0-51, and
+        // the ids the source writes as MOVES_COUNT_GENn (Sketch to Tera Blast) are there.
         for (var raw = 1; raw <= 847; raw++)
         {
             var national = data.MoveToNational(raw);

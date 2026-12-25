@@ -26,7 +26,7 @@ internal static class CryButton
     public static bool Shows(int species, int form, int generation, bool gigantamax, bool egg) =>
         Service?.HasCry(species, form, generation, gigantamax, egg) == true;
 
-    /// <summary>The white px_cry speaker (px_cry_waves while <paramref name="playing"/>), tinted when painted.</summary>
+    /// <summary>The white cry icon, tinted when painted.</summary>
     public static SKImage? Icon(bool playing)
     {
         var name = playing ? "cry_waves" : "cry";
@@ -68,7 +68,7 @@ internal static class CryButton
         CryOutcome.Unavailable => "Couldn't download this cry. Check the connection and try again.",
         CryOutcome.Muted => "No cry: the media volume is at zero.",
         CryOutcome.Silent => "No cry: the cries' volume is at 0 in Settings.",
-        CryOutcome.Broken => "This cry could not be played. Try again.",
+        CryOutcome.Broken => "This cry couldn't be played. Try again.",
         _ => null,
     };
 }

@@ -294,6 +294,25 @@ public static class BankPlacement
     }
 
     /// <summary>
+    /// Putting down what is in hand, starting at the cursor: the entries take the box's free slots
+    /// in order from <paramref name="startSlot"/>, stepping over the ones that are taken, then the
+    /// free slots before it when the end of the box comes first. The slots the hand came from count
+    /// as free. Empty when the box cannot take them all: a hand is never split.
+    /// </summary>
+    public static IReadOnlyList<(Guid Id, int Box, int Slot)> FromCursor(
+        IReadOnlyList<Guid> ids, int box, int startSlot, IReadOnlyList<BankEntry> all)
+    {
+        var hand = ids.ToHashSet();
+        var known = all.Where(e => hand.Contains(e.Id)).Select(e => e.Id).ToHashSet();
+        var run = ids.Where(known.Contains).Distinct().ToList();
+        var taken = all.Where(e => e.Box == box && !hand.Contains(e.Id)).Select(e => e.Slot).ToHashSet();
+        var start = Math.Clamp(startSlot, 0, IBankService.SlotsPerBox - 1);
+        var free = Enumerable.Range(0, IBankService.SlotsPerBox).Select(i => (start + i) % IBankService.SlotsPerBox)
+            .Where(slot => !taken.Contains(slot)).Take(run.Count).ToList();
+        return free.Count < run.Count ? [] : [.. run.Zip(free, (id, slot) => (id, box, slot))];
+    }
+
+    /// <summary>
     /// Inserting a selection at a chosen position: the entries take consecutive slots from
     /// <paramref name="startSlot"/>, and the box's other entries keep their relative order in
     /// the remaining slots (so everything before the insertion point stays put and the rest

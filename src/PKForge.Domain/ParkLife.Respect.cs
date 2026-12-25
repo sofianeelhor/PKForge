@@ -34,8 +34,6 @@ public sealed partial class ParkLife
     private const float GivenRoom = 34;
     private readonly Dictionary<(string, string), long> _bowedUntil = new();
 
-    public static bool IsImposing(ParkLifeResident resident) => Imposing.Contains(resident.Species);
-
     // Whether this one gives that one room: an ordinary Pokémon before an imposing one that is not
     // its family, its love or its friend.
     private bool InAwe(ParkActor actor, ParkActor of) =>

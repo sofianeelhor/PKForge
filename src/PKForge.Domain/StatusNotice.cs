@@ -24,15 +24,15 @@ public static class StatusNotice
     // "3 marked" and "carrying", and a Pokémon that moved is seen where it landed.
     private static readonly string[] QuietStarts =
     [
-        "Ready", "Editor focus", "Box manager", "Holding box", "NO STORAGE", "MULTI-SELECT",
+        "Ready", "Editor focus", "Box manager", "Holding box", "MULTI-SELECT",
         "Carrying", "Put back", "MOVED", "Moved ",
     ];
 
     private static readonly string[] ProblemMarks =
     [
         "aborted", "refused", "cannot", "can't", "could not", "couldn't", "not enough", "no empty", "no free", "is full",
-        "was full", "failed", "nothing was", "nothing to", "no save", "did not stick", "read-only", "no longer",
-        "is not ", "not a ", "no room", "blocked", "mode blocks", "turned off", "went wrong",
+        "was full", "failed", "nothing was", "nothing to", "no save", "did not stick", "didn't stick", "read-only", "no longer",
+        "is not ", "isn't ", "not a ", "no room", "blocked", "mode blocks", "turned off", "went wrong",
     ];
 
     public static NoticeTone ToneOf(string? status) => ToneOf(status, wrote: false);
@@ -55,6 +55,9 @@ public static class StatusNotice
             || text.StartsWith("No changes", StringComparison.OrdinalIgnoreCase)) return NoticeTone.Info;
         // "Not saved. …", "Not moved. …": what did not happen leads the sentence.
         if (text.StartsWith("Not ", StringComparison.OrdinalIgnoreCase)) return NoticeTone.Problem;
+        // A Pokémon that was made is there, whatever its sentence says it isn't ("Created, but it isn't legal.").
+        if (wrote && (text.StartsWith("Created, ", StringComparison.Ordinal) || text.StartsWith("Made with HaX mode", StringComparison.Ordinal)))
+            return NoticeTone.Success;
         foreach (var mark in ProblemMarks)
             if (text.Contains(mark, StringComparison.OrdinalIgnoreCase)) return NoticeTone.Problem;
         if (wrote

@@ -64,4 +64,19 @@ public sealed class AddItemProbe
         Assert.Contains(occupied, item => item.Index == 50 && item.Count == 50);
         Assert.All(medicine.Items.Skip(occupied.Length), item => Assert.True(item.Index == 0 || item.Count == 0));
     }
+
+    [Theory]
+    [InlineData(GameVersion.E, new[] { 339, 291, 289, 300 })] // HM01, TM03, TM01, TM12
+    [InlineData(GameVersion.FR, new[] { 339, 291, 289, 300 })]
+    [InlineData(GameVersion.Pt, new[] { 420, 330, 328, 339 })]
+    [InlineData(GameVersion.HG, new[] { 420, 330, 328, 339 })]
+    public void MachinesAddedGoToTheirPlace(GameVersion game, int[] added)
+    {
+        using var session = new SaveEngineSession(BlankSaveFile.Get(game, "Red", LanguageID.English), null);
+        foreach (var machine in added) Assert.Equal(1, session.SetItemCount(nameof(InventoryType.TMHMs), machine, 1));
+
+        var pouch = session.SaveFile.Inventory.Pouches.Single(p => p.Type == InventoryType.TMHMs);
+        Assert.Equal(added.Order(), pouch.Items.TakeWhile(item => item.Index != 0).Select(item => item.Index));
+        Assert.All(pouch.Items.Skip(added.Length), item => Assert.Equal(0, item.Index));
+    }
 }

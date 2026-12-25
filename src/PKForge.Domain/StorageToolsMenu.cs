@@ -39,8 +39,8 @@ public static class StorageToolsMenu
         ArgumentNullException.ThrowIfNull(can);
         var groups = new List<StorageToolGroup>
         {
-            Group("Organise",
-                Row(true, StorageTool.MultiSelect, "Multi-select", "The minus button does it too.", "vs-seeker", "Select"),
+            Group("Organize",
+                Row(true, StorageTool.MultiSelect, "Multi-select", "Y does it too.", "vs-seeker", "Select"),
                 Row(true, StorageTool.BoxManager, "Box manager", "Reorder, copy, lock or empty boxes.", "storage-key", "Boxes"),
                 Row(can.BoxTools, StorageTool.SortBoxes, "Sort boxes", "By dex number, level, type and more.", "tm-case", "Sort")),
             Group("Add",
@@ -55,7 +55,7 @@ public static class StorageToolsMenu
                 Row(can.BatchEdit, StorageTool.Presets, "Presets", "One change, like Level 100 or perfect IVs, on a box or all boxes.", "hp-up", "Presets"),
                 Row(can.BatchEdit && can.BoxTools, StorageTool.Rename, "Rename and original trainer", "Reset nicknames, or make you the original trainer.", "pass", "Rename / OT"),
                 Row(true, StorageTool.TrainerProfiles, "Trainer profiles", "Original trainers to give to Pokémon.", "ss-ticket", "Profiles")),
-            // Battle prep moved here from Edit many: same tool, next to the other battle helpers.
+            // Battle prep stands with the other battle helpers.
             Group("Battle",
                 Row(can.Battle, StorageTool.TeamCheck, "Team check", "Weak spots, coverage, speed and common threats.", "vs-recorder", "Team check"),
                 Row(can.Battle, StorageTool.SpeedTiers, "Speed tiers", "Who the selected Pokémon outspeeds, and the EVs to outspeed one more.", "power-anklet", "Speed"),

@@ -1,5 +1,4 @@
 using System.IO.Compression;
-using System.Security.Cryptography;
 using System.Text.Json;
 using PKForge.Domain;
 
@@ -43,7 +42,8 @@ public sealed record DataImportResult(
     int MonPresets = 0,
     int History = 0,
     bool NationalDexGrew = false,
-    bool AchievementsGrew = false);
+    bool AchievementsGrew = false,
+    int BankUnreadable = 0);
 
 /// <summary>
 /// The whole of PKForge's own data as one .zip, to move it to another device:
@@ -68,7 +68,10 @@ public static class DataArchive
     private const string DataPrefix = "data/";
 
     private const string BankFolder = "bank";
+    private const string BankIndexFile = "index.json";
     private const string BackupsFolder = "backups";
+    // Beside the Bank's folder on the device, inside it in an archive: older versions refuse a data/ name they do not know.
+    private const string SpritePicksFile = "bank-sprites.json";
     private const string AlbumFolder = "pokepark-album";
     private const string ItemPresetsFile = "item-presets.json";
     private const string SaveIdentitiesFile = "save-identities.json";
@@ -94,10 +97,12 @@ public static class DataArchive
     public static DataArchiveManifest Export(Stream output, string appDataRoot, IReadOnlyList<PreferenceValue> preferences,
         string appVersion, DateTimeOffset now)
     {
+        // The index as it is before any Bank file is packed: a Pokémon deposited meanwhile is then simply not in the archive.
+        var index = FileBankService.ReadIndex(Path.Combine(appDataRoot, BankFolder));
         var files = KeptFiles(appDataRoot).ToArray();
         var manifest = new DataArchiveManifest(FormatName, CurrentFormatVersion, appVersion, now,
         [
-            new(DataTransfer.BankSection, CountBank(Path.Combine(appDataRoot, BankFolder))),
+            new(DataTransfer.BankSection, index?.Entries ?? 0),
             new(DataTransfer.RestorePointsSection, files.Count(f => f.Entry.StartsWith($"{DataPrefix}{BackupsFolder}/", StringComparison.Ordinal) && f.Entry.EndsWith(".json", StringComparison.Ordinal))),
             new(DataTransfer.AlbumSection, files.Count(f => f.Entry.StartsWith($"{DataPrefix}{AlbumFolder}/", StringComparison.Ordinal) && f.Entry.EndsWith(".jpg", StringComparison.Ordinal))),
             new(DataTransfer.ItemPresetsSection, CountJsonArray(Path.Combine(appDataRoot, ItemPresetsFile))),
@@ -112,9 +117,36 @@ public static class DataArchive
         using var zip = new ZipArchive(output, ZipArchiveMode.Create, leaveOpen: true);
         WriteJson(zip, ManifestEntry, manifest);
         WriteJson(zip, PreferencesEntry, preferences);
+        var gone = new HashSet<string>(StringComparer.Ordinal);
         foreach (var (path, entry) in files)
-            zip.CreateEntryFromFile(path, entry, CompressionLevel.Optimal);
+        {
+            // A restore point's or a photo's note goes with its file.
+            var stem = Path.ChangeExtension(entry, null);
+            if (!gone.Contains(stem) && !Pack(zip, path, entry)) gone.Add(stem);
+        }
+        if (index is { } bank)
+        {
+            using var stream = zip.CreateEntry($"{DataPrefix}{BankFolder}/{BankIndexFile}", CompressionLevel.Optimal).Open();
+            stream.Write(bank.Bytes);
+        }
         return manifest;
+    }
+
+    /// <summary>Adds a file with its date; false when it was deleted since it was listed.</summary>
+    private static bool Pack(ZipArchive zip, string path, string name)
+    {
+        FileStream source;
+        try { source = File.OpenRead(path); }
+        catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException) { return false; }
+        using (source)
+        {
+            var entry = zip.CreateEntry(name, CompressionLevel.Optimal);
+            // A zip holds dates from 1980 to 2107.
+            if (File.GetLastWriteTime(path) is { Year: >= 1980 and <= 2107 } written) entry.LastWriteTime = written;
+            using var target = entry.Open();
+            source.CopyTo(target);
+        }
+        return true;
     }
 
     private static IEnumerable<(string Path, string Entry)> KeptFiles(string root)
@@ -124,16 +156,20 @@ public static class DataArchive
             var path = Path.Combine(root, name);
             if (File.Exists(path)) yield return (path, DataPrefix + name);
         }
+        if (Path.Combine(root, SpritePicksFile) is var picks && File.Exists(picks))
+            yield return (picks, $"{DataPrefix}{BankFolder}/{SpritePicksFile}");
         foreach (var folder in Folders)
         {
             var directory = Path.Combine(root, folder);
             if (!Directory.Exists(directory)) continue;
-            // Half-written temporaries and the bank's previous index are not data.
+            // Half-written temporaries, damaged copies set aside and the bank's previous index are not data.
             foreach (var path in Directory.EnumerateFiles(directory).Order(StringComparer.Ordinal))
             {
                 var name = Path.GetFileName(path);
-                if (name.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase) || name.EndsWith(".bak", StringComparison.OrdinalIgnoreCase)) continue;
-                // The achievement book alone (not a damaged copy set aside); the Pokéwalker's JSON alone
+                if (name.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase) || name.EndsWith(".bak", StringComparison.OrdinalIgnoreCase)
+                    || name.EndsWith(".damaged", StringComparison.OrdinalIgnoreCase)) continue;
+                if (folder == BankFolder && name == BankIndexFile) continue; // packed from the copy Export read first
+                // The achievement book alone; the Pokéwalker's JSON alone
                 // (a diagnostic build's pretend pedometer is this device's, never data).
                 if (folder == AchievementStore.Folder && name != AchievementStore.FileName) continue;
                 if (folder == WalkerFolder && !name.EndsWith(".json", StringComparison.OrdinalIgnoreCase)) continue;
@@ -141,9 +177,6 @@ public static class DataArchive
             }
         }
     }
-
-    private static int CountBank(string directory) =>
-        File.Exists(Path.Combine(directory, "index.json")) ? new FileBankService(directory).GetAll().Count : 0;
 
     private static int CountItemBank(string root)
     {
@@ -239,7 +272,7 @@ public static class DataArchive
         IReadOnlyList<WatchedRoot> waitingToRelink)
     {
         using var staged = StageBank(archive);
-        var (fresh, duplicates) = SplitBank(staged.Bank, bank);
+        var (fresh, duplicates, _) = SplitBank(staged.Bank, bank);
         var identities = ArchivedIdentities(archive);
         var local = LocalIdentityIds(appDataRoot);
         var presets = ArchivedPresets(archive);
@@ -276,17 +309,18 @@ public static class DataArchive
         ItemBankStore? itemBank = null, NationalDexStore? nationalDex = null, AchievementStore? achievements = null)
     {
         // The Bank first: it is the one part that can refuse (a read-only bank), and then nothing else was touched.
-        int imported, duplicates;
+        int imported, duplicates, unreadable;
         using (var staged = StageBank(archive))
         {
             var wasEmpty = bank.GetAll().Count == 0;
-            var (fresh, skipped) = SplitBank(staged.Bank, bank);
-            duplicates = skipped;
+            (var fresh, duplicates, unreadable) = SplitBank(staged.Bank, bank);
             // An empty Bank takes the archive's boxes as they were: same slots, names and wallpapers.
             var deposits = fresh.Select(e => wasEmpty
                 ? new BankDeposit(staged.Bank.GetData(e.Id), e.Info, e.Box, e.Slot)
                 : new BankDeposit(staged.Bank.GetData(e.Id), e.Info)).ToArray();
-            imported = bank.AddMany(deposits).Count;
+            var added = bank.AddMany(deposits);
+            imported = added.Count;
+            RestoreSpritePicks(staged.Directory, appDataRoot, fresh, added);
             if (wasEmpty)
             {
                 while (bank.BoxCount < staged.Bank.BoxCount) bank.AddBox();
@@ -295,6 +329,9 @@ public static class DataArchive
                 boxNames.SetMany(Enumerable.Range(0, staged.Bank.BoxCount).Select(box => (box, archivedNames.Get(box))).Where(n => n.Item2 is not null));
                 for (var box = 0; box < staged.Bank.BoxCount; box++)
                     if (archivedWallpapers.Get(box) is { } wallpaper) boxWallpapers.Set(box, wallpaper);
+                if (staged.Bank.BoxGroups.Count > 0) bank.SetBoxGroups(staged.Bank.BoxGroups);
+                // The locks last: a locked box takes no deposit.
+                foreach (var box in staged.Bank.LockedBoxes) bank.SetBoxLocked(box, true);
             }
         }
 
@@ -345,7 +382,34 @@ public static class DataArchive
         return new DataImportResult(imported, duplicates,
             points.Count(e => e.Name.EndsWith(".json", StringComparison.Ordinal)),
             photos.Count(e => e.Name.EndsWith(".jpg", StringComparison.Ordinal)),
-            presets, names, markers, items, monPresets, history, dexGrew, achievementsGrew);
+            presets, names, markers, items, monPresets, history, dexGrew, achievementsGrew, unreadable);
+    }
+
+    /// <summary>The sprite picked for each imported Pokémon, under the id it has here.</summary>
+    private static void RestoreSpritePicks(string archivedBank, string root, IReadOnlyList<BankEntry> archived, IReadOnlyList<BankEntry> added)
+    {
+        try
+        {
+            if (Picks(Path.Combine(archivedBank, SpritePicksFile)) is not { Count: > 0 } theirs) return;
+            var path = Path.Combine(root, SpritePicksFile);
+            var picks = Picks(path) ?? [];
+            var brought = false;
+            for (var i = 0; i < archived.Count; i++)
+                if (theirs.TryGetValue(archived[i].Id, out var pick)) brought |= picks.TryAdd(added[i].Id, pick);
+            if (brought) AtomicFile.WriteText(path, JsonSerializer.Serialize(picks));
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { /* a look, never worth stopping an import */ }
+
+        static Dictionary<Guid, JsonElement>? Picks(string path)
+        {
+            if (!File.Exists(path)) return null;
+            try { return JsonSerializer.Deserialize<Dictionary<Guid, JsonElement>>(File.ReadAllText(path)); }
+            catch (JsonException)
+            {
+                AtomicFile.KeepDamaged(path);
+                return null;
+            }
+        }
     }
 
     /// <summary>The archive's bank, unpacked to a temporary folder and opened read-only in spirit.</summary>
@@ -365,19 +429,32 @@ public static class DataArchive
         }
     }
 
-    private static (List<BankEntry> Fresh, int Duplicates) SplitBank(FileBankService source, IBankService bank)
+    /// <summary>The archive's Pokémon this Bank does not hold, one for one: identical twins both come, and
+    /// each copy already here stands for one of them. An entry whose bytes can't be read is counted, not added.</summary>
+    private static (List<BankEntry> Fresh, int Duplicates, int Unreadable) SplitBank(FileBankService source, IBankService bank)
     {
-        var known = new HashSet<string>(StringComparer.Ordinal);
+        var here = new Dictionary<string, int>(StringComparer.Ordinal);
         foreach (var entry in bank.GetAll())
-            known.Add(Sha256(bank.GetData(entry.Id)));
+            if (HashOf(bank, entry) is { } hash) here[hash] = here.GetValueOrDefault(hash) + 1;
         var fresh = new List<BankEntry>();
-        var duplicates = 0;
+        var (duplicates, unreadable) = (0, 0);
         foreach (var entry in source.GetAll().OrderBy(e => e.Box).ThenBy(e => e.Slot))
         {
-            if (known.Add(Sha256(source.GetData(entry.Id)))) fresh.Add(entry);
-            else duplicates++;
+            if (HashOf(source, entry) is not { } hash) unreadable++;
+            else if (here.GetValueOrDefault(hash) is var left and > 0)
+            {
+                here[hash] = left - 1;
+                duplicates++;
+            }
+            else fresh.Add(entry);
         }
-        return (fresh, duplicates);
+        return (fresh, duplicates, unreadable);
+
+        static string? HashOf(IBankService bank, BankEntry entry)
+        {
+            try { return bank.DataHash(entry.Id); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException) { return null; }
+        }
     }
 
     private static IEnumerable<ZipArchiveEntry> MissingFiles(DataArchiveReader archive, string root, string folder) =>
@@ -460,8 +537,6 @@ public static class DataArchive
         }
         catch (InvalidDataException) { return false; }
     }
-
-    private static string Sha256(byte[] bytes) => Convert.ToHexString(SHA256.HashData(bytes));
 
     private sealed record StagedBank(string Directory, FileBankService Bank) : IDisposable
     {

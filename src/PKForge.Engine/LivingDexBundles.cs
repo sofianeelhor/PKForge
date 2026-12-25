@@ -121,9 +121,10 @@ public static class LivingDexBundles
             var mon = EntityFormat.GetFromBytes(data, context);
             if (mon is not null && mon.GetType() != pkmType && pkmType == typeof(PB8LUMI) && mon is PB8)
                 mon = ToLuminescent(mon);
+            if (pkmType == typeof(BK4) && mon is PK4)
+                mon = BattleRevolutionTrainers.Convert(mon, typeof(BK4), out _); // the same Pokémon, in Battle Revolution's byte order
             if (mon is null || mon.GetType() != pkmType)
-                throw new InvalidOperationException(
-                    $"The living dex holds a {mon?.GetType().Name ?? "unreadable"} Pokémon where this save stores {pkmType.Name}.");
+                throw new InvalidOperationException("The living dex file is for another game.");
             if (mon.Species == 0 || mon.Species != species || !mon.ChecksumValid)
                 throw new InvalidDataException("The living dex file is damaged.");
             mons.Add(mon);

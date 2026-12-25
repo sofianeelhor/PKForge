@@ -8,13 +8,11 @@ using Xunit;
 namespace PKForge.Engine.Tests;
 
 /// <summary>
-/// Regression net for the data-loss report "raised one of my Pokémon to level 100, made
-/// all my party Pokémon appear to come from eggs, and lost one of my Pokémon boxes":
-/// a CFRU ROM-hack save that misses the Radical Red / Unbound detectors is parsed by
-/// stock PKHeX as vanilla FireRed (garbage party, levels up to 100, every checksum bad)
-/// and any write re-checksums its sectors over the vanilla windows, which the game then
-/// rejects. SafeSaveWriter now refuses both the ambiguous layout and any diff that
-/// corrupts or touches slots the mutation did not target.
+/// A CFRU ROM-hack save that misses the Radical Red / Unbound detectors is parsed by stock PKHeX
+/// as vanilla FireRed (garbage party, levels up to 100, every checksum bad), and any write
+/// re-checksums its sectors over the vanilla windows, which the game then rejects. SafeSaveWriter
+/// refuses both the ambiguous layout and any diff that corrupts or touches slots the mutation did
+/// not target.
 /// </summary>
 public sealed class SaveWriteSafetyTests
 {
@@ -54,9 +52,9 @@ public sealed class SaveWriteSafetyTests
         return save!.Write().ToArray();
     }
 
-    private static (SafeSaveWriter Writer, MemoryAccess Access) Writer()
+    private static (SafeSaveWriter Writer, MemoryAccess Access) Writer(byte[] held)
     {
-        var access = new MemoryAccess();
+        var access = new MemoryAccess(held);
         return (new SafeSaveWriter(Engine, new NullBackups(), access), access);
     }
 
@@ -121,16 +119,15 @@ public sealed class SaveWriteSafetyTests
         Assert.Null(Engine.AssessLayoutRisk(edited));
     }
 
-    // ── Discord report: French Emerald with a Hall of Fame, opened read-only by 3.0.3 to 3.1 ──
+    // ── A French Emerald with a Hall of Fame and a recorded battle ──────────────
 
     private const int ExtraSectors = 0x1C000;
 
     /// <summary>
-    /// The reported save holds a game-written Hall of Fame (sector 28: id word = its checksum,
-    /// checksum word 0, exactly what PKHeX writes too) and a Battle Frontier recorded battle
-    /// (sector 31: the game's 0xB39D sentinel, footer left at zero). PKHeX stamps a checksum
-    /// on sector 31, so before the GitHub #22 fix the round trip differed and the save locked
-    /// read-only; removing sectors 28-31 hid it. It must open editable, round-trip byte for
+    /// The save holds a game-written Hall of Fame (sector 28: id word = its checksum, checksum
+    /// word 0, exactly what PKHeX writes too) and a Battle Frontier recorded battle (sector 31: the
+    /// game's 0xB39D sentinel, footer left at zero). PKHeX stamps a checksum on sector 31, which
+    /// alone would lock the save read-only (GitHub #22). It must open editable, round-trip byte for
     /// byte, and an edit must leave sectors 28-31 untouched.
     /// </summary>
     [Fact]
@@ -157,7 +154,7 @@ public sealed class SaveWriteSafetyTests
     }
 
     /// <summary>Every legitimate state of sectors 28-31 on every Gen 3 handheld game: never
-    /// written (0xFF), wiped to zero (the reporter's workaround), a Hall of Fame as the game
+    /// written (0xFF), wiped to zero, a Hall of Fame as the game
     /// writes it, one PKHeX re-checksummed, and Emerald's recorded battle as the game leaves it
     /// or after an older PKHeX stamped it. All open editable and keep those sectors on write.</summary>
     [Theory]
@@ -298,7 +295,7 @@ public sealed class SaveWriteSafetyTests
 
         // The guard: flagged, and the writer refuses until the user confirms.
         Assert.Equal(LayoutRiskKind.CorruptingLayout, Engine.AssessLayoutRisk(broken)?.Kind);
-        var (writer, access) = Writer();
+        var (writer, access) = Writer(broken);
         var refusal = await Assert.ThrowsAsync<UnsafeSaveWriteException>(() =>
             writer.WriteAsync("doc", Snap(broken), written).AsTask());
         Assert.False(refusal.RequiresConfirmation); // a provably corrupting write has no own-risk bypass
@@ -325,7 +322,7 @@ public sealed class SaveWriteSafetyTests
         session.ApplyEdit(0, 0, new EntityEdit(Nickname: "EDITED"));
         var candidate = session.Serialize();
 
-        var (writer, access) = Writer();
+        var (writer, access) = Writer(hack);
         var refusal = await Assert.ThrowsAsync<UnsafeSaveWriteException>(() =>
             writer.WriteScopedAsync("doc", Snap(hack), candidate, WriteScope.Only(new SlotRef(0, 0))).AsTask());
         Assert.False(refusal.RequiresConfirmation);
@@ -346,7 +343,7 @@ public sealed class SaveWriteSafetyTests
         session.ApplyEdit(0, 0, new EntityEdit(Nickname: "EDITED"));
         var candidate = session.Serialize();
         var identities = new FakeIdentities();
-        var access = new MemoryAccess();
+        var access = new MemoryAccess(bytes);
         var writer = new SafeSaveWriter(Engine, new NullBackups(), access, identities);
         var scope = WriteScope.Only(new SlotRef(0, 0));
 
@@ -365,12 +362,13 @@ public sealed class SaveWriteSafetyTests
     {
         var bytes = SyntheticVanillaGen3();
         var identities = new FakeIdentities();
-        var writer = new SafeSaveWriter(Engine, new NullBackups(), new MemoryAccess(), identities);
+        var writer = new SafeSaveWriter(Engine, new NullBackups(), new MemoryAccess(bytes), identities);
 
         identities.Choice = "emerald";
         Assert.Null(writer.WhyWritesAreRefused("doc", Snap(bytes)));
         identities.Choice = "hack-cfru";
         Assert.NotNull(writer.WhyWritesAreRefused("doc", Snap(bytes)));
+        Assert.False(writer.AwaitsHackRisk("doc", Snap(bytes))); // no question lifts that one
     }
 
     [Fact]
@@ -382,7 +380,7 @@ public sealed class SaveWriteSafetyTests
         var first = session.Serialize().ToArray();
         session.ApplyEdit(0, 0, new EntityEdit(Nickname: "SECOND"));
         var second = session.Serialize();
-        var (writer, access) = Writer();
+        var (writer, access) = Writer(bytes);
         var scope = WriteScope.Only(new SlotRef(0, 0));
 
         await writer.WriteScopedAsync("doc", Snap(bytes), first, scope);
@@ -449,6 +447,8 @@ public sealed class SaveWriteSafetyTests
         var risk = Engine.AssessLayoutRisk(bytes);
         Assert.Equal(LayoutRiskKind.SuspectedHack, risk?.Kind);
         Assert.True(risk!.UserMayProceed);
+        Assert.EndsWith("in the original game, so it's probably a ROM hack.", risk.Reason);
+        Assert.Contains("species ids", risk.Detail);
     }
 
     [Fact]
@@ -478,16 +478,18 @@ public sealed class SaveWriteSafetyTests
         try
         {
             var identities = new JsonSaveIdentityStore(path);
-            var access = new MemoryAccess();
+            var access = new MemoryAccess(bytes);
             var writer = new SafeSaveWriter(Engine, new NullBackups(), access, identities);
 
             var refusal = await Assert.ThrowsAsync<UnsafeSaveWriteException>(() => writer.WriteAsync("doc", Snap(bytes), candidate).AsTask());
             Assert.True(refusal.RequiresConfirmation);
             Assert.Contains("Edit at my own risk", refusal.Message); // the refusal says how to lift it
+            Assert.True(writer.AwaitsHackRisk("doc", Snap(bytes)));
             Assert.Equal(0, access.Writes);
 
             writer.ConfirmLayoutRisk("doc");
             Assert.True(identities.Get("doc")?.AcceptedHackRisk);
+            Assert.False(writer.AwaitsHackRisk("doc", Snap(bytes)));
 
             // A fresh writer over the reloaded store (an app restart) honours the choice.
             var restarted = new SafeSaveWriter(Engine, new NullBackups(), access, new JsonSaveIdentityStore(path));
@@ -533,7 +535,7 @@ public sealed class SaveWriteSafetyTests
         Assert.Null(Engine.CheckWriteSafety(bytes, candidate, WriteScope.Only(new SlotRef(0, 1))));
         Assert.Null(Engine.CheckWriteSafety(bytes, candidate, null));
 
-        var (writer, access) = Writer();
+        var (writer, access) = Writer(bytes);
         await Assert.ThrowsAsync<UnsafeSaveWriteException>(() =>
             writer.WriteScopedAsync("doc", Snap(bytes), candidate, WriteScope.Only(new SlotRef(0, 0))).AsTask());
         Assert.Equal(0, access.Writes);
@@ -552,7 +554,7 @@ public sealed class SaveWriteSafetyTests
         Assert.True(SaveUtil.TryGetSaveFile(candidate.ToArray(), out var check) && !check!.GetBoxSlotAtIndex(0, 1).ChecksumValid);
 
         Assert.NotNull(Engine.CheckWriteSafety(bytes, candidate, null));
-        var (writer, access) = Writer();
+        var (writer, access) = Writer(bytes);
         await Assert.ThrowsAsync<UnsafeSaveWriteException>(() =>
             writer.WriteAsync("doc", Snap(bytes), candidate).AsTask());
         Assert.Equal(0, access.Writes);
@@ -564,7 +566,7 @@ public sealed class SaveWriteSafetyTests
         if (Local("thor/retroarch/mGBA/Radical-red-champ.sav") is not { } rr) return;
         var broken = rr.ToArray();
         broken[14 * 0x1000 + 0xFF6] ^= 0x01; // ambiguous current state
-        var (writer, access) = Writer();
+        var (writer, access) = Writer(broken);
         await writer.WriteScopedAsync("doc", Snap(broken), rr, WriteScope.Everything);
         Assert.Equal(1, access.Writes);
     }
@@ -575,7 +577,7 @@ public sealed class SaveWriteSafetyTests
         if (Local("thor/retroarch/mGBA/Radical-red-champ.sav") is not { } rr) return;
         var broken = rr.ToArray();
         broken[14 * 0x1000 + 0xFF6] ^= 0x01;
-        Assert.Contains("Radical Red", Engine.CheckWriteSafety(rr, broken, null));
+        Assert.Equal("the new save couldn't be checked.", Engine.CheckWriteSafety(rr, broken, null));
     }
 
     // ── Hack sessions: no-op edits must not rewrite anything ──
@@ -596,7 +598,7 @@ public sealed class SaveWriteSafetyTests
     }
 
     /// <summary>The editor echoes the ability it showed; for a species whose two slots hold
-    /// the same ability that echo used to reroll the PID on a save with no changes.</summary>
+    /// the same ability that echo must not reroll the PID.</summary>
     [Theory]
     [InlineData("thor/retroarch/mGBA/Pokémon Unbound (v2.1.1.1).srm")]
     [InlineData("thor/retroarch/mGBA/Radical-red-champ.sav")]
@@ -641,7 +643,6 @@ public sealed class SaveWriteSafetyTests
         public string? Choice { get; set; }
         public SaveIdentity? Get(string documentId) => new(documentId, GameChoiceId: Choice);
         public void Set(SaveIdentity identity) { }
-        public void Reset(string documentId) { }
         public event Action<string>? Changed { add { } remove { } }
     }
 
@@ -654,13 +655,15 @@ public sealed class SaveWriteSafetyTests
         public ValueTask<ReadOnlyMemory<byte>> ReadAsync(string backupId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
     }
 
-    private sealed class MemoryAccess : ISaveFileAccess
+    private sealed class MemoryAccess(byte[] held) : ISaveFileAccess
     {
+        private byte[] _held = held;
         public int Writes { get; private set; }
-        public ValueTask<ReadOnlyMemory<byte>> ReadAsync(string documentId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public ValueTask<ReadOnlyMemory<byte>> ReadAsync(string documentId, CancellationToken cancellationToken = default) => new(_held);
         public ValueTask WriteAtomicallyAsync(string documentId, ReadOnlyMemory<byte> bytes, CancellationToken cancellationToken = default)
         {
             Writes++;
+            _held = bytes.ToArray();
             return ValueTask.CompletedTask;
         }
     }

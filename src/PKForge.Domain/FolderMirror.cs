@@ -24,6 +24,10 @@ public interface IFolderTreeAccess
     ValueTask<bool> DeleteAsync(string treeId, string path, CancellationToken cancellationToken = default);
 }
 
+/// <summary>A sync that can't be done just now, for a reason that choosing the folder again would not
+/// change. Its message is written for the player.</summary>
+public sealed class MirrorNotReadyException(string message) : IOException(message);
+
 public enum MirrorActionKind
 {
     /// <summary>Local is newer: copy it to the folder.</summary>
@@ -138,7 +142,8 @@ public sealed record MirrorReport(
     int MovedToRecentlyRemoved,
     IReadOnlyList<string> Conflicts,
     IReadOnlyList<string> LeftAlone,
-    string? Error = null)
+    string? Error = null,
+    bool FolderHadLostItsFiles = false)
 {
     public bool Failed => Error is not null;
 
@@ -146,5 +151,6 @@ public sealed record MirrorReport(
         ? $"Sync failed: {Error}"
         : $"{Pushed} sent, {Pulled} brought in, {DeletedRemote + MovedToRecentlyRemoved} removed"
           + (Conflicts.Count > 0 ? $", {Conflicts.Count} conflict{(Conflicts.Count == 1 ? "" : "s")}" : "")
+          + (FolderHadLostItsFiles ? ", the folder had lost its files so they were put back" : "")
           + (LeftAlone.Count > 0 ? $", {LeftAlone.Count} left alone" : "");
 }

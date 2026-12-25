@@ -100,6 +100,15 @@ public interface ISaveEngineSession : IDisposable
     TrainingCaps GetTrainingCaps();
 
     /// <summary>
+    /// What can be changed of this Pokémon's level, nature, IVs and training here, and how far. A part
+    /// that carries a reason is one <see cref="ApplyEdit"/> refuses.
+    /// </summary>
+    TuneLimits GetTuneLimits(int box, int slot) => TuneLimits.For(Generation, GetTrainingCaps());
+
+    /// <summary>Base stats of the Pokémon in this slot, its form included.</summary>
+    BaseStats GetBaseStatsAt(int box, int slot) => GetBaseStats(ReadEntity(box, slot).Species);
+
+    /// <summary>
     /// Changes a mon's nature without losing its shiny state, gender or ability slot.
     /// Gen 3/4 reroll the PID (PID-derived nature); Gen 5+ write the nature byte.
     /// False on Gen 1/2 (no natures) or empty slots.
@@ -129,12 +138,21 @@ public interface ISaveEngineSession : IDisposable
     /// <summary>Empties the slot (release). Irreversible except via restore points.</summary>
     void ReleaseSlot(int box, int slot);
 
+    /// <summary>Why the Pokémon of this slot can't leave the save (the last of the party, the partner of
+    /// Let's Go), in words for the player; null when it can. Asked before it is sent anywhere.</summary>
+    string? WhyStays(int box, int slot) =>
+        box == -1 && Snapshot.Slots.Count(s => s.Box == -1 && s.Species is not null) <= 1 ? "Your party needs at least one Pokémon." : null;
+
+    /// <summary>How this game keeps its boxes.</summary>
+    StorageShape Storage => StorageShape.Places;
+
     /// <summary>
-    /// The Game Boy games store a box as a list with no gaps, so their save file closes any
-    /// gap an edit leaves. This closes the same gaps in the session, keeping what is shown
-    /// equal to what is written. True when a Pokémon changed slot; other games never pack.
+    /// The Game Boy games store a box as a list with no gaps, and Let's Go all of its boxes as
+    /// one, so their save file closes any gap an edit leaves. This closes the same gaps in the
+    /// session, keeping what is shown equal to what is written, and tells who changed places;
+    /// other games never pack.
     /// </summary>
-    bool PackListBoxes() => false;
+    ListPacking PackListBoxes() => ListPacking.None;
     /// <summary>
     /// Fills the storage with the pre-generated living dex bundle (built by tools/DexGen,
     /// shipped as an asset): one of each species, copied byte-for-byte. Zero on-device
@@ -224,19 +242,8 @@ public interface ISaveEngineSession : IDisposable
     /// format's storage maximum. Unsupported fields are ignored.</summary>
     void SetTrainerStats(TrainerStatsEdit edit);
 
-    // ── Real-time clock repair ──
-    /// <summary>Whether the open format's real-time clock can be repaired from save
-    /// data: Gen 2 (Gold/Silver/Crystal) and Gen 3 (Ruby/Sapphire/Emerald).</summary>
-    bool SupportsRTCRepair { get; }
-    /// <summary>Arms the game's own clock-reset flow so the player re-enters the time
-    /// at next boot - Gen 2's cartridge-clock repair bit, Gen 3's password-protected
-    /// reset after a battery swap. Commit through the usual safe write.</summary>
-    void RepairRTC();
-
     // ── Pokédex ──
     DexProgress GetDexProgress();
-    /// <summary>Marks every species seen and caught (complete dex).</summary>
-    void CompleteDex();
 
     // ── Bag ──
     IReadOnlyList<BagPouch> GetBag();
@@ -316,16 +323,16 @@ public interface ISaveEngineSession : IDisposable
     PokerusInfo GetPokerus(int box, int slot);
     void SetPokerus(int box, int slot, PokerusStatus status);
     IReadOnlyList<RibbonEntry> GetRibbons(int box, int slot);
+    /// <summary>False when <see cref="GetRibbons"/> is empty because this ROM hack's ribbons aren't read, not because there are none.</summary>
+    bool KeepsRibbons => true;
     /// <summary>Sets a boolean ribbon/mark to 0 or 1, or a counted ribbon to its format-specific range.</summary>
     void SetRibbon(int box, int slot, string id, int value);
     /// <summary>The ribbon or mark currently shown as this Pokémon's title in supported Gen 8+ formats.</summary>
     AffixedRibbonInfo GetAffixedRibbon(int box, int slot);
     /// <summary>Selects an already-owned ribbon/mark as the Pokémon's title; use -1 to clear it.</summary>
     void SetAffixedRibbon(int box, int slot, int ribbonIndex);
-    /// <summary>Which ribbons and marks this Pokémon can legally earn, from PKHeX's
-    /// per-encounter tables: id → the maximum legal value (0 when this species/form
-    /// can never hold it). Formats without ribbon data return an empty map.</summary>
-    IReadOnlyDictionary<string, int> GetObtainableRibbonMaxima(int box, int slot);
+    /// <summary>The most of each ribbon this Pokémon can legally have; empty when the save has no legality analysis.</summary>
+    IReadOnlyDictionary<string, int> GetObtainableRibbonMaxima(int box, int slot) => new Dictionary<string, int>();
     /// <summary>Awards every obtainable ribbon (see <see cref="GetObtainableRibbonMaxima"/>)
     /// in place. Returns how many ribbon values changed.</summary>
     int AwardAllObtainableRibbons(int box, int slot);
@@ -515,7 +522,20 @@ public sealed record RibbonEntry(
     int Value,
     int MaxValue,
     bool IsMark,
-    bool IsReadOnly = false);
+    bool IsReadOnly = false)
+{
+    /// <summary>
+    /// The name of a ribbon's art, as PKHeX names its sprites: Gen 3's contest counts by rank
+    /// (G3Cool, G3CoolSuper…), a full memory count by its "2" art.
+    /// </summary>
+    public static string ArtName(string id, int maxValue = 1, int value = 0)
+    {
+        var name = id.Replace("CountG3", "G3", StringComparison.Ordinal).ToLowerInvariant();
+        if (maxValue == 4)
+            return name + value switch { 2 => "super", 3 => "hyper", 4 => "master", _ => "" };
+        return maxValue > 1 && value >= maxValue ? name + "2" : name;
+    }
+}
 
 /// <summary>A Gen 8+ title selection. Choices contains only ribbons and marks the Pokémon owns.</summary>
 public sealed record AffixedRibbonInfo(
@@ -577,8 +597,20 @@ public interface ILegalizerService
     /// <summary>Generates a legal mon as raw bytes + facts, without touching the save (bank deposits).</summary>
     GeneratedEntity? GenerateData(ISaveEngineSession session, GenerationRequest request);
 
-    /// <inheritdoc cref="GenerateData"/>
+    /// <inheritdoc cref="GenerateData(ISaveEngineSession, GenerationRequest)"/>
     GeneratedEntity? GenerateDataFromShowdown(ISaveEngineSession session, string showdownText, bool allowUnsupportedSpecies = false);
+
+    /// <summary>The same, with what is said when it could not be made.</summary>
+    GeneratedEntity? GenerateData(ISaveEngineSession session, GenerationRequest request, out GenerationOutcome outcome);
+
+    /// <inheritdoc cref="GenerateData(ISaveEngineSession, GenerationRequest, out GenerationOutcome)"/>
+    GeneratedEntity? GenerateDataFromShowdown(ISaveEngineSession session, string showdownText, bool allowUnsupportedSpecies, out GenerationOutcome outcome);
+
+    /// <summary>Why what was asked could not be made, when that can be told; null when nothing asked explains it.</summary>
+    GenerationRefusal? WhyNot(ISaveEngineSession session, GenerationRequest request) => null;
+
+    /// <summary>What a pasted set asks for, as this game reads it; null when it names no Pokémon.</summary>
+    AskedSet? ReadSet(ISaveEngineSession session, string showdownText) => null;
 
     /// <summary>Generates legal mons for the requested species into the first empty PC slots.</summary>
     GenerationOutcome FillSpecies(ISaveEngineSession session, IReadOnlyList<int> species, Action<int, int>? onProgress = null, CancellationToken cancellationToken = default);
@@ -588,6 +620,36 @@ public interface ILegalizerService
 }
 
 public sealed record GeneratedEntity(byte[] Data, BankEntryInfo Info);
+
+/// <summary>Why a Pokémon could not be made.</summary>
+/// <param name="Choice">The one choice that stops it; null when it is not one alone.</param>
+/// <param name="Message">Said after the Pokémon's name.</param>
+public sealed record GenerationRefusal(BirthChoice? Choice, string Message)
+{
+    /// <summary>What a creation that was given up on says: nothing asked is to blame.</summary>
+    public const string TookTooLong = "This took too long and was stopped.";
+}
+
+/// <summary>What a pasted set asks for; null where it leaves the choice open.</summary>
+/// <param name="Level">Showdown's own, 100, when the set has no level line (<paramref name="SaysLevel"/>).</param>
+public sealed record AskedSet(int Species, int Form, bool Shiny, int Level, int? Nature, int? Ability, int Item, IReadOnlyList<int> Moves, string? Ball,
+    bool SaysLevel = true, bool Gigantamax = false)
+{
+    /// <summary>What it settles.</summary>
+    public IReadOnlySet<BirthChoice> Settled
+    {
+        get
+        {
+            var set = new HashSet<BirthChoice> { BirthChoice.Level };
+            if (Nature is not null) set.Add(BirthChoice.Nature);
+            if (Ability is not null) set.Add(BirthChoice.Ability);
+            if (Item > 0) set.Add(BirthChoice.Item);
+            if (Moves.Count > 0) set.Add(BirthChoice.Moves);
+            if (Ball is not null) set.Add(BirthChoice.Ball);
+            return set;
+        }
+    }
+}
 
 /// <summary>
 /// The offline Mystery Gift archive: every real event distribution the engine knows,
@@ -608,6 +670,8 @@ public interface IEventDatabaseService
     /// injected-history keys; null when the session is not an engine save (compatibility
     /// then can never apply and browsing stays unchanged).</summary>
     EventGiftSaveProfile? GetSaveProfile(ISaveEngineSession session);
+    /// <summary>Blank saves of a generation's games with the open save's trainer, for its cards to be read from and made for.</summary>
+    IReadOnlyList<ISaveEngineSession> StandIns(ISaveEngineSession session, int generation) => [];
 }
 
 /// <summary>One distributable wondercard. Id is the receive index into the open save's
@@ -620,7 +684,7 @@ public sealed record EventGift(
     int CardId, int Generation, int Language, int? Year,
     EventGiftKind Kind = EventGiftKind.Pokemon, EventGiftDetails? Details = null);
 
-/// <summary>What a card delivers: a Pokémon into a box, or items into the bag.</summary>
+/// <summary>What a card delivers: a Pokémon into a box, or items into the bag (or a mission: see <see cref="EventGiftDetails.Opens"/>).</summary>
 public enum EventGiftKind { Pokemon, Item }
 
 /// <summary>One bag item a card delivers.</summary>
@@ -641,6 +705,14 @@ public sealed record EventGiftDetails
     public int HeldItem { get; init; }
     public string HeldItemName { get; init; } = "";
     public IReadOnlyList<string> Moves { get; init; } = [];
+    /// <summary>The same moves as ids, for their type, power and accuracy.</summary>
+    public IReadOnlyList<int> MoveIds { get; init; } = [];
+    /// <summary>The nature the card always gives; empty when it is random.</summary>
+    public string FixedNature { get; init; } = "";
+    /// <summary>The ability the card always gives; empty when the receiving roll decides.</summary>
+    public string FixedAbility { get; init; } = "";
+    /// <summary>How many IVs the card guarantees at 31.</summary>
+    public int PerfectIvs { get; init; }
     /// <summary>Card OT; empty when the receiving trainer becomes the OT.</summary>
     public string OriginalTrainer { get; init; } = "";
     /// <summary>Card ID as the games print it; empty when the receiving trainer's ID is used.</summary>
@@ -652,6 +724,8 @@ public sealed record EventGiftDetails
     /// <summary>The card format, e.g. "PCD" or "WC7".</summary>
     public string Format { get; init; } = "";
     public IReadOnlyList<EventGiftItem> Items { get; init; } = [];
+    /// <summary>What the card opens in the game ("Mewtwo's mission"), on top of its items; empty for a plain gift.</summary>
+    public string Opens { get; init; } = "";
 }
 
 /// <summary>What the user asked for; null fields mean "let the legalizer decide".
@@ -668,13 +742,14 @@ public sealed record GenerationRequest(
     int Form = 0,
     bool AllowUnsupportedSpecies = false,
     GeneratedIvMode? Ivs = null,
-    bool? AddRibbons = null);
+    bool? AddRibbons = null,
+    CreatableForm? Look = null);
 
 /// <summary>How a created Pokémon's IVs are chosen. Whatever the mode, an encounter that fixes
 /// its IVs, or guarantees some perfect ones, keeps them: the Pokémon always stays legal.</summary>
 public enum GeneratedIvMode
 {
-    /// <summary>31 everywhere the encounter allows it (Auto-Legality's default, as before).</summary>
+    /// <summary>31 everywhere the encounter allows it (Auto-Legality's default).</summary>
     Perfect,
     /// <summary>Rolled at random within what the encounter allows.</summary>
     Random,
@@ -682,9 +757,22 @@ public enum GeneratedIvMode
     LegalMinimum,
 }
 
-public sealed record GenerationOutcome(bool Success, string Message);
+/// <param name="Searched">It was looked for and nothing was found: only then can what was asked be to blame
+/// (see <see cref="ILegalizerService.WhyNot"/>). Any other refusal says exactly what is wrong.</param>
+public sealed record GenerationOutcome(bool Success, string Message, bool Searched = false)
+{
+    /// <summary>All that is said when there is nothing more to tell; a restore point keeps it too (see <see cref="RestoreTales"/>).</summary>
+    public const string MadeLegal = "Created, and it's legal.";
+}
 
-public sealed record BaseStats(int Hp, int Atk, int Def, int SpA, int SpD, int Spe);
+public sealed record BaseStats(int Hp, int Atk, int Def, int SpA, int SpD, int Spe)
+{
+    /// <summary>For an empty slot, or a species whose data only its ROM has.</summary>
+    public static BaseStats None { get; } = new(0, 0, 0, 0, 0, 0);
+
+    /// <summary>From six values in display order.</summary>
+    public static BaseStats Of(IReadOnlyList<int> values) => new(values[0], values[1], values[2], values[3], values[4], values[5]);
+}
 
 /// <param name="Format">The exact PKHeX entity type of <paramref name="Data"/> ("PB8", "PK6", ...),
 /// so a deposit can record it: same-size formats cannot be told apart from the bytes alone.</param>
@@ -774,7 +862,7 @@ public interface IGenerationOwnershipSettings
     /// earned; OFF keeps only the ribbons its legality requires (an event's own ribbon).</summary>
     bool AddRibbonsToGenerated => true;
 
-    /// <summary>How created Pokémon get their IVs; perfect by default, as before.</summary>
+    /// <summary>How created Pokémon get their IVs; perfect by default.</summary>
     GeneratedIvMode GeneratedIvs => GeneratedIvMode.Perfect;
 }
 
@@ -889,8 +977,10 @@ public sealed record EntityDetail(
     SpriteTraits Traits = default,
     string? AbilityName = null,
     IReadOnlyList<string?>? MoveNames = null,
-    int StatusFormat = 3)
+    int StatusFormat = 3,
+    string? FormName = null)
 {
+    // FormName: what a ROM hack calls the form, when its own data names it.
     // StatusFormat: the entity format (PKHeX's PKM.Format) that says how StatusCondition is
     // encoded: a bitfield through Gen 4, a single status id from Gen 5 on. The ROM hack engines
     // are all Gen 3/4 records, so the default fits them.

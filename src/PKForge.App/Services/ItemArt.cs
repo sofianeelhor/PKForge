@@ -5,18 +5,18 @@ namespace PKForge.App.Services;
 /// <summary>
 /// Item sprites from the PokeAPI sprite database, keyed by the item's English name
 /// ("Master Ball" → items/master-ball.png). Fetched once, cached forever.
-/// Misses expire after a day: a network blip must not blind an item forever.
+/// An item without an icon there is asked for again after a day; without a connection, after a minute.
 /// </summary>
 public static class ItemArt
 {
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(10) };
     private static readonly SemaphoreSlim Gate = new(6);
     private static TimeSpan MissTtl { get; } = TimeSpan.FromHours(20);
+    private static long _offlineUntil;
 
     /// <summary>
     /// PokeAPI slugs are plain ascii with dashes. Names arrive with diacritics
-    /// ("Poké Doll") that must fold to their base letters (poke-doll) - the old
-    /// filter turned é into a dash and every accented item 404'd forever.
+    /// ("Poké Doll") that must fold to their base letters (poke-doll).
     /// </summary>
     public static string Slug(string itemName) => SpritePack.ItemSlug(itemName);
 
@@ -27,7 +27,10 @@ public static class ItemArt
         return File.Exists(cache) || IsFreshMiss(cache + ".miss");
     }
 
-    /// <summary>Local path of the item's sprite, or null (unknown item / offline first time).</summary>
+    /// <summary>The player asks for the icons: a connection lost a moment ago is tried again at once.</summary>
+    public static void RetryNow() => Interlocked.Exchange(ref _offlineUntil, 0);
+
+    /// <summary>Local path of the item's icon, or null (no such icon, or no connection).</summary>
     public static async Task<string?> GetAsync(string itemName)
     {
         if (string.IsNullOrWhiteSpace(itemName)) return null;
@@ -36,22 +39,33 @@ public static class ItemArt
         var cache = Path.Combine(directory, slug + ".png");
         var miss = cache + ".miss";
         if (File.Exists(cache)) return cache;
-        if (IsFreshMiss(miss)) return null;
+        if (IsFreshMiss(miss) || Environment.TickCount64 < Interlocked.Read(ref _offlineUntil)) return null;
 
         await Gate.WaitAsync().ConfigureAwait(false);
         try
         {
             if (File.Exists(cache)) return cache;
+            if (Environment.TickCount64 < Interlocked.Read(ref _offlineUntil)) return null;
             Directory.CreateDirectory(directory);
-            var bytes = await Http.GetByteArrayAsync(
-                $"https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/items/{slug}.png").ConfigureAwait(false);
-            await File.WriteAllBytesAsync(cache, bytes).ConfigureAwait(false);
+            var bytes = await Http.GetByteArrayAsync(SpritePack.ItemUrl(slug)).ConfigureAwait(false);
+            var partial = cache + ".part";
+            await File.WriteAllBytesAsync(partial, bytes).ConfigureAwait(false);
+            File.Move(partial, cache, overwrite: true);
             return cache;
         }
-        catch
+        catch (HttpRequestException error) when (error.StatusCode == System.Net.HttpStatusCode.NotFound)
         {
             try { await File.WriteAllTextAsync(miss, DateTimeOffset.UtcNow.ToString("O")).ConfigureAwait(false); }
-            catch { }
+            catch (Exception full) when (full is IOException or UnauthorizedAccessException) { }
+            return null;
+        }
+        catch (HttpRequestException error) when (error.StatusCode is null)
+        {
+            Interlocked.Exchange(ref _offlineUntil, Environment.TickCount64 + 60_000);
+            return null;
+        }
+        catch (Exception error) when (error is HttpRequestException or TaskCanceledException or IOException or UnauthorizedAccessException)
+        {
             return null;
         }
         finally
@@ -162,24 +176,5 @@ public static class ItemArt
         using (var deflate = new System.IO.Compression.DeflateStream(zipped, System.IO.Compression.CompressionLevel.Optimal, leaveOpen: true))
             deflate.Write(raw);
         return zipped.ToArray();
-    }
-
-    /// <summary>
-    /// Upgrade sweep: misses recorded by the old broken slugger (é mangled to a dash)
-    /// poisoned items forever. One launch, wipe them all so every item retries.
-    /// </summary>
-    public static void PurgeLegacyMisses()
-    {
-        try
-        {
-            var directory = Path.Combine(FileSystem.AppDataDirectory, "items");
-            if (!Directory.Exists(directory)) return;
-            foreach (var miss in Directory.EnumerateFiles(directory, "*.miss"))
-                File.Delete(miss);
-        }
-        catch
-        {
-            // Never block startup on a cache sweep.
-        }
     }
 }

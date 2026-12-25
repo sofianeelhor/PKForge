@@ -4,7 +4,6 @@ public interface ISaveEngine
 {
     SaveSnapshot Open(ReadOnlyMemory<byte> bytes, string? displayName = null);
     ISaveEngineSession OpenSession(ReadOnlyMemory<byte> bytes, string? displayName = null);
-    ReadOnlyMemory<byte> Serialize(SaveSnapshot snapshot);
     bool Validate(ReadOnlyMemory<byte> bytes);
 
     /// <summary>Cheap metadata probe for detection listings; null when the bytes are not a save.</summary>
@@ -12,6 +11,15 @@ public interface ISaveEngine
     /// <summary>Why <see cref="TryDescribe"/> refused these bytes, in a few words for the scan
     /// report ("never saved in game", "not a known save size"), or null when nothing specific is known.</summary>
     string? DescribeRejection(ReadOnlyMemory<byte> bytes) => null;
+
+    /// <summary>
+    /// What the save's own Pokémon say of the two games that share its layout (Ruby/Sapphire,
+    /// FireRed/LeafGreen, Diamond/Pearl); only the games one of them names, nothing elsewhere.
+    /// </summary>
+    IReadOnlyList<EditionWitness> EditionWitnesses(ReadOnlyMemory<byte> bytes) => [];
+
+    /// <summary>The trainers sharing one save file (Battle Revolution holds up to four); nothing for a game that keeps one.</summary>
+    IReadOnlyList<SaveTrainer> TrainersIn(ReadOnlyMemory<byte> bytes) => [];
 
     /// <summary>
     /// Describes loose .pk* bytes for a bank deposit; null when unrecognizable.
@@ -83,15 +91,17 @@ public enum LayoutRiskKind
 }
 
 /// <summary>One layout verdict and its human-readable reason.</summary>
-public sealed record LayoutRisk(LayoutRiskKind Kind, string Reason)
+/// <param name="Detail">What the engine measured, for the log.</param>
+public sealed record LayoutRisk(LayoutRiskKind Kind, string Reason, string? Detail = null)
 {
     public bool UserMayProceed => Kind == LayoutRiskKind.SuspectedHack;
 }
 
 /// <param name="Language">The cartridge language the save records ("FR"), when it records one reliably.</param>
 /// <param name="Dex">The save's Pokédex as the National Pokédex merges it, read in the same pass.</param>
+/// <param name="Lead">The first Pokémon of the party that is not an egg: the save choosers show it, so two saves of one game look apart.</param>
 public sealed record SaveDescription(string GameName, int Generation, string TrainerName, string PlayTime, string? Language = null, int? TrainerId = null,
-    SaveDexDigest? Dex = null);
+    SaveDexDigest? Dex = null, SpriteLook? Lead = null);
 
 public interface IBackupService
 {
@@ -99,6 +109,15 @@ public interface IBackupService
     /// <paramref name="documentId"/> is the save file the point belongs to.</summary>
     ValueTask<BackupReceipt> CreateAsync(SaveSnapshot source, string? changeDescription = null, string? documentId = null,
         CancellationToken cancellationToken = default);
+
+    /// <summary>A point the player keeps from the start. Made pinned, it never takes the place of an ordinary one.</summary>
+    async ValueTask<BackupReceipt> CreatePinnedAsync(SaveSnapshot source, string changeDescription, string documentId, CancellationToken cancellationToken = default)
+    {
+        var receipt = await CreateAsync(source, changeDescription, documentId, cancellationToken).ConfigureAwait(false);
+        await SetPinnedAsync(receipt.BackupId, true, cancellationToken).ConfigureAwait(false);
+        return receipt;
+    }
+
     ValueTask<IReadOnlyList<BackupInfo>> ListAsync(CancellationToken cancellationToken = default);
     ValueTask<ReadOnlyMemory<byte>> ReadAsync(string backupId, CancellationToken cancellationToken = default);
 
@@ -110,6 +129,9 @@ public interface IBackupService
 public interface ISaveFileAccess
 {
     ValueTask<ReadOnlyMemory<byte>> ReadAsync(string documentId, CancellationToken cancellationToken = default);
+
+    /// <exception cref="SaveWriteInterruptedException">It stopped once the file was open for writing: the file may be cut.
+    /// Any other failure left the file alone.</exception>
     ValueTask WriteAtomicallyAsync(string documentId, ReadOnlyMemory<byte> bytes, CancellationToken cancellationToken = default);
 }
 
@@ -181,7 +203,57 @@ public interface ISafeSaveWriter
     /// release the Pokémon afterwards.
     /// </summary>
     string? WhyWritesAreRefused(string documentId, SaveSnapshot original) => null;
+
+    /// <summary>Whether the only thing that refuses those writes is the "edit at my own risk" not yet given.</summary>
+    bool AwaitsHackRisk(string documentId, SaveSnapshot original) => false;
 }
+
+/// <summary>What keeps a save from being written, the least curable first.</summary>
+public enum SaveAccessKind
+{
+    Open,
+    /// <summary>The player set it to read only.</summary>
+    Locked,
+    /// <summary>A suspected ROM hack the player hasn't allowed changes to.</summary>
+    SuspectedHack,
+    /// <summary>A ROM hack PKForge can read but has no editor for.</summary>
+    NoEngine,
+    /// <summary>A layout a write would break.</summary>
+    Corrupting,
+}
+
+/// <param name="Reason">The engine's own words on the layout, when that is what is in the way.</param>
+public sealed record SaveAccess(SaveAccessKind Kind, string? Reason = null)
+{
+    /// <summary>Whether nothing the player does can lift it.</summary>
+    public bool ForGood => Kind is SaveAccessKind.NoEngine or SaveAccessKind.Corrupting;
+
+    /// <summary>
+    /// Whether the game the player chose is a ROM hack read with another one's tables. "Other CFRU
+    /// hack" borrows the Radical Red / Unbound engine to READ the shared CFRU layout, but species,
+    /// growth-rate, base-stat, item and bag tables are per-hack: a level edit would compute EXP and
+    /// stats from the wrong game's tables (the level-100 class of corruption).
+    /// </summary>
+    public static bool HasNoEditor(SaveIdentity? identity) => identity?.GameChoiceId is "hack-cfru" or "hack-cfru-unbound";
+
+    /// <param name="accepted">Whether the player allowed changes to a suspected ROM hack.</param>
+    public static SaveAccess Of(SaveIdentity? identity, LayoutRisk? risk, bool accepted) =>
+        HasNoEditor(identity) ? new(SaveAccessKind.NoEngine)
+        // A vanilla write provably breaks the file: no confirmation can make it safe.
+        : risk is { Kind: LayoutRiskKind.CorruptingLayout } ? new(SaveAccessKind.Corrupting, risk.Reason)
+        : identity?.Locked == true ? new(SaveAccessKind.Locked)
+        : risk is { Kind: LayoutRiskKind.SuspectedHack } && !accepted ? new(SaveAccessKind.SuspectedHack, risk.Reason)
+        : new(SaveAccessKind.Open);
+}
+
+/// <summary>
+/// How many of a save's own Pokémon say they were met in the game <paramref name="ChoiceId"/>
+/// names (<see cref="SaveGameChoice.Id"/>), with a few of them.
+/// </summary>
+public sealed record EditionWitness(string ChoiceId, int Count, IReadOnlyList<SpriteLook> Shown);
+
+/// <summary>One of the trainers sharing a save file, by their place in it (from 1).</summary>
+public sealed record SaveTrainer(int Number, string Name);
 
 /// <summary>A save slot address; box -1 is the party.</summary>
 public readonly record struct SlotRef(int Box, int Slot);
@@ -204,6 +276,12 @@ public sealed class UnsafeSaveWriteException(string message, bool requiresConfir
     public bool RequiresConfirmation { get; } = requiresConfirmation;
 }
 
+/// <summary>The file no longer holds what the change was made from: the game wrote it meanwhile. Nothing was written.</summary>
+public sealed class SaveChangedOutsideException() : InvalidOperationException("The game saved in the meantime. Try again.");
+
+/// <summary>A write that failed once the file was open: it may be cut.</summary>
+public sealed class SaveWriteInterruptedException(string message, Exception? inner = null) : IOException(message, inner);
+
 /// <summary>
 /// Something failed after a save was written (reopening the open game from it, say). The save on
 /// disk holds the change, so whatever went with it (an Item Bank move) must not be undone.
@@ -212,7 +290,7 @@ public sealed class SaveAlreadyWrittenException(string message, Exception inner)
 
 /// <summary>
 /// The Bank: the app's own cross-game vault. Entities are stored as raw decrypted bytes
-/// with provenance, never lossily normalized (brief §7). Unlimited boxes; the index is
+/// with provenance, never lossily normalized. Unlimited boxes; the index is
 /// written atomically and survives everything.
 /// </summary>
 public interface IBankService
@@ -236,6 +314,16 @@ public interface IBankService
     /// </summary>
     IReadOnlyList<BankEntry> AddMany(IReadOnlyList<BankDeposit> deposits);
     byte[] GetData(Guid id);
+    /// <summary>The content hash of an entry's bytes (<see cref="MirrorPlan.Hash"/>). Throws an
+    /// <see cref="IOException"/> when they can't be read.</summary>
+    string DataHash(Guid id) => MirrorPlan.Hash(GetData(id));
+    /// <summary>True when an index exists but could not be read: the empty list is not the Bank's.</summary>
+    bool IndexUnreadable => false;
+    /// <summary>True when the Bank was opened from its backup index, one write older than the last one:
+    /// what that write added may be missing here. Stays true until <see cref="SettleBackup"/>.</summary>
+    bool LoadedFromBackup => false;
+    /// <summary>What was missing after <see cref="LoadedFromBackup"/> was looked for in the PKForge folder.</summary>
+    void SettleBackup() { }
     void Move(Guid id, int box, int slot);
     void Remove(Guid id);
     /// <summary>Removes every given entry in one index write (organizer releases); unknown ids
@@ -330,6 +418,15 @@ public sealed record SlotSummary(int Box, int Slot, int? Species, string? Nickna
 
     [System.Text.Json.Serialization.JsonIgnore]
     public bool HasItem => HeldItem != 0;
+
+    /// <summary>The other place this same Pokémon is shown at: Let's Go keeps its party in its boxes,
+    /// so a team member has a row in each. Null for everyone else, and in every other game.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public SlotRef? Also { get; init; }
+
+    /// <summary>The Pokémon this save can't do without wherever it stands: the partner of Let's Go.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool IsPartner { get; init; }
 }
 
 public sealed record BackupReceipt(string BackupId, DateTimeOffset CreatedUtc, string Sha256);
@@ -366,16 +463,6 @@ public sealed record SaveWriteReceipt(
     string WrittenSha256,
     DateTimeOffset WrittenUtc,
     bool Changed = true);
-
-public sealed record BankEntity(
-    Guid EntityId,
-    string Format,
-    int Generation,
-    ReadOnlyMemory<byte> RawBytes,
-    string? Nickname,
-    int Species,
-    DateTimeOffset AddedUtc,
-    string SourceKind);
 
 /// <summary>File-name conventions for bank entries, shared by exports and archives.</summary>
 public static class BankEntryFiles

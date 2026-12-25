@@ -22,8 +22,8 @@ public sealed class ItemNamingTests
     }
 
     /// <summary>
-    /// Opening the held item list on a Legends: Z-A save closed the app: the tail of its
-    /// table came back without strings, and the list asked each one for its length.
+    /// The tail of Legends: Z-A's item table comes back from PKHeX without strings, and the held item
+    /// list asks each one for its length.
     /// </summary>
     [Theory]
     [InlineData(GameVersion.ZA)]

@@ -10,9 +10,11 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <ApplicationId>org.pkforge.app</ApplicationId>
     <ApplicationTitle>PKForge</ApplicationTitle>
-    <ApplicationVersion>324</ApplicationVersion>
-    <ApplicationDisplayVersion>3.2.4</ApplicationDisplayVersion>
+    <ApplicationVersion>330</ApplicationVersion>
+    <ApplicationDisplayVersion>3.3.0</ApplicationDisplayVersion>
     <RuntimeIdentifiers>android-arm64</RuntimeIdentifiers>
+    <!-- The music is read straight from the APK, which needs it stored, not compressed. -->
+    <AndroidStoreUncompressedFileExtensions>.ogg;$(AndroidStoreUncompressedFileExtensions)</AndroidStoreUncompressedFileExtensions>
   </PropertyGroup>
   <PropertyGroup Condition="'$(DiagnosticBuild)' == 'true'">
     <!-- Diagnostic builds install beside production and cannot overwrite its app-private data. -->
@@ -38,21 +40,26 @@
     <MauiIcon Include="Resources/AppIcon/pkforge.png" Color="#14121D" />
     <MauiSplashScreen Include="Resources/Splash/splash.png" Color="#14121D" BaseSize="180,180" />
     <MauiFont Include="Resources/Fonts/*.ttf" />
+    <!-- The licences of the fonts and the data travel with them. -->
+    <MauiAsset Include="Resources/Fonts/*.txt;Resources/Licenses/*.txt" LogicalName="licenses/%(Filename)%(Extension)" />
   </ItemGroup>
   <ItemGroup>
-    <!-- Bundled fallback sprites from pristine PKHeX submodule (always offline-available). -->
+    <!-- Bundled fallback sprites from our pinned PKHeX fork (always offline-available). -->
     <MauiAsset Include="Resources/UI/dex/*.bin.gz" LogicalName="dex/%(Filename)%(Extension)" />
     <MauiAsset Include="Resources/AppIcon/pkforge.png" LogicalName="ui/logo.png" />
     <!-- The logo in each color scheme's colors, named by scheme id. -->
     <MauiAsset Include="Resources/UI/logo/*.png" LogicalName="ui/logo/%(Filename)%(Extension)" />
     <MauiAsset Include="Resources/UI/egg/*.png" LogicalName="ui/egg/%(Filename)%(Extension)" />
     <MauiAsset Include="Resources/UI/art/*.png" LogicalName="ui/art/%(Filename)%(Extension)" />
+    <!-- Mystery Gift's pixel flags and the artist's ribbon. -->
+    <MauiAsset Include="Resources/UI/gift/*.png" LogicalName="ui/gift/%(Filename)%(Extension)" />
     <!-- The Pokéwalker device, drawn by the artist (sizes and anchors: PKForge.Chrome WalkerDevice). -->
     <MauiAsset Include="Resources/UI/walker/*.png" LogicalName="ui/walker/%(Filename)%(Extension)" />
     <!-- The transfer portal's ring and closing star, frames left to right (PKForge.Chrome PortalPaint). -->
     <MauiAsset Include="Resources/UI/portal/*.png" LogicalName="ui/portal/%(Filename)%(Extension)" />
     <!-- The About screen's easter egg. -->
     <MauiAsset Include="Resources/Sounds/*" LogicalName="sounds/%(Filename)%(Extension)" />
+    <MauiAsset Include="Resources/Music/*.ogg" LogicalName="music/%(Filename)%(Extension)" />
     <MauiAsset Include="Resources/BadApple/*" LogicalName="badapple/%(Filename)%(Extension)" />
     <MauiAsset Include="Resources/Events/*.bin.gz" LogicalName="events/%(Filename)%(Extension)" />
     <MauiAsset Include="../../external/PKHeX/PKHeX.Drawing.PokeSprite/Resources/img/Big Pokemon Sprites/*.png" LogicalName="sprites/%(Filename)%(Extension)" />
@@ -77,10 +84,15 @@
                Exclude="../../external/PKHeX/PKHeX.Drawing.PokeSprite/Resources/img/Artwork Pokemon Sprites/a_9*.png;../../external/PKHeX/PKHeX.Drawing.PokeSprite/Resources/img/Artwork Pokemon Sprites/a_10*.png"
                LogicalName="artwork/%(Filename)%(Extension)" />
     <MauiAsset Include="../../external/PKHeX/PKHeX.Drawing.PokeSprite/Resources/img/ball/*.png" LogicalName="balls/%(Filename)%(Extension)" />
+    <!-- What makes a Pokémon evolve, for the slices of the evolution wheel. -->
+    <MauiAsset Include="../../external/PKHeX/PKHeX.Drawing.PokeSprite/Resources/img/Big Items/bitem_80.png;../../external/PKHeX/PKHeX.Drawing.PokeSprite/Resources/img/Big Items/bitem_81.png;../../external/PKHeX/PKHeX.Drawing.PokeSprite/Resources/img/Big Items/bitem_82.png;../../external/PKHeX/PKHeX.Drawing.PokeSprite/Resources/img/Big Items/bitem_83.png;../../external/PKHeX/PKHeX.Drawing.PokeSprite/Resources/img/Big Items/bitem_84.png;../../external/PKHeX/PKHeX.Drawing.PokeSprite/Resources/img/Big Items/bitem_85.png;../../external/PKHeX/PKHeX.Drawing.PokeSprite/Resources/img/Big Items/bitem_107.png;../../external/PKHeX/PKHeX.Drawing.PokeSprite/Resources/img/Big Items/bitem_108.png;../../external/PKHeX/PKHeX.Drawing.PokeSprite/Resources/img/Big Items/bitem_109.png;../../external/PKHeX/PKHeX.Drawing.PokeSprite/Resources/img/Big Items/bitem_110.png;../../external/PKHeX/PKHeX.Drawing.PokeSprite/Resources/img/Big Items/bitem_221.png;../../external/PKHeX/PKHeX.Drawing.PokeSprite/Resources/img/Big Items/bitem_226.png;../../external/PKHeX/PKHeX.Drawing.PokeSprite/Resources/img/Big Items/bitem_227.png;../../external/PKHeX/PKHeX.Drawing.PokeSprite/Resources/img/Big Items/bitem_233.png;../../external/PKHeX/PKHeX.Drawing.PokeSprite/Resources/img/Big Items/bitem_235.png;../../external/PKHeX/PKHeX.Drawing.PokeSprite/Resources/img/Big Items/bitem_252.png;../../external/PKHeX/PKHeX.Drawing.PokeSprite/Resources/img/Big Items/bitem_321.png;../../external/PKHeX/PKHeX.Drawing.PokeSprite/Resources/img/Big Items/bitem_322.png;../../external/PKHeX/PKHeX.Drawing.PokeSprite/Resources/img/Big Items/bitem_323.png;../../external/PKHeX/PKHeX.Drawing.PokeSprite/Resources/img/Big Items/bitem_324.png;../../external/PKHeX/PKHeX.Drawing.PokeSprite/Resources/img/Big Items/bitem_325.png;../../external/PKHeX/PKHeX.Drawing.PokeSprite/Resources/img/Big Items/bitem_326.png;../../external/PKHeX/PKHeX.Drawing.PokeSprite/Resources/img/Big Items/bitem_327.png;../../external/PKHeX/PKHeX.Drawing.PokeSprite/Resources/img/Big Items/bitem_537.png;../../external/PKHeX/PKHeX.Drawing.PokeSprite/Resources/img/Big Items/bitem_646.png;../../external/PKHeX/PKHeX.Drawing.PokeSprite/Resources/img/Big Items/bitem_647.png;../../external/PKHeX/PKHeX.Drawing.PokeSprite/Resources/img/Big Items/bitem_849.png;../../external/PKHeX/PKHeX.Drawing.PokeSprite/Resources/img/Big Items/bitem_1116.png;../../external/PKHeX/PKHeX.Drawing.PokeSprite/Resources/img/Big Items/bitem_1117.png;../../external/PKHeX/PKHeX.Drawing.PokeSprite/Resources/img/Big Items/bitem_1253.png;../../external/PKHeX/PKHeX.Drawing.PokeSprite/Resources/img/Big Items/bitem_1254.png;../../external/PKHeX/PKHeX.Drawing.PokeSprite/Resources/img/Big Items/bitem_1582.png;../../external/PKHeX/PKHeX.Drawing.PokeSprite/Resources/img/Big Items/bitem_1592.png;../../external/PKHeX/PKHeX.Drawing.PokeSprite/Resources/img/Artwork Items/aitem_1691.png;../../external/PKHeX/PKHeX.Drawing.PokeSprite/Resources/img/Artwork Items/aitem_1861.png;../../external/PKHeX/PKHeX.Drawing.PokeSprite/Resources/img/Artwork Items/aitem_2344.png;../../external/PKHeX/PKHeX.Drawing.PokeSprite/Resources/img/Artwork Items/aitem_2402.png;../../external/PKHeX/PKHeX.Drawing.PokeSprite/Resources/img/Artwork Items/aitem_2403.png;../../external/PKHeX/PKHeX.Drawing.PokeSprite/Resources/img/Artwork Items/aitem_2404.png;../../external/PKHeX/PKHeX.Drawing.PokeSprite/Resources/img/Artwork Items/aitem_2482.png"
+               LogicalName="evolution/%(Filename)%(Extension)" />
     <!-- PKHeX's complete, format-accurate ribbon/mark artwork (GPL-3). -->
     <MauiAsset Include="../../external/PKHeX/PKHeX.Drawing.Misc/Resources/img/ribbons/*.png" LogicalName="ribbons/%(Filename)%(Extension)" />
     <!-- In-game box wallpapers (PKHeX WallpaperUtil resource names) for the box manager's wallpaper picker. -->
-    <MauiAsset Include="../../external/PKHeX/PKHeX.Drawing.Misc/Resources/img/box/**/*.png" LogicalName="wallpapers/%(Filename)%(Extension)" />
+    <MauiAsset Include="../../external/PKHeX/PKHeX.Drawing.Misc/Resources/img/box/**/*.png"
+               Exclude="../../external/PKHeX/PKHeX.Drawing.Misc/Resources/img/box/**/*colo.png;../../external/PKHeX/PKHeX.Drawing.Misc/Resources/img/box/**/*xd.png"
+               LogicalName="wallpapers/%(Filename)%(Extension)" />
     <MauiAsset Include="../../external/PKHeX/PKHeX.Drawing.Misc/Resources/img/ribbons/ribbonchampionkalos.png" LogicalName="ui/pksm/ribbon_award.png" />
     <!-- Game icons + hero art fetched once at build time from SteamGridDB (no key ships in the app). -->
     <MauiAsset Include="Resources/GameArt/*.png" LogicalName="gameart/%(Filename)%(Extension)" />
@@ -88,11 +100,11 @@
     <MauiAsset Include="Resources/GameLogo/*.png" LogicalName="gamelogo/%(Filename)%(Extension)" />
     <!-- PKSM-derived pixel chrome (GPL-3, see Resources/UI/ATTRIBUTION.md). -->
     <MauiAsset Include="Resources/UI/pksm/*.png" LogicalName="ui/pksm/%(Filename)%(Extension)" />
-    <!-- Phosphor duotone icons (MIT, see Resources/UI/ATTRIBUTION.md), white at 96 px. -->
-    <MauiAsset Include="Resources/UI/tools/*.png" LogicalName="ui/tools/%(Filename)%(Extension)" />
+    <!-- The ways to get a Pokémon (egg, wild, gift, trade, event, special): PKForge's own 16 px pixel icons. -->
+    <MauiAsset Include="Resources/UI/kinds/*.png" LogicalName="ui/kinds/%(Filename)%(Extension)" />
     <!-- Item sprites (PokéAPI, see Resources/UI/ATTRIBUTION.md) standing for the Save data tools. -->
     <MauiAsset Include="Resources/UI/items/*.png" LogicalName="ui/items/%(Filename)%(Extension)" />
-    <!-- The designer's icons for the new art direction (summary tabs, footer buttons). -->
+    <!-- Icons of the summary's tabs and of the footer's buttons. -->
     <MauiAsset Include="Resources/UI/design/*.png" LogicalName="ui/design/%(Filename)%(Extension)" />
     <!-- Color schemes' own pixel scenes (ColorTheme.Backdrop), drawn whole-step scaled. -->
     <MauiAsset Include="Resources/UI/theme/*.png" LogicalName="ui/theme/%(Filename)%(Extension)" />

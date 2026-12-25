@@ -1,6 +1,5 @@
 namespace PKForge.Domain;
 
-/// <summary>Stable personality hints used to make park dialogue feel individual without owning save data.</summary>
 /// <summary>Everything the dialogue picker can know about a resident at the moment a line is requested.</summary>
 public sealed record ParkDialogueContext(
     int Species,
@@ -168,18 +167,4 @@ public static class ParkDialogueGenerator
     private static Line C(string id, string text, string? activity = null, string? mood = null,
         ParkPersonality personality = ParkPersonality.Balanced, string? action = null)
         => new(id, text, Activity: activity, Mood: mood, Personality: personality, Action: action, Source: "context");
-}
-
-/// <summary>Small bounded history helper suitable for persisting one instance per resident.</summary>
-public sealed class ParkDialogueHistory(int capacity = 12)
-{
-    private readonly Queue<string> _ids = new();
-    public IReadOnlyCollection<string> Recent => _ids;
-    public void Remember(ParkDialogue dialogue)
-    {
-        if (capacity <= 0) return;
-        _ids.Enqueue(dialogue.Id);
-        while (_ids.Count > capacity) _ids.Dequeue();
-    }
-    public void Clear() => _ids.Clear();
 }

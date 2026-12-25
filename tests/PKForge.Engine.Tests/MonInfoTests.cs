@@ -102,8 +102,8 @@ public sealed class MonInfoTests
     }
 
     [Theory]
-    [InlineData(1, 11, new[] { 6 })]        // Metapod: Bug, read as Ghost before
-    [InlineData(1, 25, new[] { 12 })]       // Pikachu: Electric, read as no type before
+    [InlineData(1, 11, new[] { 6 })]        // Metapod: Bug
+    [InlineData(1, 25, new[] { 12 })]       // Pikachu: Electric
     [InlineData(1, 1, new[] { 11, 3 })]     // Bulbasaur: Grass / Poison
     [InlineData(1, 6, new[] { 9, 2 })]      // Charizard: Fire / Flying
     [InlineData(1, 94, new[] { 7, 3 })]     // Gengar: Ghost / Poison
@@ -145,16 +145,8 @@ public sealed class MonInfoTests
     }
 
     [Fact]
-    public void BudgetAndGenderLabels()
+    public void GenderLabels()
     {
-        var caps6 = new TrainingCaps(31, 252);
-        Assert.Equal(510, TrainingBudget.TotalCap(9, caps6));
-        Assert.Equal(510, TrainingBudget.TotalCap(3, new TrainingCaps(31, 255)));
-        Assert.Null(TrainingBudget.TotalCap(2, new TrainingCaps(15, 65535)));
-        Assert.Equal("Total 508 / 510", TrainingBudget.Label([4, 252, 0, 252, 0, 0], 510));
-        Assert.True(TrainingBudget.IsOver([252, 252, 8, 0, 0, 0], 510));
-        Assert.False(TrainingBudget.IsOver([252, 252, 6, 0, 0, 0], 510));
-
         Assert.Equal("♂ 50% · ♀ 50%", new GenderRatio(127).Label);
         Assert.Equal("♂ 87.5% · ♀ 12.5%", new GenderRatio(31).Label);
         Assert.Equal("♂ 12.5% · ♀ 87.5%", new GenderRatio(225).Label);
@@ -265,6 +257,22 @@ public sealed class MonInfoTests
         var max = Info.GetLevelInfo(session, 0, 0, 100)!;
         Assert.Equal(1_000_000, max.ExpAtLevel);
         Assert.Equal(0, max.ExpToNext);
+    }
+
+    [Theory]
+    [InlineData(1, 1), InlineData(2, 1), InlineData(3, 252), InlineData(4, 393), InlineData(5, 495), InlineData(6, 650)]
+    [InlineData(7, 722), InlineData(8, 810), InlineData(9, 906), InlineData(9, 25), InlineData(3, 285)]
+    public void TheExpToTheNextLevelIsTheOneOfTheLevelInfo(int generation, int species)
+    {
+        using var session = Blank(generation);
+        var mon = session.SaveFile.BlankPKM;
+        mon.Species = (ushort)species;
+        mon.CurrentLevel = 20;
+        session.SaveFile.SetBoxSlotAtIndex(mon, 0, 0);
+        foreach (var level in new[] { 0, 1, 2, 20, 50, 99, 100, 101 })
+            Assert.Equal(Info.GetLevelInfo(session, 0, 0, level)!.ExpToNext, Info.GetExpToNext(session, 0, 0, level));
+        Assert.Null(Info.GetExpToNext(session, 0, 1, 20));     // an empty slot
+        Assert.Null(Info.GetExpToNext(session, 999, 0, 20));   // no such place
     }
 
     [Fact]

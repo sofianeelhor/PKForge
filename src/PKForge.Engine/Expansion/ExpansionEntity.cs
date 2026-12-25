@@ -58,7 +58,8 @@ internal sealed class ExpansionEntity : IHackRecord
     public static (int National, int Form, SpriteTraits Traits) LookOf(ExpansionMon mon, ExpansionData data)
     {
         var (form, traits) = data.FormOf(mon.Species);
-        return (data.NationalIdOf(mon.Species), form, traits with { Female = mon.Gender == 1 });
+        var national = data.NationalIdOf(mon.Species);
+        return (national, form, RomhackForms.Drawn(national, form, traits, data.FormLabel(mon.Species)) with { Female = mon.Gender == 1 });
     }
 
     public BankEntryInfo? Describe(byte[] bytes, string sourceName)

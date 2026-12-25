@@ -49,7 +49,7 @@ public sealed class MuseumServiceTests(ITestOutputHelper output)
         var reading = MuseumService.Read(session);
         var trainer = session.GetTrainer();
         var held = session.Snapshot.Slots.Count(s => s.Species is not null && !s.IsEgg);
-        return new MuseumHall(key, key, reading.Generation, trainer.Name, trainer.TID, trainer.Gender, reading, held, 0, 0, 0, played);
+        return MuseumService.WithPeople(session, new MuseumHall(key, key, reading.Generation, trainer.Name, trainer.TID, trainer.Gender, reading, held, 0, 0, 0, played));
     }
 
     [Fact]
@@ -81,6 +81,9 @@ public sealed class MuseumServiceTests(ITestOutputHelper output)
                 Assert.InRange(hall.Reading.PlayMinutes, 0, 59);
                 Assert.All(hall.Reading.Records, r => Assert.True(r.Value > 0));
                 Assert.All(hall.Teams, t => Assert.InRange(t.Members.Count, 1, 6));
+                Assert.InRange(hall.Party.Count, 0, 6);
+                Assert.All(hall.Party, m => Assert.InRange(m.Level ?? 0, 1, 100));
+                Assert.All(hall.Teams.SelectMany(t => t.Members).Concat(hall.Party), m => Assert.NotEmpty(hall.Types[m.Species]));
             }
             Assert.Equal(before, bytes); // the bytes handed in are untouched
         }
@@ -118,6 +121,27 @@ public sealed class MuseumServiceTests(ITestOutputHelper output)
         Assert.Equal(8, reading.Badges.Count);
         Assert.Contains(reading.Records, r => r is { Facility: "Contests", Label: "Won", Value: 7 });
         Assert.DoesNotContain(reading.Records, r => r.Value == 0);
+    }
+
+    [Fact]
+    public void ThePartyOfTodayIsReadWithItsLevelsTypesAndItems()
+    {
+        using var session = new SaveEngineSession(HallOfFameServiceTests.Emerald(), null);
+        var save = session.SaveFile;
+        save.SetPartySlotAtIndex(new PK3 { Species = (ushort)Species.Torchic, Language = 2, Nickname = "TORCHIC", CurrentLevel = 21, HeldItem = 200, Move1 = 52, Move2 = 10 }, 0);
+        save.SetPartySlotAtIndex(new PK3 { Species = (ushort)Species.Marill, Language = 2, Nickname = "BUBBLES", CurrentLevel = 18 }, 1);
+
+        var hall = Hall("k", session);
+        Assert.Empty(hall.Teams);
+        Assert.Equal([255, 183], hall.Party.Select(m => (int)m.Species));
+        Assert.Equal([21, 18], hall.Party.Select(m => m.Level));
+        // The first was never named: its species' name is not a nickname.
+        Assert.Equal([(null, false), ("BUBBLES", true)], hall.Party.Select(m => (m.Nickname, m.IsNicknamed!.Value)));
+        Assert.Equal(["Torchic", "Marill"], hall.Party.Select(m => m.SpeciesName));
+        Assert.Equal([52, 10], hall.Party[0].Moves.Select(m => (int)m));
+        Assert.Equal([TypeFacts.Names.ToList().IndexOf("Fire")], hall.Types[255]);
+        Assert.Equal(((ISaveEngineSession)session).GetHeldItemNames()[200], hall.Items[200]);
+        Assert.Single(hall.Items);
     }
 
     [Fact]

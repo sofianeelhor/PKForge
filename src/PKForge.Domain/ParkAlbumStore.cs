@@ -12,13 +12,24 @@ public sealed class ParkAlbumStore(string folder)
     /// <summary>Where the photos are kept.</summary>
     public string Folder { get; } = folder;
 
-    /// <summary>Writes an encoded JPEG and its caption.</summary>
+    /// <summary>Writes an encoded JPEG and its caption, both or neither.</summary>
     public void Save(byte[] jpeg, string caption, DateTime takenAt)
     {
         Directory.CreateDirectory(Folder);
         var name = takenAt.ToString(Stamp, System.Globalization.CultureInfo.InvariantCulture);
-        File.WriteAllBytes(System.IO.Path.Combine(Folder, name + ".jpg"), jpeg);
-        File.WriteAllText(System.IO.Path.Combine(Folder, name + ".txt"), caption);
+        var (photo, words) = (System.IO.Path.Combine(Folder, name + ".jpg"), System.IO.Path.Combine(Folder, name + ".txt"));
+        try
+        {
+            File.WriteAllBytes(photo, jpeg);
+            File.WriteAllText(words, caption);
+        }
+        catch
+        {
+            // A full storage leaves a cut picture, which the album would show broken.
+            foreach (var part in new[] { photo, words })
+                try { File.Delete(part); } catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+            throw;
+        }
         foreach (var old in List().Skip(Keep)) Delete(old);
     }
 

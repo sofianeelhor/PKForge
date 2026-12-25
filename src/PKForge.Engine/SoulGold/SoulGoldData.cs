@@ -34,7 +34,6 @@ internal sealed class SoulGoldData
     private readonly Lazy<CfruIdBridge> _itemBridge;
 
     public int MaxSpecies { get; }
-    public int MaxMove { get; }
     public int MaxItem { get; }
     private readonly Dictionary<int, int> _romOfNational;
     private SoulGoldData()
@@ -51,7 +50,6 @@ internal sealed class SoulGoldData
             if (entry.NatDex > 0 && (!_romOfNational.TryGetValue(entry.NatDex, out var rom) || id < rom))
                 _romOfNational[entry.NatDex] = id;
         MaxSpecies = _species.Keys.Max();
-        MaxMove = _moves.Keys.Max();
         MaxItem = _items.Keys.Max();
     }
 

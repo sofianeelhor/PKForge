@@ -5,9 +5,9 @@ using Xunit;
 namespace PKForge.Engine.Tests;
 
 /// <summary>
-/// A Latin nickname typed on a Japanese Emerald was written as an empty
-/// nickname with the nicknamed flag still set. Names are now mapped to the save's charset
-/// (half-width ↔ full-width) or refused before anything is written.
+/// A Latin nickname typed on a Japanese Emerald can't be stored as it is. Names are mapped to the
+/// save's charset (half-width ↔ full-width) or refused before anything is written, never written
+/// empty with the nicknamed flag set.
 /// </summary>
 public sealed class NameCharsetTests
 {

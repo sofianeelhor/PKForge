@@ -69,11 +69,12 @@ internal sealed class ExpansionEngineSession : ISaveEngineSession
     /// </summary>
     private void RequireStatsProof(ExpansionMon mon)
     {
+        // Only the game's own ROM has its base stats and growth.
         if (!_tables.IsNamedSpecies(mon.Species))
-            throw ExpansionMon.Unproven($"The level, EVs and IVs of {_tables.SpeciesName(mon.Species)} (only the game's own ROM has its base stats and growth)");
+            throw ExpansionMon.Unproven($"{_tables.SpeciesName(mon.Species)}'s level, EVs and IVs");
+        // Its base stats are the game's own, so its party stats can't be computed here.
         if (TeamRocket && !mon.StoredStatsMatchTables)
-            throw ExpansionMon.Unproven(
-                $"The level, EVs and IVs of {_tables.SpeciesName(mon.Species)} in the party (this game changed its base stats, so its stats cannot be recomputed; move it to a box to level it there)");
+            throw new NotSupportedException($"This game changed {_tables.SpeciesName(mon.Species)}'s stats. Move it to a box, then edit it there.");
     }
 
     /// <summary>A boxed Team Rocket Edition record entering the party would need stats from base
@@ -81,11 +82,11 @@ internal sealed class ExpansionEngineSession : ISaveEngineSession
     private void RequireWithdrawProof(ExpansionMon? boxed, int fromBox, int toBox)
     {
         if (boxed is { IsEmpty: false } && fromBox >= 0 && toBox == -1 && !_tables.IsNamedSpecies(boxed.Species))
-            throw ExpansionMon.Unproven(
-                $"Moving {_tables.SpeciesName(boxed.Species)} from a box into the party (only the game's own ROM has its base stats; withdraw it in the game)");
+            throw HackRefusal.Because("PKForge can't take this Pokémon out of its box. Do it in the game.",
+                $"Only the game's own ROM has the base stats of {_tables.SpeciesName(boxed.Species)}.");
         if (TeamRocket && fromBox >= 0 && toBox == -1)
-            throw ExpansionMon.Unproven(
-                "Moving a Pokémon from a box into the party (this game changed some species' base stats, so its party stats cannot be computed; withdraw it in the game)");
+            throw HackRefusal.Because("PKForge can't take this Pokémon out of its box. Do it in the game.",
+                "This game changed some species' base stats, so its party stats cannot be computed.");
     }
 
     public SaveSnapshot Snapshot => BuildSnapshot(_displayName);
@@ -96,7 +97,6 @@ internal sealed class ExpansionEngineSession : ISaveEngineSession
     /// <summary>Why this variant is read but never written (see <see cref="ExpansionProfile.ReadOnlyReason"/>), or null.</summary>
     internal string? ReadOnlyReason => _profile.ReadOnlyReason;
     public int MaxSpeciesId => _tables.MaxSpecies;
-    public int BoxCount => _profile.BoxCount;
     public int BoxSlotCount => _profile.BoxSlotCount;
 
     private int PartyCount => Math.Min((int)_saveBlock1[_profile.PartyCountOffset], 6);
@@ -170,7 +170,8 @@ internal sealed class ExpansionEngineSession : ISaveEngineSession
             (int)mon.StatusCondition,
             traits,
             AbilityName: mon.ActiveAbility > ExpansionData.LastNationalAbility ? _tables.AbilityName(mon.ActiveAbility) : null,
-            MoveNames: HackNames.UnmappedMoves(moves, _tables.MoveToNational, _tables.MoveName));
+            MoveNames: HackNames.UnmappedMoves(moves, _tables.MoveToNational, _tables.MoveName),
+            FormName: RadicalRed.RomhackForms.Word(species, form, traits, _tables.FormLabel(mon.Species)));
     }
 
     public void ApplyEdit(int box, int slot, EntityEdit edit)
@@ -194,7 +195,7 @@ internal sealed class ExpansionEngineSession : ISaveEngineSession
                 throw new InvalidOperationException("An empty slot needs a species before it can be edited.");
             var romSpecies = _tables.SpeciesFromNational(requested);
             if (romSpecies <= 0)
-                throw new NotSupportedException($"Species {requested} is not in the expansion species table.");
+                throw HackRefusal.Because("This Pokémon isn't in this game.", $"Species {requested} is not in the expansion species table.");
             mon.SetSpecies(romSpecies);
             var trainer = GetTrainer();
             mon.InitializeHeader((uint)((trainer.SID << 16) | (trainer.TID & 0xFFFF)), trainer.Name);
@@ -205,8 +206,9 @@ internal sealed class ExpansionEngineSession : ISaveEngineSession
             var romSpecies = _tables.SpeciesFromNational(species);
             if (romSpecies > 0 && romSpecies != mon.Species && species != _tables.NationalIdOf(mon.Species)) // the species it shows: a form has an id of its own
             {
+                // The game changed some species' stats and abilities: another species' data is not proven.
                 if (TeamRocket)
-                    throw ExpansionMon.Unproven("The species (this game changed some species' stats and abilities, so another species' data is not proven)");
+                    throw ExpansionMon.Unproven("The species");
                 mon.SetSpecies(romSpecies);
             }
         }
@@ -220,7 +222,11 @@ internal sealed class ExpansionEngineSession : ISaveEngineSession
         if (edit.Level is { } level && Math.Clamp(level, 1, 100) != mon.Level)
             mon.SetLevel(level);
         if (edit.Nature is { } nature && nature != mon.Nature)
-            mon.RerollPid(nature: nature);
+        {
+            // Asked before the roll: afterwards the stored stats no longer match any formula.
+            var proven = _tables.IsNamedSpecies(mon.Species) && (!TeamRocket || mon.StoredStatsMatchTables);
+            if (mon.RerollPid(nature: nature) && proven) mon.FollowNature();
+        }
         if (edit.Ability is { } ability && ability != mon.ActiveAbility)
             mon.SetAbilityId(ability);
         if (edit.HeldItem is { } item && item != mon.HeldItem && _tables.IsKnownItem(item))
@@ -627,6 +633,18 @@ internal sealed class ExpansionEngineSession : ISaveEngineSession
 
     public TrainingCaps GetTrainingCaps() => new(31, 255);
 
+    /// <summary>The same proof <see cref="RequireStatsProof"/> asks for; a nature only needs a new personality.</summary>
+    public TuneLimits GetTuneLimits(int box, int slot)
+    {
+        var limits = TuneLimits.For(Generation, GetTrainingCaps());
+        if (TryMon(box, slot) is not { IsEmpty: false } mon) return limits.Locked(TuneLimits.NotHere);
+        var why = !_tables.IsNamedSpecies(mon.Species) ? TuneLimits.NotHere : TeamRocket && !mon.StoredStatsMatchTables ? TuneLimits.OnlyInABox : null;
+        return limits.Locked(why) with { NatureWhy = null };
+    }
+
+    public BaseStats GetBaseStatsAt(int box, int slot) =>
+        TryMon(box, slot) is { IsEmpty: false } mon ? _tables.BaseStats(mon.Species) : BaseStats.None;
+
     public bool RerollNatureKeepShiny(int box, int slot, int nature)
     {
         var mon = TryMon(box, slot);
@@ -663,7 +681,6 @@ internal sealed class ExpansionEngineSession : ISaveEngineSession
     public DexProgress GetDexProgress() => new(0, 0, 0);
     public void SetDexEntry(int species, bool seen, bool caught) =>
         throw NotYet("The Pokédex editor (the expansion's dex arrays are build-dependent and not proven for this save)");
-    public void CompleteDex() => throw NotYet("The complete-dex action");
 
     // ── Unsupported bulk / bank surfaces ──
 
@@ -733,9 +750,6 @@ internal sealed class ExpansionEngineSession : ISaveEngineSession
     public void SetStylePoints(int value) { }
     public MysteryGiftInbox GetMysteryGiftInbox() => new(false, []);
     public TrainerRecordsInfo GetTrainerRecords() => new(false, []);
-
-    public bool SupportsRTCRepair => false;
-    public void RepairRTC() { }
 
     // ── Met / origin ──
 
@@ -827,11 +841,10 @@ internal sealed class ExpansionEngineSession : ISaveEngineSession
     public PokerusInfo GetPokerus(int box, int slot) => new(false, PokerusStatus.Susceptible, 0, 0);
     public void SetPokerus(int box, int slot, PokerusStatus status) => throw NotYet("Pokérus editing");
     public IReadOnlyList<RibbonEntry> GetRibbons(int box, int slot) => [];
+    public bool KeepsRibbons => false;
     public void SetRibbon(int box, int slot, string id, int value) => throw NotYet("Ribbon editing");
     public AffixedRibbonInfo GetAffixedRibbon(int box, int slot) => new(false, -1, string.Empty, []);
     public void SetAffixedRibbon(int box, int slot, int ribbonIndex) => throw NotYet("Title ribbon editing");
-    public IReadOnlyDictionary<string, int> GetObtainableRibbonMaxima(int box, int slot) =>
-        new Dictionary<string, int>();
     public int AwardAllObtainableRibbons(int box, int slot) => 0;
 
     public bool SupportsLegalityAnalysis => false;
@@ -853,7 +866,7 @@ internal sealed class ExpansionEngineSession : ISaveEngineSession
     public void Dispose() => _disposed = true;
 
     private static NotSupportedException NotYet(string what) =>
-        new($"{what} is not available for pokeemerald-expansion saves.");
+        HackRefusal.NotYet($"{what} is not available for pokeemerald-expansion saves.");
 
     private static string NatureName(int nature) => nature switch
     {

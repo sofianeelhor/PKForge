@@ -59,10 +59,10 @@ public sealed class MirrorDataSafetyTests : IDisposable
         return report;
     }
 
-    // ── Finding 5: the Item Bank as one opaque file ─────────────────────────
+    // ── The Item Bank as one opaque file ────────────────────────────────────
 
-    /// <summary>infraprobe C: A banked 10 Rare Candies, B 5 Potions, both offline. B's sync made A's bank
-    /// a conflict copy nothing read, and A's next sync replaced its bank with B's: the candies were gone.</summary>
+    /// <summary>A banked 10 Rare Candies, B 5 Potions, both offline: after both sync, neither bank has
+    /// replaced the other.</summary>
     [Fact]
     public async Task Items_banked_offline_on_two_devices_all_survive_and_a_withdrawal_stays_withdrawn()
     {
@@ -101,8 +101,7 @@ public sealed class MirrorDataSafetyTests : IDisposable
         }
     }
 
-    /// <summary>A pull wrote the whole folder copy over the bank, outside the store's lock: a deposit
-    /// made while the sync ran was overwritten.</summary>
+    /// <summary>A pull merges under the store's lock: a deposit made while the sync runs is kept.</summary>
     [Fact]
     public async Task A_deposit_made_while_the_bank_is_pulled_is_kept()
     {
@@ -134,7 +133,7 @@ public sealed class MirrorDataSafetyTests : IDisposable
         }
     }
 
-    // ── Finding 11: a valid-JSON Item Bank without its lists ────────────────
+    // ── A valid-JSON Item Bank without its lists ────────────────────────────
 
     [Fact]
     public async Task An_item_bank_file_without_its_lists_never_reaches_the_bank_as_nulls()
@@ -142,7 +141,7 @@ public sealed class MirrorDataSafetyTests : IDisposable
         var store = new ItemBankStore(Path.Combine(_root, "item-bank"));
         Directory.CreateDirectory(store.Root);
 
-        // Was an ArgumentNullException no caller catches: the Item Bank page crashed on every open.
+        // Valid JSON, but its lists would be read as null.
         File.WriteAllText(store.FilePath, """{"Version":1}""");
         Assert.Throws<InvalidDataException>(store.Read);
         Assert.Throws<InvalidDataException>(() => store.Update(bank => bank));
@@ -170,10 +169,10 @@ public sealed class MirrorDataSafetyTests : IDisposable
         Assert.Equal(1, a.Items.Read().CountOf(MasterBall));
     }
 
-    // ── Finding 6: post-sync stamps paired with pre-sync hashes ─────────────
+    // ── Post-sync stamps paired with pre-sync hashes ────────────────────────
 
-    /// <summary>infraprobe A: a folder edit made while the sync wrote another file got the new stamp with
-    /// the old hash, so it was never read again, and later overwritten.</summary>
+    /// <summary>A folder edit made while the sync writes another file must not get the new stamp with
+    /// the old hash: it would never be read again, and later be overwritten.</summary>
     [Fact]
     public async Task A_folder_edit_made_during_a_sync_is_brought_in_by_the_next_one()
     {
@@ -193,8 +192,8 @@ public sealed class MirrorDataSafetyTests : IDisposable
         Assert.Equal([9, 9], File.ReadAllBytes(Path.Combine(a.Album, "1.jpg")));
     }
 
-    /// <summary>For Bank/ it was worse: releasing the Pokémon then deleted the folder's edited file
-    /// outright. Now a file is read again right before it is deleted, and an edit brings it back.</summary>
+    /// <summary>A file of Bank/ is read again right before it is deleted: an edit made there brings the
+    /// released Pokémon back.</summary>
     [Fact]
     public async Task A_release_never_deletes_a_bank_file_edited_in_the_folder()
     {
@@ -217,7 +216,7 @@ public sealed class MirrorDataSafetyTests : IDisposable
         Assert.Equal(Mon(25, 9), a.Bank.GetData(back.Id));
     }
 
-    // ── Finding 18: a pulled Bank edit ──────────────────────────────────────
+    // ── A pulled Bank edit ──────────────────────────────────────────────────
 
     [Fact]
     public async Task A_pulled_bank_edit_keeps_the_old_pokemon_and_respects_box_locks()
@@ -240,6 +239,46 @@ public sealed class MirrorDataSafetyTests : IDisposable
         Assert.Single(report.LeftAlone);
         Assert.Equal(Mon(25, 1), a.Bank.GetData(mon.Id)); // a locked box is not edited from the folder
         Assert.Equal(Mon(25, 2), folder.Files[file].Bytes); // and the edit waits there
+
+        await Sync(a, folder);
+        a.Bank.SetBoxLocked(0, false);
+        await Sync(a, folder);
+        Assert.Equal(Mon(25, 2), a.Bank.GetData(mon.Id)); // until the box is unlocked
+    }
+
+    [Fact]
+    public async Task An_edit_left_in_the_folder_is_never_written_over_by_a_later_one_here()
+    {
+        var folder = new MemoryFolder();
+        var a = NewDevice("a");
+        var mon = a.Bank.AddMany([new BankDeposit(Mon(25), Describe(Mon(25), "x", "PK7")!, 0, 0)]).Single();
+        await Sync(a, folder);
+        a.Bank.SetBoxLocked(0, true);
+        folder.Put("Bank/01 - Box 1/001 - Mon25.pk7", Mon(25, 2));
+        await Sync(a, folder);
+
+        a.Bank.SetBoxLocked(0, false);
+        a.Bank.Replace(mon.Id, Mon(25, 3), Describe(Mon(25, 3), "x", "PK7")!);
+        await Sync(a, folder);
+
+        Assert.Contains(folder.Files, f => f.Value.Bytes.SequenceEqual(Mon(25, 2)));
+        Assert.Contains(folder.Files, f => f.Value.Bytes.SequenceEqual(Mon(25, 3)));
+    }
+
+    [Fact]
+    public async Task A_damaged_restore_point_does_not_stop_the_others()
+    {
+        var backups = new FileBackupService(Path.Combine(_root, "backups"));
+        var damaged = await backups.CreatePinnedAsync(new SaveSnapshot("SAV7", 7, new byte[] { 1 }, [], "Moon"), "first", "doc");
+        await Task.Delay(5); // ids are timestamps
+        await backups.CreatePinnedAsync(new SaveSnapshot("SAV7", 7, new byte[] { 2 }, [], "Moon"), "second", "doc");
+        File.WriteAllBytes(Path.Combine(_root, "backups", damaged.BackupId + ".bin"), [9]);
+        var folder = new MemoryFolder();
+
+        var (report, _) = await FolderMirrorSync.SyncAsync(folder, "tree", [new PinnedSavesMirrorSource(backups)], null, Now);
+
+        Assert.Equal((1, 1), (report.Pushed, report.LeftAlone.Count));
+        Assert.Equal([2], Assert.Single(folder.Files, f => f.Key.StartsWith("Saves/", StringComparison.Ordinal)).Value.Bytes);
     }
 
     [Fact]
@@ -256,10 +295,10 @@ public sealed class MirrorDataSafetyTests : IDisposable
         Assert.Equal("A", bank.GetAll().Single().Info.Nickname);
     }
 
-    // ── Finding 8: ids and paths read from data ─────────────────────────────
+    // ── Ids and paths read from data ────────────────────────────────────────
 
-    /// <summary>infraprobe E: a history record with the id "../bank/index" overwrote the Bank index,
-    /// which then read as an empty Bank.</summary>
+    /// <summary>A history record with the id "../bank/index" must not overwrite the Bank index, which would
+    /// then read as an empty Bank.</summary>
     [Fact]
     public void A_crafted_history_id_never_becomes_a_path()
     {
@@ -320,14 +359,14 @@ public sealed class MirrorDataSafetyTests : IDisposable
         Assert.Equal(0, store.Prune(Now)); // the crafted note is never followed to "../bank/index"
     }
 
-    // ── Finding 9: a History conflict copy hid the real record ──────────────
+    // ── A History conflict copy beside the real record ──────────────────────
 
     private static PokemonHistoryRecord Trip(PokemonHistoryRecord? record, string format, string game, DateTimeOffset at, byte seed) =>
         (record ?? PokemonHistoryRecord.Start(["soul:a"], 286)).WithTrip(["soul:a"], 286,
             HistoryCopy.Of(format, game, at, [seed, 1]), HistoryCopy.Of("PK3", "Emerald", at, [seed, 2]), restored: false);
 
-    /// <summary>infraprobe B: "id (conflict …).json" sorts before "id.json", so it was found first, and the
-    /// next trip saved it over the real record, which lost its PK8 departure copy.</summary>
+    /// <summary>"id (conflict …).json" sorts before "id.json": found first, the next trip would save it over
+    /// the real record, which would lose its PK8 departure copy.</summary>
     [Fact]
     public void A_history_conflict_copy_never_hides_the_real_record()
     {
@@ -402,6 +441,20 @@ public sealed class MirrorDataSafetyTests : IDisposable
         var identities = Path.Combine(_root, "save-identities.json");
         File.WriteAllText(identities, "[null]");
         Assert.Null(new JsonSaveIdentityStore(identities).Get("x"));
+    }
+
+    [Fact]
+    public void A_damaged_store_is_kept_aside_before_it_is_written_over()
+    {
+        Directory.CreateDirectory(_root);
+        var identities = Path.Combine(_root, "save-identities.json");
+        File.WriteAllText(identities, "[{");
+        new JsonSaveIdentityStore(identities).Set(new SaveIdentity("doc:a", DisplayName: "Mine"));
+        Assert.Equal("[{", File.ReadAllText(identities + ".damaged"));
+
+        File.WriteAllText(Path.Combine(_root, "box-names.json"), "{\"0\":");
+        new BankBoxNames(_root).SetMany([(1, "Shinies")]);
+        Assert.Equal("{\"0\":", File.ReadAllText(Path.Combine(_root, "box-names.json.damaged")));
     }
 
     [Fact]

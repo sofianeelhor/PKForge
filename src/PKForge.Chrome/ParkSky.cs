@@ -11,11 +11,6 @@ public static class ParkSky
     private static readonly SKRect CabinWindow = new(296, 50, 309, 59);
     private const float CabinBase = 67;
 
-    /// <summary>The day's light as a color multiplied into everything drawn (null at midday).
-    /// Applied per sprite, so a lit window can still sit between the cabin and a Pokémon in front of it.</summary>
-    public static SKColorFilter? Light(ParkDayPhase phase, DateTime local, ParkWeather weather = ParkWeather.Sunny) =>
-        LightColor(phase, local, weather) is var color && color == SKColors.White ? null : SKColorFilter.CreateBlendMode(color, SKBlendMode.Modulate);
-
     /// <summary>The colour the day's light multiplies everything by (white: none). The evening
     /// darkens in six steps, so the map's lit art is redrawn only now and then.</summary>
     public static SKColor LightColor(ParkDayPhase phase, DateTime local, ParkWeather weather = ParkWeather.Sunny)

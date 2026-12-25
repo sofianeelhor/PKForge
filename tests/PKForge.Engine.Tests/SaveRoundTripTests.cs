@@ -7,7 +7,7 @@ namespace PKForge.Engine.Tests;
 /// <summary>
 /// The single most important safety guard (§12.1): opening then serializing an
 /// untouched save must produce byte-identical output. Corpus comes from the
-/// pristine pinned PKHeX submodule's own test data.
+/// pinned PKHeX fork's own test data.
 /// </summary>
 public sealed class SaveRoundTripTests
 {

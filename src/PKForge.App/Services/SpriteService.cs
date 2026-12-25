@@ -12,7 +12,7 @@ public interface ISpriteService
     /// </summary>
     SKBitmap? GetSprite(SpriteLook look);
 
-    /// <summary>Warms the cache for a look and invokes <paramref name="onLoaded"/> when ready.</summary>
+    /// <summary>Warms the cache for a look and invokes <paramref name="onLoaded"/> when ready; never for a look already known to have no picture.</summary>
     void Warm(SpriteLook look, Action onLoaded);
 
     /// <summary>Plain species / form / shiny look - for surfaces that genuinely know no more (dex grids).</summary>
@@ -28,35 +28,8 @@ public interface ISpriteService
     void WarmBall(int ball, Action onLoaded);
 
     /// <summary>
-    /// Modern HOME-style render (512px, downloaded once and cached forever);
-    /// null while loading / offline with no cache - callers fall back to the pixel sprite.
-    /// </summary>
-    /// Null too when HOME has no art for this exact form (see <see cref="SpriteCatalog.Home"/>).
-    SKBitmap? GetHome(SpriteLook look);
-
-    /// <summary>Warms the HOME render cache and invokes <paramref name="onLoaded"/> when ready.</summary>
-    void WarmHome(SpriteLook look, Action onLoaded);
-
-    /// <summary>
-    /// True when no HOME render will come for this look (no art for the form, or the last load
-    /// failed): callers show the pixel sprite. While false and <see cref="GetHome"/> is still
-    /// null the render is on its way, and drawing a stand-in would only flash.
-    /// </summary>
-    bool HomeUnavailable(SpriteLook look);
-
-    /// <summary>
-    /// Animated Showdown sprite lookup with three-state semantics: returns false while the
-    /// answer is unknown (still loading - draw NOTHING, no fallback flash); true with a sprite
-    /// when available; true with null when this exact form has no animation (fall back now).
-    /// </summary>
-    bool TryGetShowdown(SpriteLook look, out AnimatedSprite? sprite);
-
-    /// <summary>Warms the animated-sprite cache and invokes <paramref name="onLoaded"/> when ready.</summary>
-    void WarmShowdown(SpriteLook look, Action onLoaded);
-
-    /// <summary>
-    /// BDSP-style box icon (the optional add-on) with three-state semantics, like
-    /// <see cref="TryGetShowdown"/>: false while it loads (draw nothing, no pixel flash);
+    /// BDSP-style box icon (the optional add-on) in three states:
+    /// false while it loads (draw nothing, no pixel flash);
     /// true with the icon; true with null when the add-on has none (draw the pixel sprite).
     /// </summary>
     bool TryGetBdspIcon(SpriteLook look, Action onLoaded, out SKBitmap? icon);
@@ -67,6 +40,18 @@ public interface ISpriteService
     /// sprite; true with null when Showdown has none for this look (draw PKHeX's art).
     /// </summary>
     bool TryGetShowdownFront(SpriteLook look, Action onLoaded, out SKBitmap? sprite);
+
+    /// <summary>
+    /// The look as <paramref name="game"/> drew it (PokeAPI's version sprites, downloaded once and
+    /// kept on the device), trimmed to its opaque pixels. Three states as <see cref="TryGetBdspIcon"/>:
+    /// false while it loads; true with the sprite; true with null when that game has none for this
+    /// look, or it could not be fetched (offline: asked again a minute later).
+    /// </summary>
+    bool TryGetVersionSprite(VersionSprites.Game game, SpriteLook look, Action onLoaded, out SKBitmap? sprite)
+    {
+        sprite = null;
+        return true;
+    }
 
     /// <summary>
     /// The PKHeX shiny sprite for a shiny look, trimmed to its visible pixels, only when real
@@ -85,41 +70,32 @@ public interface ISpriteService
 
     /// <summary>Forgets which looks had no add-on icon, after an add-on was downloaded.</summary>
     void ForgetAddOnLookups();
-
-    /// <summary>
-    /// Downloads one sprite pack file straight to its disk cache without decoding it, so bulk
-    /// downloads hold no bitmaps. False when the download failed.
-    /// </summary>
-    Task<bool> DownloadPackFileAsync(SpritePack.Entry entry, CancellationToken cancellationToken);
-}
-
-/// <summary>Decoded animation: frames plus per-frame durations in milliseconds.</summary>
-public sealed record AnimatedSprite(IReadOnlyList<SKBitmap> Frames, IReadOnlyList<int> DurationsMs)
-{
-    public int TotalDurationMs { get; } = Math.Max(1, DurationsMs.Sum());
-
-    /// <summary>Frame for a given absolute time, looping.</summary>
-    public SKBitmap FrameAt(long elapsedMs)
-    {
-        var t = (int)(elapsedMs % TotalDurationMs);
-        for (var i = 0; i < Frames.Count; i++)
-        {
-            t -= DurationsMs[i];
-            if (t < 0) return Frames[i];
-        }
-        return Frames[^1];
-    }
 }
 
 public sealed class SpriteService : ISpriteService
 {
     private const int MaxCacheEntries = 1024;
-    // Animations keep every frame decoded, so far fewer of them fit in memory.
-    private const int MaxAnimatedEntries = 160;
     private readonly Dictionary<string, SKBitmap?> _cache = new(StringComparer.Ordinal);
     private readonly HashSet<string> _loading = new(StringComparer.Ordinal);
+    // A page and a window over it may wait for the same picture: each is told.
+    private readonly Dictionary<string, List<Action>> _waiting = new(StringComparer.Ordinal);
+
+    /// <summary>Under the gate: whoever asks is told once the picture is there. True for the first one, who loads it.</summary>
+    private bool Asks(string key, Action onLoaded)
+    {
+        if (!_waiting.TryGetValue(key, out var waiting)) _waiting[key] = waiting = [];
+        if (waiting.Count < 64 && !waiting.Contains(onLoaded)) waiting.Add(onLoaded);
+        return _loading.Add(key);
+    }
+
+    private void Tell(string key)
+    {
+        List<Action>? waiting;
+        lock (_gate)
+            if (!_waiting.Remove(key, out waiting)) return;
+        foreach (var told in waiting) told();
+    }
     private readonly Queue<string> _eviction = new();
-    private readonly Queue<string> _animatedEviction = new();
     private readonly Lock _gate = new();
 
     // Bounded concurrency: a burst of warm() calls (opening a full box, filling a
@@ -149,11 +125,18 @@ public sealed class SpriteService : ISpriteService
     public void WarmBall(int ball, Action onLoaded)
     {
         var key = $"ball-{ball}";
+        var ready = false;
         lock (_gate)
         {
-            if (_cache.ContainsKey(key)) { onLoaded(); return; }
-            if (!_loading.Add(key)) return;
+            if (_cache.TryGetValue(key, out var known))
+            {
+                // There is no such picture: asking for another paint would never end.
+                if (known is null) return;
+                ready = true;
+            }
+            else if (!Asks(key, onLoaded)) return;
         }
+        if (ready) { onLoaded(); return; }
 
         Task.Run(async () =>
         {
@@ -170,181 +153,32 @@ public sealed class SpriteService : ISpriteService
             lock (_gate)
             {
                 _loading.Remove(key);
+                bitmap?.SetImmutable();
                 _cache[key] = bitmap;
                 _eviction.Enqueue(key);
+                TrimCache();
             }
-            onLoaded();
+            Tell(key);
         });
     }
 
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(15) };
 
-    private readonly Dictionary<string, DateTime> _homeRetryAfter = new(StringComparer.Ordinal);
-
-    public SKBitmap? GetHome(SpriteLook look)
-    {
-        var remote = SpriteCatalog.Home(look);
-        if (remote is null) return null;
-        lock (_gate)
-            return _cache.GetValueOrDefault("home-" + remote.CacheName);
-    }
-
-    public bool HomeUnavailable(SpriteLook look)
-    {
-        if (SpriteCatalog.Home(look) is not { } remote) return true;
-        var key = "home-" + remote.CacheName;
-        lock (_gate)
-            return _homeRetryAfter.TryGetValue(key, out var after) && DateTime.UtcNow < after
-                   || _cache.TryGetValue(key, out var bitmap) && bitmap is null;
-    }
-
-    public void WarmHome(SpriteLook look, Action onLoaded)
-    {
-        // No HOME art for this exact form: nothing will ever load, and calling back would
-        // only make the caller repaint and ask again. It keeps drawing the pixel chain.
-        if (SpriteCatalog.Home(look) is not { } remote) return;
-        var key = "home-" + remote.CacheName;
-        lock (_gate)
-        {
-            if (_cache.ContainsKey(key)) { onLoaded(); return; }
-            // A recent failure (offline) is not retried on every repaint.
-            if (_homeRetryAfter.TryGetValue(key, out var after) && DateTime.UtcNow < after) return;
-            if (!_loading.Add(key)) return;
-        }
-
-        Task.Run(async () =>
-        {
-            SKBitmap? bitmap = null;
-            var diskPath = Path.Combine(FileSystem.AppDataDirectory, "home", remote.CacheName);
-            await NetworkGate.WaitAsync().ConfigureAwait(false);
-            try
-            {
-                await DownloadToDiskAsync(RemoteBase + "home/" + remote.Path, diskPath, CancellationToken.None).ConfigureAwait(false);
-                bitmap = SKBitmap.Decode(diskPath);
-            }
-            catch
-            {
-                // Offline or missing render: leave the loading flag clear so a later
-                // attempt can retry; callers keep using the pixel sprite meanwhile.
-                lock (_gate)
-                {
-                    _loading.Remove(key);
-                    _homeRetryAfter[key] = DateTime.UtcNow.AddMinutes(1);
-                }
-                onLoaded();
-                return;
-            }
-            finally { NetworkGate.Release(); }
-            lock (_gate)
-            {
-                _loading.Remove(key);
-                _cache[key] = bitmap;
-                _eviction.Enqueue(key);
-                TrimCache();
-            }
-            onLoaded();
-        });
-    }
-
-    private const string RemoteBase = "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/other/";
-
-    private readonly Dictionary<string, AnimatedSprite?> _animatedCache = new(StringComparer.Ordinal);
-
-    public bool TryGetShowdown(SpriteLook look, out AnimatedSprite? sprite)
-    {
-        if (SpriteCatalog.Showdown(look) is not { } remote)
-        {
-            sprite = null;
-            return true; // known: this exact form has no animation
-        }
-        lock (_gate)
-            return _animatedCache.TryGetValue("sd-" + remote.CacheName, out sprite);
-    }
-
-    public void WarmShowdown(SpriteLook look, Action onLoaded)
-    {
-        if (SpriteCatalog.Showdown(look) is not { } remote) return; // TryGetShowdown already says "none"
-        var key = "sd-" + remote.CacheName;
-        lock (_gate)
-        {
-            if (_animatedCache.ContainsKey(key)) { onLoaded(); return; }
-            if (!_loading.Add(key)) return;
-        }
-
-        Task.Run(async () =>
-        {
-            AnimatedSprite? sprite = null;
-            var diskPath = Path.Combine(FileSystem.AppDataDirectory, "showdown", remote.CacheName);
-            await NetworkGate.WaitAsync().ConfigureAwait(false);
-            try
-            {
-                await DownloadToDiskAsync(RemoteBase + "showdown/" + remote.Path, diskPath, CancellationToken.None).ConfigureAwait(false);
-                sprite = DecodeGif(diskPath);
-                lock (_gate)
-                {
-                    _loading.Remove(key);
-                    _animatedCache[key] = sprite;
-                    _animatedEviction.Enqueue(key);
-                    while (_animatedCache.Count > MaxAnimatedEntries && _animatedEviction.TryDequeue(out var oldest))
-                    {
-                        if (_animatedCache.Remove(oldest, out var evicted) && evicted is not null)
-                            foreach (var frame in evicted.Frames)
-                                DisposeAfterPaint(frame);
-                    }
-                }
-            }
-            catch
-            {
-                // Cache the miss so callers stop waiting and fall back immediately
-                // (a fresh app launch retries in case it was just a network blip).
-                lock (_gate)
-                {
-                    _loading.Remove(key);
-                    _animatedCache[key] = null;
-                }
-            }
-            finally { NetworkGate.Release(); }
-            onLoaded();
-        });
-    }
-
-    /// <summary>Decodes every GIF frame, compositing against the prior frame as GIF disposal expects.</summary>
-    private static AnimatedSprite? DecodeGif(string path)
-    {
-        using var codec = SKCodec.Create(path);
-        if (codec is null || codec.FrameCount <= 0) return null;
-
-        var info = new SKImageInfo(codec.Info.Width, codec.Info.Height, SKColorType.Bgra8888, SKAlphaType.Premul);
-        var frameInfos = codec.FrameInfo;
-        var frames = new List<SKBitmap>(codec.FrameCount);
-        var durations = new List<int>(codec.FrameCount);
-
-        for (var i = 0; i < codec.FrameCount; i++)
-        {
-            var bitmap = new SKBitmap(info);
-            var options = new SKCodecOptions(i);
-            if (i > 0 && frameInfos[i].RequiredFrame >= 0)
-            {
-                // Start from the required prior frame's pixels, as the GIF spec composites.
-                var required = frames[frameInfos[i].RequiredFrame];
-                required.CopyTo(bitmap);
-                options = new SKCodecOptions(i) { PriorFrame = frameInfos[i].RequiredFrame };
-            }
-            codec.GetPixels(info, bitmap.GetPixels(), options);
-            frames.Add(bitmap);
-            durations.Add(Math.Max(20, frameInfos[i].Duration));
-        }
-        return frames.Count == 0 ? null : new AnimatedSprite(frames, durations);
-    }
-
     public void Warm(SpriteLook look, Action onLoaded)
     {
         var key = look.CacheKey;
+        var ready = false;
         lock (_gate)
         {
-            if (_cache.ContainsKey(key)) { onLoaded(); return; }
-            if (!_loading.Add(key)) return;
+            if (_cache.TryGetValue(key, out var known))
+            {
+                // There is no such picture: asking for another paint would never end.
+                if (known is null) return;
+                ready = true;
+            }
+            else if (!Asks(key, onLoaded)) return;
         }
+        if (ready) { onLoaded(); return; }
 
         Task.Run(async () =>
         {
@@ -358,30 +192,31 @@ public sealed class SpriteService : ISpriteService
             lock (_gate)
             {
                 _loading.Remove(key);
+                // Read-only from here on: whatever draws it shares its pixels instead of keeping a copy.
+                bitmap?.SetImmutable();
                 _cache[key] = bitmap;
                 _eviction.Enqueue(key);
                 TrimCache();
             }
-            onLoaded();
+            Tell(key);
         });
     }
 
-    /// <summary>Drops the oldest bitmaps past the cap. Caller holds <see cref="_gate"/>.</summary>
+    /// <summary>Drops the oldest bitmaps past the cap. Caller holds <see cref="_gate"/>. Not disposed: the park
+    /// paints on its own threads and a Hall portrait may still read one; the finalizer frees it.</summary>
     private void TrimCache()
     {
-        while (_cache.Count > MaxCacheEntries && _eviction.TryDequeue(out var oldest))
-        {
-            if (_cache.Remove(oldest, out var evicted) && evicted is not null)
-                DisposeAfterPaint(evicted);
-        }
+        while (_cache.Count > MaxCacheEntries && _eviction.TryDequeue(out var oldest)) _cache.Remove(oldest);
     }
 
-    /// <summary>
-    /// Views fetch bitmaps afresh on every paint and never keep them, and every paint runs on
-    /// the UI thread: disposing there, between paints, can never pull pixels out from under a
-    /// draw in progress (disposing on this background thread could).
-    /// </summary>
-    private static void DisposeAfterPaint(SKBitmap bitmap) => MainThread.BeginInvokeOnMainThread(bitmap.Dispose);
+    public SpriteService() => ArtMemory.OnTrim(this, () =>
+    {
+        lock (_gate)
+        {
+            _cache.Clear();
+            _eviction.Clear();
+        }
+    });
 
     // Which add-on file a look resolves to (null: none), found once per look: a box repaints
     // every frame while it animates, and probing the disk each time would be wasteful.
@@ -403,6 +238,64 @@ public sealed class SpriteService : ISpriteService
         foreach (var invalidate in repaint) MainThread.BeginInvokeOnMainThread(invalidate);
     }
 
+    private readonly Dictionary<string, DateTime> _versionRetryAfter = new(StringComparer.Ordinal);
+    private const string VersionsBase = "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/versions/";
+
+    public bool TryGetVersionSprite(VersionSprites.Game game, SpriteLook look, Action onLoaded, out SKBitmap? sprite)
+    {
+        sprite = null;
+        var (path, cacheName) = VersionSprites.File(game, look);
+        var key = "ver-" + cacheName;
+        lock (_gate)
+        {
+            if (_cache.TryGetValue(key, out sprite)) return true;
+            if (_versionRetryAfter.TryGetValue(key, out var after) && DateTime.UtcNow < after) return true;
+            if (!Asks(key, onLoaded)) return false;
+        }
+
+        Task.Run(async () =>
+        {
+            SKBitmap? bitmap = null;
+            var known = true;
+            var diskPath = Path.Combine(FileSystem.AppDataDirectory, "versions", cacheName);
+            // A game that never drew this look is remembered on the device, so it is asked once.
+            var none = diskPath + ".none";
+            try
+            {
+                if (!File.Exists(none))
+                {
+                    await NetworkGate.WaitAsync().ConfigureAwait(false);
+                    try { await DownloadToDiskAsync(VersionsBase + path, diskPath, CancellationToken.None).ConfigureAwait(false); }
+                    finally { NetworkGate.Release(); }
+                    using var decoded = SKBitmap.Decode(diskPath);
+                    bitmap = decoded is null ? null : TrimToOpaque(decoded);
+                }
+            }
+            catch (HttpRequestException error) when (error.StatusCode == System.Net.HttpStatusCode.NotFound)
+            {
+                try { Directory.CreateDirectory(Path.GetDirectoryName(none)!); File.WriteAllBytes(none, []); } catch (IOException) { }
+            }
+            catch (Exception error) when (error is HttpRequestException or IOException or TaskCanceledException)
+            {
+                known = false;
+            }
+            lock (_gate)
+            {
+                _loading.Remove(key);
+                if (known)
+                {
+                    bitmap?.SetImmutable();
+                    _cache[key] = bitmap;
+                    _eviction.Enqueue(key);
+                    TrimCache();
+                }
+                else _versionRetryAfter[key] = DateTime.UtcNow.AddMinutes(1);
+            }
+            Tell(key);
+        });
+        return false;
+    }
+
     public bool TryGetShowdownFront(SpriteLook look, Action onLoaded, out SKBitmap? sprite)
     {
         sprite = null;
@@ -411,7 +304,7 @@ public sealed class SpriteService : ISpriteService
         lock (_gate)
         {
             if (_cache.TryGetValue(key, out sprite)) return true;
-            if (!_loading.Add(key)) return false;
+            if (!Asks(key, onLoaded)) return false;
         }
 
         Task.Run(async () =>
@@ -429,11 +322,12 @@ public sealed class SpriteService : ISpriteService
             lock (_gate)
             {
                 _loading.Remove(key);
+                bitmap?.SetImmutable();
                 _cache[key] = bitmap; // a missing file caches null: PKHeX's art from then on
                 _eviction.Enqueue(key);
                 TrimCache();
             }
-            onLoaded();
+            Tell(key);
         });
         return false;
     }
@@ -459,7 +353,7 @@ public sealed class SpriteService : ISpriteService
         lock (_gate)
         {
             if (_cache.TryGetValue(key, out sprite)) return true;
-            if (!_loading.Add(key)) return false;
+            if (!Asks(key, onLoaded)) return false;
         }
 
         Task.Run(async () =>
@@ -469,12 +363,15 @@ public sealed class SpriteService : ISpriteService
             try
             {
                 // Only candidates that keep the shiny colours; the first bundled one wins.
-                foreach (var candidate in SpriteCatalog.BundledCandidates(look)
-                    .Where(c => c.Fidelity is SpriteFidelity.Exact or SpriteFidelity.GenderMissing))
+                // PKHeX's pixel art stops before the newest ones: Showdown's shiny front covers most of those.
+                var paths = SpriteCatalog.BundledCandidates(look)
+                    .Where(c => c.Fidelity is SpriteFidelity.Exact or SpriteFidelity.GenderMissing).Select(c => c.Path);
+                if (ShowdownCatalog.FrontPath(look) is { } front) paths = paths.Append(front);
+                foreach (var path in paths)
                 {
                     try
                     {
-                        await using var stream = await FileSystem.OpenAppPackageFileAsync(candidate.Path).ConfigureAwait(false);
+                        await using var stream = await FileSystem.OpenAppPackageFileAsync(path).ConfigureAwait(false);
                         using var decoded = SKBitmap.Decode(stream);
                         // Faint edge pixels (alpha 16 and under) would skew the fit to the icon.
                         if (decoded is not null) bitmap = TrimToOpaque(decoded, 16);
@@ -488,11 +385,12 @@ public sealed class SpriteService : ISpriteService
             lock (_gate)
             {
                 _loading.Remove(key);
+                bitmap?.SetImmutable();
                 _cache[key] = bitmap;
                 _eviction.Enqueue(key);
                 TrimCache();
             }
-            onLoaded();
+            Tell(key);
         });
         return false;
     }
@@ -563,7 +461,7 @@ public sealed class SpriteService : ISpriteService
             }
             var key = "bdsp-" + path;
             if (_cache.TryGetValue(key, out icon)) return true;
-            if (!_loading.Add(key)) return false;
+            if (!Asks(key, onLoaded)) return false;
         }
 
         var file = path;
@@ -577,31 +475,14 @@ public sealed class SpriteService : ISpriteService
             lock (_gate)
             {
                 _loading.Remove("bdsp-" + file);
+                bitmap?.SetImmutable();
                 _cache["bdsp-" + file] = bitmap; // an unreadable file caches null: pixel sprite from then on
                 _eviction.Enqueue("bdsp-" + file);
                 TrimCache();
             }
-            onLoaded();
+            Tell("bdsp-" + file);
         });
         return false;
-    }
-
-    public async Task<bool> DownloadPackFileAsync(SpritePack.Entry entry, CancellationToken cancellationToken)
-    {
-        var diskPath = Path.Combine(FileSystem.AppDataDirectory, entry.CachePath);
-        var url = entry.Url;
-        // The caller bounds its own concurrency; NetworkGate stays free for on-screen loads.
-        if (File.Exists(diskPath)) return true;
-        try
-        {
-            await DownloadToDiskAsync(url, diskPath, cancellationToken).ConfigureAwait(false);
-            return true;
-        }
-        catch (Exception error) when (error is HttpRequestException or IOException or TaskCanceledException
-                                      && !cancellationToken.IsCancellationRequested)
-        {
-            return false;
-        }
     }
 
     /// <summary>
@@ -662,9 +543,8 @@ public sealed class SpriteService : ISpriteService
     {
         if (source is null) return null;
 
-        // Scan the raw pixel buffer once instead of calling GetPixel per pixel: each
-        // GetPixel is a separate interop hop, so the old loop cost thousands of them
-        // per sprite and stalled bulk loads. Both 8888 layouts keep alpha in byte 3.
+        // Scan the raw pixel buffer once: GetPixel per pixel is a separate interop hop each
+        // time, thousands of them per sprite. Both 8888 layouts keep alpha in byte 3.
         var span = source.GetPixelSpan();
         var bpp = source.BytesPerPixel;
         if (span.IsEmpty || bpp < 4 || source.ColorType is not (SKColorType.Rgba8888 or SKColorType.Bgra8888))

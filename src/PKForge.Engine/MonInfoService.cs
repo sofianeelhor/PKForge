@@ -87,7 +87,7 @@ public sealed class MonInfoService : IMonInfoService
             var machine = Flags(MoveSourceType.AllMachines);
             var tutor = Flags(MoveSourceType.AllTutors);
             var egg = Flags(MoveSourceType.SharedEggMove);
-            var learnset = LearnsetFor(save.Version, pk.Species, pk.Form);
+            var learnset = LearnsetFor(BattleRevolutionTrainers.TaughtBy(save), pk.Species, pk.Form);
             var eggMoves = enc.IsEgg ? GameData.GetLearnSource(enc.Version).GetEggMoves(enc.Species, enc.Form) : [];
             ReadOnlySpan<ushort> relearn = [pk.RelearnMove1, pk.RelearnMove2, pk.RelearnMove3, pk.RelearnMove4];
 
@@ -154,10 +154,10 @@ public sealed class MonInfoService : IMonInfoService
             pk.Species = (ushort)species;
             pk.Form = (byte)Math.Max(0, form);
             pk.CurrentLevel = 100;
-            var source = GameData.GetLearnSource(save.Version);
+            var source = GameData.GetLearnSource(BattleRevolutionTrainers.TaughtBy(save));
             var evo = new EvoCriteria { Species = pk.Species, Form = pk.Form, LevelMax = 100, LevelMin = 1 };
             var flags = new bool[save.MaxMoveID + 1];
-            var learnset = LearnsetFor(save.Version, pk.Species, pk.Form);
+            var learnset = LearnsetFor(BattleRevolutionTrainers.TaughtBy(save), pk.Species, pk.Form);
             void Mark(MoveSourceType type, Func<int, MoveLearn> kind)
             {
                 Array.Clear(flags);
@@ -184,7 +184,7 @@ public sealed class MonInfoService : IMonInfoService
     private static Dictionary<int, MoveLearn> FallbackLearnset(PKM pk, SaveFile save)
     {
         var result = new Dictionary<int, MoveLearn>();
-        var learnset = LearnsetFor(save.Version, pk.Species, pk.Form);
+        var learnset = LearnsetFor(BattleRevolutionTrainers.TaughtBy(save), pk.Species, pk.Form);
         if (learnset is null) return result;
         var moves = learnset.GetAllMoves();
         var levels = learnset.GetAllLevels();
@@ -203,14 +203,7 @@ public sealed class MonInfoService : IMonInfoService
     public MoveChoice? GetMove(ISaveEngineSession session, int move)
     {
         ArgumentNullException.ThrowIfNull(session);
-        if (move <= 0 || session is not SaveEngineSession engine || move > engine.SaveFile.MaxMoveID) return null;
-        var context = engine.SaveFile.Context;
-        var fact = DexFacts.Move(move);
-        var types = MoveInfo.GetTypeTable(context);
-        var pp = MoveInfo.GetPPTable(context);
-        var type = move < types.Length ? types[move] : fact?.Type ?? 0;
-        return new MoveChoice(move, type, TypeFacts.CategoryIn(session.Generation, fact?.Category ?? MoveCategory.Status, type),
-            fact?.Power ?? 0, fact?.Accuracy ?? 0, move < pp.Length ? pp[move] : 0, default, fact?.Effect ?? "");
+        return session is SaveEngineSession engine && move > 0 && move <= engine.SaveFile.MaxMoveID ? MoveFacts.Of(engine.SaveFile, move) : null;
     }
 
     public IReadOnlyList<int> GetMaxPPByUps(ISaveEngineSession session, int box, int slot, int move)
@@ -277,8 +270,9 @@ public sealed class MonInfoService : IMonInfoService
         return [pkhex[0], pkhex[1], pkhex[2], pkhex[4], pkhex[5], pkhex[3]];
     }
 
-    /// <summary>Hidden Power exists from Gen 2 through Gen 7 (and Let's Go); Gen 8+ removed it.</summary>
-    private static bool HasHiddenPower(ISaveEngineSession session) => session.Generation is >= 2 and <= 7;
+    /// <summary>Hidden Power exists from Gen 2 through Gen 7; Let's Go and Gen 8+ don't have it.</summary>
+    private static bool HasHiddenPower(ISaveEngineSession session) =>
+        session.Generation is >= 2 and <= 7 && ContextOf(session) != EntityContext.Gen7b;
 
     private static EntityContext ContextOf(ISaveEngineSession session) =>
         session is SaveEngineSession engine ? engine.SaveFile.Context : session.Generation == 2 ? EntityContext.Gen2 : EntityContext.Gen3;
@@ -312,7 +306,22 @@ public sealed class MonInfoService : IMonInfoService
             now = StatPreviewService.PreviewEntity(stored, baseline with { Level = null })?.Current ?? [];
             atLevel = StatPreviewService.PreviewEntity(stored, baseline with { Level = level })?.Current ?? [];
         }
-        return new LevelInfo(level, expAt, expNext, stored.MetLevel, now, atLevel);
+        return new LevelInfo(level, expAt, expNext, stored.MetLevel, now, atLevel) { ExpNow = stored.EXP };
+    }
+
+    public long? GetExpToNext(ISaveEngineSession session, int box, int slot, int level)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        if (session is not SaveEngineSession engine) return null;
+        PKM stored;
+        try { stored = engine.GetEntity(box, slot); }
+        catch (ArgumentException) { return null; }
+        if (stored.Species == 0) return null;
+
+        level = Math.Clamp(level, 1, 100);
+        if (level == 100) return 0;
+        var growth = engine.SaveFile.Personal.GetFormEntry(stored.Species, stored.Form).EXPGrowth;
+        return (long)Experience.GetEXP((byte)(level + 1), growth) - Experience.GetEXP((byte)level, growth);
     }
 
     public SpeciesCard? GetSpeciesCard(ISaveEngineSession session, int species, int form)

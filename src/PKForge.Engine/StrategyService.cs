@@ -151,6 +151,20 @@ public static class StrategyService
     private static IReadOnlyList<SpeedBenchmark> Benchmarks(SaveEngineSession engine, StrategyFormat format) =>
         SpeedTiers.Benchmarks(format, StrategyData.Default.Usage(format.Key), mon => BaseStatsOf(engine, mon));
 
+    /// <summary>
+    /// Everyone often seen in the game's format at one stat and level, <paramref name="self"/> left out; null where
+    /// the helper stays silent, and in the games without EVs, whose spreads say nothing about them.
+    /// </summary>
+    public static StatField? FieldOf(ISaveEngineSession session, SpeciesForm self, int stat, int level)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        if (GameOf(session) is not { UsesEVs: true } game || session is not SaveEngineSession engine) return null;
+        var pack = StrategyData.Default;
+        if (pack.Format(game.DefaultFormat) is not { } format) return null;
+        var mons = StatTiers.Field(format, pack.Usage(format.Key), mon => BaseStatsOf(engine, mon), stat, level);
+        return mons.Count == 0 ? null : new StatField(format.Label, [.. mons.Where(mon => mon.Mon.Species != self.Species)]);
+    }
+
     // ── Speed screen ──────────────────────────────────────────────────────────
 
     public static SpeedReport? Speed(ISaveEngineSession session, int box, int slot, string? formatKey = null)

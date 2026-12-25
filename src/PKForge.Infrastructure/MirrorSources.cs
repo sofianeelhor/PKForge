@@ -77,7 +77,7 @@ public sealed class RecentlyRemovedStore(string directory)
         else if (item.LocalPath is { } path)
         {
             System.IO.Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            File.WriteAllBytes(File.Exists(path) ? UniqueBeside(path) : path, bytes);
+            AtomicFile.Write(File.Exists(path) ? UniqueBeside(path) : path, bytes);
         }
         Forget(item);
     }
@@ -119,21 +119,59 @@ public sealed class BankMirrorSource(
 
     public ValueTask<IReadOnlyList<LocalMirrorFile>> SnapshotAsync(IReadOnlyDictionary<string, MirrorRecord> records, CancellationToken cancellationToken)
     {
+        // An empty list that is not the Bank's would delete every file in the folder.
+        if (bank.IndexUnreadable) throw new MirrorNotReadyException("The Bank here couldn't be read, so the folder was left alone.");
         var files = new List<LocalMirrorFile>();
         var byPath = new Dictionary<string, Guid>(MirrorPlan.PathComparer);
+        var unread = new List<string>();
         foreach (var entry in bank.GetAll().OrderBy(e => e.Box).ThenBy(e => e.Slot))
         {
-            var data = bank.GetData(entry.Id);
             var path = PathOf(entry);
+            try
+            {
+                files.Add(new LocalMirrorFile(path, bank.DataHash(entry.Id), () => bank.GetData(entry.Id)));
+            }
+            catch (InvalidOperationException) { continue; } // released since the list was taken
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { unread.Add(path); }
             byPath[path] = entry.Id;
-            files.Add(new LocalMirrorFile(path, MirrorPlan.Hash(data), () => data));
+        }
+        // A Pokémon whose file here can't be read stands in the plan as it was last agreed on, so its
+        // copy in the folder, maybe the last good one, is not taken for a release and deleted.
+        var held = files.Select(file => file.Hash).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (var path in unread)
+        {
+            if (records.TryGetValue(path, out var agreed)) files.Add(Unread(path, agreed));
+            else // its box was moved or renamed since: every file that may be its old one, and that no other entry holds, stays
+                foreach (var (old, record) in records.Where(pair => pair.Key.StartsWith(Root, StringComparison.OrdinalIgnoreCase)
+                    && !byPath.ContainsKey(pair.Key) && !held.Contains(pair.Value.Hash) && MirrorPlan.PathComparer.Equals(NameOf(pair.Key), NameOf(path))))
+                    if (!files.Exists(file => MirrorPlan.PathComparer.Equals(file.Path, old))) files.Add(Unread(old, record));
         }
         _byPath = byPath;
         return ValueTask.FromResult<IReadOnlyList<LocalMirrorFile>>(files);
     }
 
+    private static LocalMirrorFile Unread(string path, MirrorRecord agreed) =>
+        new(path, agreed.Hash, () => throw new IOException("This Bank file can't be read."));
+
+    /// <summary>"Pikachu.pk7" of "Bank/01 - Box 1/025 - Pikachu.pk7".</summary>
+    private static string NameOf(string path)
+    {
+        var name = path[(path.LastIndexOf('/') + 1)..];
+        return name.IndexOf(" - ", StringComparison.Ordinal) is var dash and >= 0 ? name[(dash + 3)..] : name;
+    }
+
+    public bool MayHaveForgotten => bank.LoadedFromBackup;
+
+    /// <summary>What a backup index had missed is back from the folder.</summary>
+    public void Settled(IReadOnlyDictionary<string, MirrorRecord> records)
+    {
+        try { bank.SettleBackup(); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException) { /* looked for again by the next sync */ }
+    }
+
     public ValueTask<MirrorApplied> ApplyAsync(IReadOnlyList<IncomingFile> pulled, IReadOnlyList<string> deleted, CancellationToken cancellationToken)
     {
+        const string unusable = "PKForge couldn't read or save this Pokémon here";
         var now = (clock ?? (() => DateTimeOffset.UtcNow))();
         var leftAlone = new List<(string, string)>();
         var entries = bank.GetAll().ToDictionary(e => e.Id);
@@ -141,8 +179,11 @@ public sealed class BankMirrorSource(
         // Files gone from the folder, by content, so a file moved there moves its Pokémon.
         var going = new List<(string Path, Guid Id, string Hash)>();
         foreach (var path in deleted)
-            if (_byPath.TryGetValue(path, out var id) && entries.ContainsKey(id))
-                going.Add((path, id, MirrorPlan.Hash(bank.GetData(id))));
+        {
+            if (!_byPath.TryGetValue(path, out var id) || !entries.ContainsKey(id)) continue;
+            try { going.Add((path, id, MirrorPlan.Hash(bank.GetData(id)))); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { leftAlone.Add((path, unusable)); }
+        }
 
         var namedBoxes = new List<(int, string?)>();
         foreach (var file in pulled)
@@ -182,6 +223,10 @@ public sealed class BankMirrorSource(
             {
                 leftAlone.Add((file.Path, refused.Message)); // a locked box, a read-only bank
             }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                leftAlone.Add((file.Path, unusable));
+            }
         }
 
         var holding = 0;
@@ -199,6 +244,10 @@ public sealed class BankMirrorSource(
             catch (InvalidOperationException refused)
             {
                 leftAlone.Add((path, refused.Message));
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                leftAlone.Add((path, unusable));
             }
         }
 
@@ -456,7 +505,7 @@ public sealed class ItemBankMirrorSource(ItemBankStore store, string commonPath,
             }
             catch (Exception error) when (error is InvalidDataException or JsonException or IOException)
             {
-                leftAlone.Add((file.Path, $"the Item Bank here could not be read ({error.Message})"));
+                leftAlone.Add((file.Path, "the Item Bank here could not be read"));
             }
         }
         var holding = 0;

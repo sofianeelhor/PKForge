@@ -62,7 +62,7 @@ public sealed class EncounterLookupTests
     [Fact]
     public void DiamondAndPearlAreMirroredForWildEncounters()
     {
-        // Regression guard for the version-group fix: a Diamond/Pearl blank save reports
+        // A Diamond/Pearl blank save reports
         // the lumped DP version, and the encounter generator rejects it, so both games
         // are described through their concrete ids. The wild/egg half of the answer must
         // match across the pair (the remaining difference is PKHeX's per-version Gen 4

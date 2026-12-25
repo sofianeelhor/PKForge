@@ -34,14 +34,12 @@ internal sealed class EliteReduxData
     private readonly Lock _gate = new();
 
     public int MaxSpecies { get; }
-    public int MaxMove { get; }
     public int MaxItem { get; }
 
     private EliteReduxData(Pack pack)
     {
         _species = pack.Species.ToDictionary(entry => entry.Id);
         MaxSpecies = pack.MaxSpecies;
-        MaxMove = pack.MaxMove;
         MaxItem = pack.MaxItem;
         foreach (var entry in pack.Species.OrderBy(entry => entry.Id))
             if (entry.Nat > 0 && entry.Form.Length == 0 && !entry.Hidden)

@@ -156,7 +156,7 @@ public sealed class CollectionAuditTests
     public void ReadOnlyRibbonTotalsGetNoAlbumTile()
     {
         // Gen 3's memory count is the sum of its contest ribbons: a tile would offer an edit
-        // the format cannot store (the 3.2.0 crash).
+        // the format cannot store.
         var ribbons = new List<RibbonEntry>
         {
             new("RibbonCountG3Cool", "Cool", 2, 4, false),
@@ -166,5 +166,23 @@ public sealed class CollectionAuditTests
         var album = RibbonAlbum.Build(ribbons, new Dictionary<string, int> { ["RibbonCountG3Cool"] = 4, ["RibbonCountMemoryContest"] = 20 });
 
         Assert.Equal("RibbonCountG3Cool", Assert.Single(album).Id);
+    }
+
+    [Theory]
+    [InlineData(0, 1, 1, false, false, true)] // not given yet, and it can have it
+    [InlineData(0, 1, 0, false, false, false)] // it can never have it
+    [InlineData(1, 1, 1, false, false, true)]
+    [InlineData(1, 1, 0, false, false, false)] // it wears one it can't have
+    [InlineData(2, 4, 4, false, false, true)]
+    [InlineData(4, 4, 2, false, false, false)] // more of it than it can have
+    [InlineData(0, 1, 0, true, false, null)] // a mark it was not met with
+    [InlineData(1, 1, 0, true, false, false)]
+    [InlineData(2, 40, 20, false, true, null)] // counted from the others
+    public void ARibbonIsJudgedAgainstTheMostItCanHave(int value, int max, int legal, bool mark, bool counted, bool? expected)
+    {
+        var ribbon = new RibbonEntry("Ribbon", "Ribbon", value, max, mark, counted);
+
+        Assert.Equal(expected, RibbonAlbum.Legal(ribbon, new Dictionary<string, int> { ["Ribbon"] = legal }));
+        Assert.Null(RibbonAlbum.Legal(ribbon, null));
     }
 }

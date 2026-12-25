@@ -17,23 +17,26 @@ internal sealed partial class BoundlessBlack2EngineSession
     private const int Everstone = 229;
     private const int Karrablast = 588;
     private const int ShedinjaWay = 15;
-    private const string NeedHax = "PKForge can't confirm this condition. Evolve it in-game, or turn on HaX mode.";
 
     internal EvolutionPlan PlanEvolution(int box, int slot, bool hax)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         var detail = ReadEntity(box, slot);
         if (TryMon(box, slot) is not { LooksValid: true } mon)
-            return new EvolutionPlan(0, 0, string.Empty, string.Empty, false, 0, 5, [], [], "This slot is empty.");
+            return new EvolutionPlan(0, 0, string.Empty, string.Empty, false, 0, 5, [], [], "This slot is empty.") { Bar = EvolutionBar.Empty };
         var moves = mon.Moves.Where(move => move != 0).Select(_tables.MoveName).ToList();
         if (mon.IsEgg)
             return new EvolutionPlan(detail.Species, detail.Form, detail.SpeciesName, detail.Nickname, mon.IsShiny, detail.Level, 5,
-                moves, [], "Eggs have to hatch before they can evolve.");
+                moves, [], "Eggs have to hatch before they can evolve.") { Bar = EvolutionBar.Egg };
         // Shedinja comes with Ninjask, as in the games: it is not a way of its own.
         var options = _tables.Evolutions(mon.Species, mon.Form).Select((way, id) => (way, id)).Where(entry => entry.way.Method != ShedinjaWay)
             .Select(entry => Describe(mon, entry.way, entry.id, hax)).ToList();
         return new EvolutionPlan(detail.Species, detail.Form, detail.SpeciesName, detail.Nickname, mon.IsShiny, detail.Level, 5,
-            moves, options, options.Count == 0 ? $"{detail.SpeciesName} does not evolve in {GameName}." : null);
+            moves, options, options.Count == 0 ? $"{detail.SpeciesName} does not evolve in {GameName}." : null, detail.Traits)
+        {
+            Types = _tables.Types(mon.Species, mon.Form), Nicknamed = mon.IsNicknamed, Ability = AbilityOf(mon),
+            Bar = options.Count == 0 ? EvolutionBar.NoEvolution : EvolutionBar.None,
+        };
     }
 
     internal GenerationOutcome Evolve(int box, int slot, EvolutionRequest request)
@@ -49,26 +52,28 @@ internal sealed partial class BoundlessBlack2EngineSession
         var way = ways[request.OptionId];
         var mon = Copy(original);
         var option = Describe(mon, way, request.OptionId, request.Hax);
-        var bagFree = false;
-        if (!option.Available && request.MeetCondition && Meet(mon, way) is { } met)
+        Met? met = null;
+        if (!option.Available && request.MeetCondition && (met = Meet(mon, way)) is not null)
         {
-            (mon, bagFree) = (met.Prepared, met.BagFree);
-            option = Describe(mon, way, request.OptionId, request.Hax, bagFree);
+            mon = met.Prepared;
+            option = Describe(mon, way, request.OptionId, request.Hax, met);
         }
         if (!option.Available)
             return new GenerationOutcome(false, option.BlockedReason ?? "That evolution is not possible right now.");
 
         var before = original.IsNicknamed ? original.Nickname : _tables.SpeciesName(original.Species);
         Become(mon, way);
-        LearnMoves(mon, option, request);
-        if (way.Method is 8 or 17 or 18 or 41 or 44 && !bagFree)
-            UseFromBag(way.Parameter);
+        var left = LearnMoves(mon, option, request, met?.Taught ?? 0);
+        if (IsItemUsed(way) && met is not { BagFree: true }) UseFromBag(way.Parameter);
+        // What it was holding before PKForge gave it another, or took it off, goes back into its hand.
+        if (met is { ItemBack: > 0 } && mon.HeldItem == 0) mon.HeldItem = met.ItemBack;
         RefreshPartyTail(mon);
         Store(box, slot, mon);
         Register(mon, caught: true);
         var name = _tables.SpeciesName(mon.Species);
         return new GenerationOutcome(true, $"{before} evolved into {name}!"
             + (option.ConsumedItem is { } used ? $" {used} was used up." : string.Empty)
+            + (left.Count > 0 && met is not null ? $" There was no room for {string.Join(" and ", left.Select(_tables.MoveName))} beside {_tables.MoveName(met.Taught)}." : string.Empty)
             + (mon.IsNicknamed ? $" It is still called {mon.Nickname}." : string.Empty));
     }
 
@@ -78,7 +83,7 @@ internal sealed partial class BoundlessBlack2EngineSession
     /// <summary>The new species and form, the item the evolution takes, the name when it had none of its own.</summary>
     private void Become(BoundlessBlack2Mon mon, Evolution way)
     {
-        if (way.Method is 6 or 19 or 20) mon.HeldItem = 0;
+        if (IsHeldItemConsumed(way)) mon.HeldItem = 0;
         ChangeSpecies(mon, way.Species, FormAfter(mon, way));
     }
 
@@ -87,34 +92,66 @@ internal sealed partial class BoundlessBlack2EngineSession
     private int FormAfter(BoundlessBlack2Mon mon, Evolution way) =>
         way.Form >= 0 ? way.Form : mon.Form < _tables.FormCount(way.Species) ? mon.Form : 0;
 
-    private EvolutionOption Describe(BoundlessBlack2Mon mon, Evolution way, int id, bool hax, bool bagFree = false)
+    private static bool IsHeldItemConsumed(Evolution way) => way.Method is 6 or 19 or 20;
+
+    private static bool IsItemUsed(Evolution way) => way.Method is 8 or 17 or 18 or 41 or 44;
+
+    private EvolutionOption Describe(BoundlessBlack2Mon mon, Evolution way, int id, bool hax, Met? done = null)
     {
-        var trigger = TriggerOf(way.Method);
-        var trade = trigger is EvolutionTrigger.Trade or EvolutionTrigger.TradeHoldingItem or EvolutionTrigger.TradeForPartner;
-        var unmet = Unmet(mon, way, bagFree);
-        var available = unmet is null || hax;
+        var conditions = Look(mon, way, done is { BagFree: true });
+        var available = conditions.Reason is null || hax;
         var requirement = Requirement(mon, way);
 
         // Not met, but PKForge can meet it: shown as it would happen after the changes, not met until asked.
         if (!available && Meet(mon, way) is { } meet)
         {
-            var after = Describe(meet.Prepared, way, id, hax, meet.BagFree);
+            var after = Describe(meet.Prepared, way, id, hax, meet);
             if (after.Available)
-                return after with { Requirement = requirement, ConditionMet = false, Available = false, BlockedReason = unmet,
-                    StatsBefore = StatsNow(mon), MeetCondition = meet.Description };
+                return after with { Requirement = requirement, ConditionMet = false, Available = false, BlockedReason = conditions.Reason,
+                    StatsBefore = StatsNow(mon), MeetCondition = string.Join(", ", meet.Steps), Steps = meet.Steps, Needs = conditions.Facts, Ask = Ask(mon, way),
+                    ItemBack = meet.ItemBack > 0 ? _tables.ItemName(meet.ItemBack) : null };
         }
 
         var preview = Copy(mon);
         Become(preview, way);
-        var item = way.Method is 6 or 19 or 20 ? _tables.ItemName(way.Parameter)
-            : way.Method is 8 or 17 or 18 or 41 or 44 && !bagFree ? _tables.ItemName(way.Parameter) : null;
+        var item = IsHeldItemConsumed(way) || IsItemUsed(way) && done is not { BagFree: true } && BagCount(way.Parameter) > 0
+            ? _tables.ItemName(way.Parameter) : null;
         var (form, _) = BoundlessBlack2Entity.LookOf(preview);
-        return new EvolutionOption(id, _tables.NationalIdOf(way.Species), Math.Max(0, form), _tables.SpeciesName(way.Species), trigger, requirement,
-            unmet is null, available, available ? null : unmet, item,
+        var national = _tables.NationalIdOf(way.Species);
+        return new EvolutionOption(id, national, Math.Max(0, form), _tables.SpeciesName(way.Species), TriggerOf(way.Method), requirement,
+            conditions.Reason is null, available, available ? null : conditions.Reason, item,
             null,
             mon.IsNicknamed ? null : _tables.GameName(way.Species),
             _tables.AbilityName(mon.Ability), _tables.AbilityName(preview.Ability), StatsNow(mon), StatsOf(preview, LevelOf(preview)),
-            MoveOffers(mon, way));
+            MoveOffers(mon, way), FormName: PokemonForms.Name(national, Math.Max(0, form)))
+        {
+            Types = _tables.Types(preview.Species, preview.Form), Ability = AbilityOf(preview), LevelThen = LevelOf(mon),
+            MovesThen = MovesOf(mon, done?.Taught ?? 0), Needs = conditions.Facts, Ask = Ask(mon, way),
+        };
+    }
+
+    private EvolutionAbility AbilityOf(BoundlessBlack2Mon mon)
+    {
+        var national = _tables.AbilityToNational(mon.Ability);
+        return new(national, _tables.AbilityName(mon.Ability), DexFacts.Ability(national) ?? "");
+    }
+
+    /// <summary>The moves in their real places, a taught one marked.</summary>
+    private List<EvolutionKnownMove> MovesOf(BoundlessBlack2Mon mon, int taught)
+    {
+        var (moves, ups) = (mon.Moves, mon.PpUps);
+        var known = new List<EvolutionKnownMove>(4);
+        for (var i = 0; i < 4; i++)
+            if (moves[i] != 0)
+                known.Add(new(i, _tables.MoveName(moves[i]), FactOf(moves[i]), _tables.MoveBasePp(moves[i]) * (5 + ups[i]) / 5, moves[i] == taught));
+        return known;
+    }
+
+    /// <summary>The hack's PP; its type, power, accuracy and effect are the reference ones, since its table keeps none.</summary>
+    private MoveChoice FactOf(int move)
+    {
+        var fact = DexFacts.Move(move);
+        return new(move, fact?.Type ?? 0, fact?.Category ?? MoveCategory.Status, fact?.Power ?? 0, fact?.Accuracy ?? 0, _tables.MoveBasePp(move), default, fact?.Effect ?? "");
     }
 
     /// <summary>Evolution moves (level 0 in the new species' learnset) and the moves it learns at the current level.</summary>
@@ -125,13 +162,16 @@ internal sealed partial class BoundlessBlack2EngineSession
         var offers = new List<EvolutionMoveOffer>();
         foreach (var (move, at) in _tables.LevelUpMoves(way.Species, FormAfter(mon, way)))
             if ((at == 0 || at == level) && _tables.IsKnownMove(move) && move != 0 && !known.Contains(move) && offers.All(offer => offer.Move != move))
-                offers.Add(new EvolutionMoveOffer(move, _tables.MoveName(move), at == 0));
+                offers.Add(new EvolutionMoveOffer(move, _tables.MoveName(move), at == 0) { Fact = FactOf(move) });
         return offers;
     }
 
-    /// <summary>The offered moves asked for, each in its slot (or the free slots), at full PP; then no gap
-    /// before a filled slot, as the games keep them.</summary>
-    private void LearnMoves(BoundlessBlack2Mon mon, EvolutionOption option, EvolutionRequest request)
+    /// <summary>
+    /// The offered moves asked for, each in its place (or the free ones), at full PP; then no gap before a
+    /// filled place, as the games keep them. Not in the place of the move PKForge taught so that it evolves
+    /// (<paramref name="taught"/>): that one takes the next free place, or is left. Returns what was left.
+    /// </summary>
+    private List<int> LearnMoves(BoundlessBlack2Mon mon, EvolutionOption option, EvolutionRequest request, int taught)
     {
         var choices = new List<EvolutionMoveChoice>(request.Moves ?? []);
         var (moves, pp, ups) = (mon.Moves, mon.Pp, mon.PpUps);
@@ -139,16 +179,17 @@ internal sealed partial class BoundlessBlack2EngineSession
             foreach (var offer in option.Moves.Where(offer => choices.All(choice => choice.Move != offer.Move)))
                 if (Enumerable.Range(0, 4).FirstOrDefault(i => moves[i] == 0 && choices.All(choice => choice.Slot != i), -1) is >= 0 and var free)
                     choices.Add(new EvolutionMoveChoice(offer.Move, free));
-        var learned = false;
+        var left = new List<int>();
         foreach (var choice in choices)
         {
             if (choice.Slot is < 0 or > 3 || option.Moves.All(offer => offer.Move != choice.Move) || moves.Contains(choice.Move)) continue;
-            (moves[choice.Slot], pp[choice.Slot], ups[choice.Slot]) = (choice.Move, _tables.MoveBasePp(choice.Move), 0);
-            learned = true;
+            var slot = taught != 0 && moves[choice.Slot] == taught ? Array.IndexOf(moves, 0) : choice.Slot;
+            if (slot < 0) left.Add(choice.Move);
+            else (moves[slot], pp[slot], ups[slot]) = (choice.Move, _tables.MoveBasePp(choice.Move), 0);
         }
-        if (!learned) return;
         var order = Enumerable.Range(0, 4).OrderBy(i => moves[i] == 0).ToArray();
         (mon.Moves, mon.Pp, mon.PpUps) = ([.. order.Select(i => moves[i])], [.. order.Select(i => pp[i])], [.. order.Select(i => ups[i])]);
+        return left;
     }
 
     private int[] StatsNow(BoundlessBlack2Mon mon) => mon.Party ? mon.PartyStats : StatsOf(mon, LevelOf(mon));
@@ -226,44 +267,90 @@ internal sealed partial class BoundlessBlack2EngineSession
         };
     }
 
-    /// <summary>Why the way's condition does not hold now, or null when it does. Trades always hold (the
-    /// partner is simulated); what PKForge cannot observe (places, weather, time, steps) never does.</summary>
-    private string? Unmet(BoundlessBlack2Mon mon, Evolution way, bool bagFree)
+    /// <summary>The way's conditions as they stand now. Trades always hold (the partner is simulated); what
+    /// PKForge cannot observe (places, weather, time, steps) never does.</summary>
+    private EvolutionConditions Look(BoundlessBlack2Mon mon, Evolution way, bool bagFree)
     {
         var p = way.Parameter;
         var trigger = TriggerOf(way.Method);
+        var look = new EvolutionConditions();
         if (trigger is EvolutionTrigger.Trade or EvolutionTrigger.TradeHoldingItem or EvolutionTrigger.TradeForPartner)
         {
-            if (mon.HeldItem == Everstone) return "It's holding an Everstone, which stops trade evolution. Take it off first.";
-            return way.Method == 6 && mon.HeldItem != p ? $"Give it {_tables.ItemName(p)} to hold first." : null;
+            look.NoEverstone(mon.HeldItem != Everstone);
+            if (way.Method == 6) look.Holding(mon.HeldItem == p, _tables.ItemName(p));
+            return look;
         }
-        if (way.Method is 17 && mon.Gender != 0 || way.Method is 18 && mon.Gender != 1
-            || way.Method is 23 && mon.Gender != 0 || way.Method is 24 && mon.Gender != 1)
-            return "This one's gender can't evolve that way.";
+        if (way.Method is 17 or 23) look.Gender(mon.Gender, 0);
+        if (way.Method is 18 or 24) look.Gender(mon.Gender, 1);
+        // The full moon is told, not checked, as the time of day is for friendship and held items.
         if (trigger == EvolutionTrigger.UseItem)
-            return bagFree || BagCount(p) > 0 ? null : $"You need {_tables.ItemName(p)} in your bag, or turn on HaX mode.";
-        if (FriendshipOfWay(way) is > 0 and var friendship && mon.Friendship < friendship)
-            return $"Friendship is {mon.Friendship}; it needs {friendship}+ and a level up.";
-        if (way.Method is 19 or 20 && mon.HeldItem != p)
-            return $"Give it {_tables.ItemName(p)} to hold first.";
-        if (way.Method == 21 && !mon.Moves.Contains(p))
-            return $"It has to know {_tables.MoveName(p)} first.";
-        // The time of day is not checked for friendship and held items, as for the official games.
-        if (way.Method is not (1 or 2 or 3 or 4 or 9 or 10 or 11 or 12 or 13 or 14 or 19 or 20 or 21 or 23 or 24 or 36 or 37 or 39))
-            return NeedHax; // a place, the time for a level, the weather, the party, the steps, a Fairy move
-        var stats = StatsNow(mon);
-        if (way.Method == 9 && stats[1] <= stats[2]) return "Its Attack has to be higher than its Defense.";
-        if (way.Method == 11 && stats[2] <= stats[1]) return "Its Defense has to be higher than its Attack.";
-        if (way.Method == 10 && stats[1] != stats[2]) return "Its Attack and Defense have to be equal.";
+        {
+            look.InBag(bagFree || BagCount(p) > 0, _tables.ItemName(p));
+            return look;
+        }
+        if (InTheGame(way) is { } elsewhere) look.OnlyInGame(elsewhere.Kind, elsewhere.Words);
         // Wurmple: the game reads the personality value's high half, mod 10, under 5 or not.
-        if (way.Method is 12 or 13 && (mon.Pid >> 16) % 10 < 5 != (way.Method == 12))
-            return "Its personality decides a different evolution.";
-        var needed = LevelOfWay(way);
-        var current = LevelOf(mon);
-        return current < needed ? $"It needs to reach level {needed}." : null;
+        if (way.Method is 12 or 13) look.Birth((mon.Pid >> 16) % 10 < 5 == (way.Method == 12), "Fixed at birth");
+        if (FriendshipOfWay(way) is > 0 and var friendship) look.Friendship(mon.Friendship, friendship);
+        if (way.Method is 19 or 20) look.Holding(mon.HeldItem == p, _tables.ItemName(p));
+        if (way.Method == 21) look.Knowing(mon.Moves.Contains(p), _tables.MoveName(p));
+        var stats = StatsNow(mon);
+        if (way.Method is 9 or 10 or 11) look.Balance(stats[1], stats[2], way.Method switch { 9 => 1, 11 => -1, _ => 0 });
+        if (LevelOfWay(way) is > 0 and var needed) look.Level(LevelOf(mon) >= needed, LevelOf(mon), needed);
+        return look;
     }
 
-    private sealed record Met(BoundlessBlack2Mon Prepared, string Description, bool BagFree);
+    /// <summary>The part of a way only the game can tell, in the words that follow "Level up"; null when PKForge can see all of it.</summary>
+    private (EvolutionNeedKind Kind, string Words)? InTheGame(Evolution way) => way.Method switch
+    {
+        22 => (EvolutionNeedKind.Party, $"with {_tables.SpeciesName(way.Parameter)} along"),
+        25 => (EvolutionNeedKind.Place, "at a magnetic field"),
+        26 => (EvolutionNeedKind.Place, "near a Moss Rock"),
+        27 => (EvolutionNeedKind.Place, "near an Ice Rock"),
+        16 => (EvolutionNeedKind.Beauty, "with high Beauty"),
+        32 => (EvolutionNeedKind.Time, "by day"),
+        33 => (EvolutionNeedKind.Time, "at night"),
+        34 => (EvolutionNeedKind.Party, "with a Dark teammate"),
+        35 => (EvolutionNeedKind.Time, "in the rain"),
+        38 => (EvolutionNeedKind.Other, $"after {way.Parameter:N0} steps"),
+        42 => (EvolutionNeedKind.Move, "knowing a Fairy move"),
+        43 => (EvolutionNeedKind.Time, "at dusk"),
+        45 => (EvolutionNeedKind.Nature, "with the right nature"),
+        4 or 14 or (>= 1 and <= 3) or (>= 9 and <= 13) or (>= 19 and <= 21) or 23 or 24 or 36 or 37 or 39 => null,
+        _ => (EvolutionNeedKind.Other, "its own way"),
+    };
+
+    private EvolutionAsk Ask(BoundlessBlack2Mon mon, Evolution way)
+    {
+        var p = way.Parameter;
+        var elsewhere = InTheGame(way)?.Words ?? "";
+        return way.Method switch
+        {
+            5 => new(EvolutionAskKind.Trade, "Trade"),
+            6 => EvolutionAsks.TradeWith(_tables.ItemName(p), _tables.ItemToNational(p)),
+            7 => EvolutionAsks.TradeFor(_tables.NationalIdOf(mon.Species) == Karrablast ? "Shelmet" : "Karrablast"),
+            8 or 17 or 18 or 41 or 44 => EvolutionAsks.Item(_tables.ItemName(p), way.Method switch { 17 => "males only", 18 => "females only", 41 => "under a full moon", _ => "" },
+                _tables.ItemToNational(p), BagCount(p)),
+            19 => EvolutionAsks.Holding(_tables.ItemName(p), "by day", _tables.ItemToNational(p)),
+            20 => EvolutionAsks.Holding(_tables.ItemName(p), "at night", _tables.ItemToNational(p)),
+            21 => EvolutionAsks.Knowing(_tables.MoveName(p)),
+            _ => EvolutionAsks.LevelUp(LevelOfWay(way), way.Method switch
+            {
+                2 or 36 => "by day",
+                3 or 37 => "at night",
+                9 => "with more Attack",
+                10 => "with Attack = Defense",
+                11 => "with more Defense",
+                23 => "males only",
+                24 => "females only",
+                _ => elsewhere,
+            }),
+        };
+    }
+
+    /// <param name="Taught">The move taught for it, 0 when none is.</param>
+    /// <param name="ItemBack">The item it was holding before another was given or it was taken off; 0 when neither happened.</param>
+    private sealed record Met(BoundlessBlack2Mon Prepared, IReadOnlyList<EvolutionStep> Steps, bool BagFree, int Taught, int ItemBack);
 
     /// <summary>What PKForge changes so the condition holds, the way a player would get there: raise the
     /// level or friendship, give or take off the held item, teach the move, use an item without one in the
@@ -272,8 +359,8 @@ internal sealed partial class BoundlessBlack2EngineSession
     {
         var p = way.Parameter;
         var prepared = Copy(mon);
-        var steps = new List<string>();
-        var bagFree = false;
+        var steps = new List<EvolutionStep>();
+        var (bagFree, taught) = (false, 0);
         var trigger = TriggerOf(way.Method);
         if (trigger is EvolutionTrigger.Trade or EvolutionTrigger.TradeHoldingItem or EvolutionTrigger.TradeForPartner)
         {
@@ -285,7 +372,7 @@ internal sealed partial class BoundlessBlack2EngineSession
             if (BagCount(p) == 0)
             {
                 bagFree = true;
-                steps.Add($"Uses {_tables.ItemName(p)} without taking one from your bag");
+                steps.Add(new(EvolutionStepKind.FreeItem, Name: _tables.ItemName(p)));
             }
         }
         else
@@ -293,37 +380,36 @@ internal sealed partial class BoundlessBlack2EngineSession
             if (FriendshipOfWay(way) is > 0 and var friendship && prepared.Friendship < friendship)
             {
                 prepared.Friendship = friendship;
-                steps.Add($"Raises friendship to {friendship}");
+                steps.Add(new(EvolutionStepKind.Friendship, friendship));
             }
             if (way.Method is 19 or 20 && prepared.HeldItem != p) Give(prepared, p, steps);
             if (way.Method == 21 && !prepared.Moves.Contains(p))
             {
-                var moves = prepared.Moves;
+                var (moves, pp, ups) = (prepared.Moves, prepared.Pp, prepared.PpUps);
                 var at = Array.IndexOf(moves, 0) is >= 0 and var free ? free : 3;
                 var replaced = moves[at];
-                var wanted = new int?[4];
-                wanted[at] = p;
-                SetMoves(prepared, wanted);
-                steps.Add(replaced == 0 ? $"Teaches it {_tables.MoveName(p)}" : $"Teaches it {_tables.MoveName(p)} in place of {_tables.MoveName(replaced)}");
+                (moves[at], pp[at], ups[at]) = (p, _tables.MoveBasePp(p), 0);
+                (prepared.Moves, prepared.Pp, prepared.PpUps) = (moves, pp, ups);
+                taught = p;
+                steps.Add(new(EvolutionStepKind.Teach, Name: _tables.MoveName(p), InPlaceOf: replaced == 0 ? null : _tables.MoveName(replaced)));
             }
             if (LevelOfWay(way) is > 0 and var needed && LevelOf(prepared) < needed)
             {
                 prepared.Experience = ExperienceAt(prepared.Species, needed);
                 RefreshPartyTail(prepared);
-                steps.Add($"Raises it to Lv. {needed}");
+                steps.Add(new(EvolutionStepKind.Level, needed));
             }
         }
-        if (steps.Count == 0 || Unmet(prepared, way, bagFree) is not null) return null;
-        return new Met(prepared, string.Join(", ", steps), bagFree);
+        if (steps.Count == 0 || Look(prepared, way, bagFree).Reason is not null) return null;
+        return new Met(prepared, steps, bagFree, taught, prepared.HeldItem != mon.HeldItem ? mon.HeldItem : 0);
     }
 
-    private void Give(BoundlessBlack2Mon mon, int item, List<string> steps)
+    private void Give(BoundlessBlack2Mon mon, int item, List<EvolutionStep> steps)
     {
         var old = mon.HeldItem;
         mon.HeldItem = item;
-        steps.Add(item == 0 ? $"Takes off its {_tables.ItemName(old)}"
-            : old == 0 ? $"Gives it {_tables.ItemName(item)} to hold"
-            : $"Gives it {_tables.ItemName(item)} to hold instead of {_tables.ItemName(old)}");
+        steps.Add(item == 0 ? new(EvolutionStepKind.TakeItem, Name: _tables.ItemName(old))
+            : new(EvolutionStepKind.GiveItem, Name: _tables.ItemName(item), InPlaceOf: old == 0 ? null : _tables.ItemName(old)));
     }
 
     private int BagCount(int item) =>

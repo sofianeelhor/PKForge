@@ -5,8 +5,6 @@ using Android.Graphics;
 using Android.Hardware.Display;
 using Android.OS;
 using Android.Widget;
-using PKForge.App.Services;
-using PKForge.App.Views;
 using PKForge.Chrome;
 using PKForge.Domain;
 using SkiaSharp;

@@ -44,7 +44,8 @@ public sealed class SaveBadgesTests
     public void ANewGameHasNone()
     {
         var bytes = BlankSaveFile.Get(GameVersion.B2, "NATE", LanguageID.English).Write().ToArray();
-        Assert.Equal("Badges: 0 of 8", Badges(bytes)!.Line);
+        var badges = Badges(bytes)!;
+        Assert.Equal((0, 8), (badges.Earned, badges.Total));
     }
 
     [Theory]

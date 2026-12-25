@@ -6,7 +6,7 @@ namespace PKForge.Chrome;
 /// The gym badges, hand-drawn as 16x16 pixel art and drawn at whole-step scale: in colour once
 /// earned, as a flat silhouette in the theme's colour while still to win, like the games' cases.
 /// </summary>
-internal static partial class BadgeArt
+public static partial class BadgeArt
 {
     private static readonly Dictionary<string, SKImage> Cache = [];
 
@@ -15,7 +15,8 @@ internal static partial class BadgeArt
 
     public static bool Has(string key) => Grids.ContainsKey(key);
 
-    private static SKImage? Image(string key)
+    /// <summary>The badge itself, 16 by 16 pixels; null when it is not drawn.</summary>
+    public static SKImage? Image(string key)
     {
         if (Cache.TryGetValue(key, out var image)) return image;
         if (!Grids.TryGetValue(key, out var art)) return null;

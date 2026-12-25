@@ -1,8 +1,8 @@
 using PKForge.App.Services;
 using PKForge.App.Theme;
 using PKForge.App.ViewModels;
+using PKForge.Chrome;
 using PKForge.Domain;
-using PKForge.Engine;
 using SkiaSharp;
 using SkiaSharp.Views.Maui;
 using SkiaSharp.Views.Maui.Controls;
@@ -12,57 +12,36 @@ namespace PKForge.App.Views;
 /// <summary>
 /// The Saves section: every save file in one list (those on Home, those hidden, the backup
 /// copies), told apart by trainer, folder and date, with what can be done to one without
-/// opening it.
+/// opening it. Laid out as Home: the title, the filters as tabs on L/R, the saves as plates at
+/// the left, and the save under the cursor at the right, its party as a roster of portraits.
 /// </summary>
-public sealed class SaveLibraryPage : ContentPage, IPadHandler
+public sealed partial class SaveLibraryPage : ContentPage, IPadHandler
 {
-    private const string OpenOption = "Open";
-    private const string SnapshotOption = "Take a snapshot";
-    private const string IdentityOption = "Name, color, game";
-    private const string HideOption = "Hide from Home";
-    private const string ShowOption = "Show on Home";
-    private const string DetailsOption = "Details";
-    private const string JournalOption = "What changed";
-    private const string CompareOption = "Compare with another";
-    private const string ExportOption = "Copy to a folder";
-    private const string HistoryOption = "Restore points";
-    private const string RestoreSnapshotOption = "Restore a snapshot";
-    private const string VersionsOption = "Other versions";
-    private const string ConvertOption = "Convert for another emulator";
-
     private readonly SaveLibraryViewModel _viewModel;
-    private readonly CollectionView _list;
-    private readonly HorizontalStackLayout _chips;
-    private readonly StatusToast _toast = new(top: 14); // over the page's title row: this page has no title bar
-    private readonly Grid _hostGrid;
-    private int _index = -1;
-    private bool _padSelecting;
-
-    // The fiche on the right: the save under the cursor, read from its file.
     private readonly ISpriteService _sprites;
-    private readonly GameCartridgeMark _ficheMark = new() { WidthRequest = 80, HeightRequest = 80 };
-    private readonly Image _ficheArt = new() { Aspect = Aspect.AspectFit, IsVisible = false, WidthRequest = 80, HeightRequest = 80 };
-    private readonly Label _ficheTitle = FicheLabel(20, UiTokens.Ink0);
-    private readonly Label _ficheTag = FicheLabel(UiTokens.TextSmall, UiTokens.InkSoft);
-    private readonly Label _ficheFacts = FicheLabel(UiTokens.TextBody, UiTokens.Ink0);
-    private readonly Label _ficheWhere = FicheLabel(UiTokens.TextSmall, UiTokens.InkSoft);
-    private readonly SKCanvasView _ficheParty = new() { HeightRequest = 60, InputTransparent = true };
-    private readonly VerticalStackLayout _fiche;
-    private readonly Label _ficheEmpty = FicheLabel(UiTokens.TextBody, UiTokens.InkSoft);
+    private readonly SKCanvasView _tabs = new() { HeightRequest = 34, EnableTouchEvents = true, VerticalOptions = LayoutOptions.Center };
+    private readonly SKCanvasView _list = new() { EnableTouchEvents = true, VerticalOptions = LayoutOptions.Fill };
+    private readonly SKCanvasView _card = new() { VerticalOptions = LayoutOptions.Fill, InputTransparent = true };
+    private readonly StatusToast _toast = new(top: 14); // over the page's title row
+    private readonly Grid _hostGrid;
+    private SKRect[] _tabHits = [];
+    private int _index;
+    // The first row shown; between two rows after a finger moved the list.
+    private float _top;
+    private int _visible = 7;
+    private readonly FingerTracker _tabFinger = new();
+    private readonly FingerTracker _finger = new();
+    private readonly TouchScroller _scroller;
+    private bool _onBar;
+
+    // The card on the right: the save under the cursor, read from its file.
     private SaveLibraryRow? _shown;
     private SaveInsight? _insight;
+    private bool _unreadable;
     private int _ficheTurn;
-
-    private static Label FicheLabel(double size, Color color) => new()
-    {
-        FontFamily = DsChrome.PixelFont, FontSize = size, TextColor = color, LineBreakMode = LineBreakMode.WordWrap,
-    };
 
     /// <summary>Set by Home: opens a save in the box browser once this page has closed.</summary>
     public Func<DetectedSave, Task>? OpenSave { get; set; }
-
-    /// <summary>Set by Home: opens a save, then its restore points (its snapshots are among them).</summary>
-    public Func<DetectedSave, Task>? OpenRestorePoints { get; set; }
 
     public SaveLibraryPage(SaveLibraryViewModel viewModel, ISpriteService sprites)
     {
@@ -72,148 +51,76 @@ public sealed class SaveLibraryPage : ContentPage, IPadHandler
         Title = "Saves";
         BackgroundColor = UiTokens.Housing;
         NavigationPage.SetHasNavigationBar(this, false);
-
-        var back = Kit.MiniCapsule("Back", UiTokens.Ink0);
-        back.WidthRequest = 72;
-        back.Clicked += async (_, _) => await Navigation.PopAsync();
-        Kit.NoNativeFocus(back);
-        var header = Kit.HeaderBar("Saves");
-        header.VerticalOptions = LayoutOptions.Center;
-        var titleRow = new Grid
-        {
-            ColumnSpacing = 10,
-            ColumnDefinitions = [new(GridLength.Auto), new(GridLength.Star)],
-            Children = { back, header },
-        };
-        Grid.SetColumn(header, 1);
-
-        var readout = new Label
-        {
-            TextColor = UiTokens.InkSoft,
-            FontFamily = DsChrome.PixelFont,
-            FontSize = UiTokens.TextSmall,
-            LineBreakMode = LineBreakMode.WordWrap,
-            MaxLines = 2,
-            HorizontalTextAlignment = TextAlignment.End,
-            VerticalOptions = LayoutOptions.Center,
-        };
-        readout.SetBinding(Label.TextProperty, new Binding(nameof(SaveLibraryViewModel.Status), converter: Kit.TidyText));
-
-        _chips = new HorizontalStackLayout { Spacing = 8 };
-        var chipScroll = new ScrollView
-        {
-            Orientation = ScrollOrientation.Horizontal,
-            HorizontalScrollBarVisibility = ScrollBarVisibility.Never,
-            Content = _chips,
-        };
-        viewModel.ChipsChanged += RebuildChips;
+        viewModel.ChipsChanged += Refresh;
         viewModel.ActionReported += _toast.Show;
 
-        _list = new CollectionView
+        var title = new Label
         {
-            SelectionMode = SelectionMode.Single,
-            ItemTemplate = new DataTemplate(BuildCard),
+            Text = "Saves", FontFamily = DsChrome.PixelFont, FontSize = UiTokens.TextTitle,
+            TextColor = UiTokens.Ink0, VerticalOptions = LayoutOptions.Center,
         };
-        _list.SetBinding(ItemsView.ItemsSourceProperty, nameof(SaveLibraryViewModel.Rows));
-        _list.SelectionChanged += OnSelected;
-        Kit.NoNativeFocus(_list);
-
-        // The fiche: the game's cartridge, who plays it, its party, what it holds, where
-        // the file lives, and the three things done most.
-        _ficheParty.PaintSurface += PaintGuard.Wrap("SaveLibraryPage.PaintParty", PaintParty);
-        var open = Kit.Capsule("Open", UiTokens.Green);
-        open.Clicked += async (_, _) => { if (_shown is { } row) await OpenAsync(row); };
-        var snapshot = Kit.Capsule("Snapshot", UiTokens.Ink1);
-        snapshot.Clicked += async (_, _) => { if (_shown is { } row) await SnapshotAsync(row); };
-        var more = Kit.Capsule("More", UiTokens.Ink1);
-        more.Clicked += async (_, _) => { if (_shown is { } row) await ShowActionsAsync(row); };
-        foreach (var button in new[] { open, snapshot, more }) Kit.NoNativeFocus(button);
-        var heading = new Grid
+        _tabs.PaintSurface += PaintGuard.Wrap("SaveLibraryPage.Tabs", PaintTabs);
+        _tabs.Touch += TouchGuard.Wrap("SaveLibraryPage.TouchTabs", TouchTabs);
+        var header = new Grid
         {
-            ColumnSpacing = 12,
+            ColumnSpacing = 16,
             ColumnDefinitions = [new(GridLength.Auto), new(GridLength.Star)],
-            Children =
-            {
-                new Grid { WidthRequest = 80, HeightRequest = 80, Children = { _ficheMark, _ficheArt } },
-                new VerticalStackLayout { Spacing = 3, VerticalOptions = LayoutOptions.Center, Children = { _ficheTitle, _ficheTag } },
-            },
+            Children = { title, _tabs },
         };
-        Grid.SetColumn((View)heading.Children[1], 1);
-        _fiche = new VerticalStackLayout
-        {
-            Spacing = 10,
-            IsVisible = false,
-            Children =
-            {
-                heading, _ficheParty, _ficheFacts, _ficheWhere,
-            },
-        };
-        // The buttons stay in sight under the fiche, however long it reads.
-        var ficheButtons = new HorizontalStackLayout { Spacing = 8, Children = { open, snapshot, more } };
-        var ficheBody = new Grid
-        {
-            RowSpacing = 10,
-            RowDefinitions = [new(GridLength.Star), new(GridLength.Auto)],
-            Children = { new ScrollView { Content = _fiche }, ficheButtons },
-        };
-        Grid.SetRow(ficheButtons, 1);
-        ficheButtons.SetBinding(IsVisibleProperty, new Binding(nameof(IsVisible), source: _fiche));
-        _ficheEmpty.Text = "Pick a save.";
-        _ficheEmpty.VerticalOptions = LayoutOptions.Center;
-        _ficheEmpty.HorizontalTextAlignment = TextAlignment.Center;
-        var fichePanel = Kit.Well(new Grid { Children = { _ficheEmpty, ficheBody } }, padding: 14);
+        Grid.SetColumn(_tabs, 1);
 
+        _list.PaintSurface += PaintGuard.Wrap("SaveLibraryPage.List", PaintList);
+        _list.Touch += TouchGuard.Wrap("SaveLibraryPage.TouchList", TouchList);
+        _scroller = new TouchScroller(Dispatcher, () => _top * RowHeight(_list.CanvasSize), offset => ScrollTo(offset / RowHeight(_list.CanvasSize)),
+            () => MostTop * RowHeight(_list.CanvasSize), () => _visible * RowHeight(_list.CanvasSize), () => SKRect.Empty, FingerTracker.Slop(), grabWidth: 0);
+        _card.PaintSurface += PaintGuard.Wrap("SaveLibraryPage.Card", (_, args) =>
+            SavesPaint.PaintCard(args.Surface.Canvas, args.Info, CardOf(_shown), _sprites, Redraw));
         var shelves = new Grid
         {
             ColumnSpacing = 12,
             ColumnDefinitions = [new(new GridLength(3, GridUnitType.Star)), new(new GridLength(2, GridUnitType.Star))],
-            Children = { _list, fichePanel },
+            Children = { _list, _card },
         };
-        Grid.SetColumn(fichePanel, 1);
+        Grid.SetColumn(_card, 1);
 
-        // One line on top: the filters on the left, what the list holds on the right.
-        var filters = new Grid
+        var body = new Grid
         {
-            ColumnSpacing = 12,
-            ColumnDefinitions = [new(GridLength.Auto), new(GridLength.Star)],
-            Children = { chipScroll, readout },
-        };
-        Grid.SetColumn(readout, 1);
-        var terminal = new Grid
-        {
-            RowSpacing = 10,
+            Padding = new Thickness(14, 8, 14, 10),
+            RowSpacing = 8,
             RowDefinitions = [new(GridLength.Auto), new(GridLength.Star)],
-            Children = { filters, shelves },
+            Children = { header, shelves },
         };
         Grid.SetRow(shelves, 1);
+        var bodyHost = new Grid { Children = { DsChrome.GridBackground(), body } };
 
         var footer = DsChrome.Footer(
-            ("A", "Actions", () => OnPadButton(PadButton.A)),
-            ("+", "Open", () => OnPadButton(PadButton.Start)),
+            ("A", "Open", () => OnPadButton(PadButton.A)),
+            ("X", "Card", () => OnPadButton(PadButton.X)),
             ("Y", "Snapshot", () => OnPadButton(PadButton.Y)),
-            ("X", "Hide / show", () => OnPadButton(PadButton.X)),
             ("LR", "Filter", () => OnPadButton(PadButton.R)),
-            ("-", "Hall of Fame", () => OnPadButton(PadButton.Select)),
+            ("+", "Hall of Fame", () => OnPadButton(PadButton.Start)),
             ("B", "Back", () => OnPadButton(PadButton.B)));
 
-        var panel = Kit.DevicePanel(terminal);
         var root = new Grid
         {
-            Padding = new Thickness(14, 10, 14, 0),
-            RowSpacing = 10,
-            RowDefinitions = [new(GridLength.Auto), new(GridLength.Star), new(GridLength.Auto)],
-            Children = { titleRow, panel, footer },
+            RowDefinitions = [new(GridLength.Auto), new(GridLength.Auto), new(GridLength.Star), new(GridLength.Auto)],
+            Children = { DsChrome.TitleBar(), DsChrome.StatusStripWithClock("PKForge"), bodyHost, footer },
         };
-        Grid.SetRow(panel, 1);
-        Grid.SetRow(footer, 2);
-        _hostGrid = new Grid { Children = { DsChrome.GridBackground(), root } };
+        Grid.SetRow((View)root.Children[1], 1);
+        Grid.SetRow(bodyHost, 2);
+        Grid.SetRow(footer, 3);
+        _hostGrid = new Grid { Children = { root } };
         _hostGrid.Add(_toast);
+        _padPage = root;
+        Dress();
         Content = _hostGrid;
     }
 
     protected override void OnAppearing()
     {
         base.OnAppearing();
+        TouchMode.Changed += Dress;
+        Dress();
         _ = _viewModel.LoadAsync();
         IPlatformApplication.Current?.Services.GetService<GamepadRouter>()?.Push(this);
     }
@@ -221,359 +128,385 @@ public sealed class SaveLibraryPage : ContentPage, IPadHandler
     protected override void OnDisappearing()
     {
         base.OnDisappearing();
+        _scroller.Stop();
+        TouchMode.Changed -= Dress;
+        DropTouch();
         IPlatformApplication.Current?.Services.GetService<GamepadRouter>()?.Remove(this);
     }
 
-    private void RebuildChips()
+    private SaveLibraryRow? Current => _index >= 0 && _index < _viewModel.Rows.Count ? _viewModel.Rows[_index] : null;
+
+    /// <summary>The list was just refilled: the cursor stays on the row it was on, and the card follows it.</summary>
+    private void Refresh()
     {
-        // The list was just refilled: the cursor goes back on the row it was on.
-        // It starts on the first one, so the fiche is never an empty panel.
-        if (_viewModel.Rows.Count > 0)
-        {
-            _index = Math.Clamp(_index, 0, _viewModel.Rows.Count - 1);
-            if (!Equals(_list.SelectedItem, _viewModel.Rows[_index])) _padSelecting = true;
-            _list.SelectedItem = _viewModel.Rows[_index];
-            ShowFiche(_viewModel.Rows[_index]);
-        }
-        else ShowFiche(null);
-        _chips.Children.Clear();
-        for (var i = 0; i < _viewModel.Chips.Count; i++)
-        {
-            var index = i;
-            var chip = _viewModel.Chips[i];
-            var active = i == _viewModel.ChipIndex;
-            var button = new Button
-            {
-                Text = $"{chip.Label} {chip.Count}",
-                FontFamily = DsChrome.PixelFont,
-                FontSize = UiTokens.TextSmall,
-                TextColor = UiTokens.Ink0,
-                BackgroundColor = active ? UiTokens.SelectFill : UiTokens.RowStripe,
-                BorderColor = active ? UiTokens.Rim : Colors.Transparent,
-                BorderWidth = 1.5,
-                CornerRadius = 8,
-                Padding = new Thickness(12, 4),
-                HeightRequest = 34,
-            };
-            button.Clicked += (_, _) => SelectChip(index);
-            Kit.NoNativeFocus(button);
-            _chips.Children.Add(button);
-        }
+        _index = Math.Clamp(_index, 0, Math.Max(0, _viewModel.Rows.Count - 1));
+        KeepInView();
+        if (!ReferenceEquals(_shown, Current)) ShowFiche(Current);
+        _tabs.InvalidateSurface();
+        Redraw();
     }
 
     private void SelectChip(int index)
     {
-        _index = -1;
-        _list.SelectedItem = null;
+        _index = 0;
+        _top = 0;
+        _reveal = true;
         _viewModel.SelectChip(index);
     }
 
-    private static View BuildCard()
+    private void Redraw() => MainThread.BeginInvokeOnMainThread(() =>
     {
-        // The game's own cartridge art; PKForge's mark for hacks and games without art.
-        var mark = new GameCartridgeMark { WidthRequest = 56, HeightRequest = 56 };
-        mark.SetBinding(GameCartridgeMark.GenerationProperty, nameof(SaveLibraryRow.Generation));
-        var art = new Image { Aspect = Aspect.AspectFit, IsVisible = false, WidthRequest = 56, HeightRequest = 56 };
-        art.BindingContextChanged += async (_, _) =>
-        {
-            if (art.BindingContext is not SaveLibraryRow row) return;
-            art.IsVisible = false;
-            mark.IsVisible = true;
-            var path = await GameArt.GetIconAsync(row.Entry.Save);
-            if (!ReferenceEquals(art.BindingContext, row)) return; // the row was recycled meanwhile
-            art.Source = path;
-            art.IsVisible = path is not null;
-            mark.IsVisible = path is null;
-        };
-        var icon = new Grid { WidthRequest = 56, HeightRequest = 56, VerticalOptions = LayoutOptions.Center, Children = { mark, art } };
+        _list.InvalidateSurface();
+        _card.InvalidateSurface();
+        RedrawTouch();
+    });
 
-        var title = new Label { TextColor = UiTokens.Ink0, FontFamily = DsChrome.PixelFont, FontSize = 15, LineBreakMode = LineBreakMode.TailTruncation };
-        title.SetBinding(Label.TextProperty, nameof(SaveLibraryRow.Title));
-        var who = new Label { TextColor = UiTokens.Ink0, FontFamily = DsChrome.PixelFont, FontSize = UiTokens.TextSmall, LineBreakMode = LineBreakMode.TailTruncation };
-        who.SetBinding(Label.TextProperty, nameof(SaveLibraryRow.Who));
-        var where = new Label { TextColor = UiTokens.InkSoft, FontFamily = DsChrome.PixelFont, FontSize = UiTokens.TextSmall, LineBreakMode = LineBreakMode.MiddleTruncation };
-        where.SetBinding(Label.TextProperty, nameof(SaveLibraryRow.Where));
-        var tag = new Label
-        {
-            TextColor = UiTokens.InkSoft, FontFamily = DsChrome.PixelFont, FontSize = UiTokens.TextSmall,
-            VerticalTextAlignment = TextAlignment.Center, HorizontalTextAlignment = TextAlignment.End,
-        };
-        tag.SetBinding(Label.TextProperty, nameof(SaveLibraryRow.Tag));
+    // ── The filter tabs ───────────────────────────────────────────────────────
 
-        var text = new VerticalStackLayout { Spacing = 2, Children = { title, who, where } };
-        var row = new Grid
+    private void PaintTabs(object? sender, SKPaintSurfaceEventArgs args)
+    {
+        var canvas = args.Surface.Canvas;
+        var size = new SKSize(args.Info.Width, args.Info.Height);
+        var tabs = _viewModel.Chips.Select((chip, i) => new LivingDexPaint.GenTab($"{chip.Label} {chip.Count}", i == _viewModel.ChipIndex, false)).ToList();
+        _tabHits = LivingDexPaint.PaintGenBar(canvas, size, tabs, alignEnd: true);
+        // L and R turn the tabs: their key stands before them, when there is more than one.
+        if (_tabHits.Length > 1)
         {
-            ColumnSpacing = 10,
-            ColumnDefinitions = [new(GridLength.Auto), new(GridLength.Star), new(GridLength.Auto)],
-            Children = { icon, text, tag },
-        };
-        Grid.SetColumn(text, 1);
-        Grid.SetColumn(tag, 2);
+            var side = size.Height * 0.8f;
+            Kit.PaintKey(canvas, "LR", SKRect.Create(_tabHits[0].Left - side - 6, (size.Height - side) / 2, side, side));
+        }
+    }
 
-        var card = Kit.Row(row, shaded: true, new Thickness(10, 8));
-        card.Margin = new Thickness(0, 0, 0, 4);
-        VisualStateManager.SetVisualStateGroups(card, new VisualStateGroupList
+    private void TouchTabs(object? sender, SKTouchEventArgs args)
+    {
+        var result = _tabFinger.Handle(_tabs, args);
+        if (result is FingerResult.SwipeLeft or FingerResult.SwipeRight)
         {
-            new VisualStateGroup
+            SelectChip(_viewModel.ChipIndex + (result == FingerResult.SwipeLeft ? 1 : -1));
+            return;
+        }
+        if (result != FingerResult.Tap) return;
+        for (var i = 0; i < _tabHits.Length; i++)
+            if (_tabHits[i].Contains(_tabFinger.Start))
             {
-                Name = "CommonStates",
-                States =
-                {
-                    new VisualState { Name = "Normal", Setters = { new Setter { Property = Border.StrokeProperty, Value = Colors.Transparent }, new Setter { Property = VisualElement.BackgroundColorProperty, Value = UiTokens.RowStripe } } },
-                    new VisualState { Name = "Selected", Setters = { new Setter { Property = Border.StrokeProperty, Value = UiTokens.Rim }, new Setter { Property = VisualElement.BackgroundColorProperty, Value = UiTokens.SelectFill } } },
-                },
-            },
-        });
-        return card;
+                if (i != _viewModel.ChipIndex) SelectChip(i);
+                return;
+            }
     }
 
-    private async void OnSelected(object? sender, SelectionChangedEventArgs args)
+    // ── The list ──────────────────────────────────────────────────────────────
+
+    private static float Unit(SKSize size) => size.Width / SavesPaint.ListDesignWidth;
+
+    private static SKRect ListArea(SKSize size)
     {
-        await Task.CompletedTask;
-        if (_padSelecting) { _padSelecting = false; return; } // the pad moved the cursor itself
-        if (args.CurrentSelection.FirstOrDefault() is not SaveLibraryRow row) return;
-        // A touch picks the save: its fiche shows on the right, with its buttons.
-        _index = _viewModel.Rows.IndexOf(row);
-        ShowFiche(row);
+        var unit = Unit(size);
+        return new SKRect(14f * unit, 14f * unit, size.Width - 40f * unit, size.Height - 14f * unit);
     }
 
-    /// <summary>Fills the fiche for <paramref name="row"/>: what the list knows at once, then what the file says.</summary>
-    private async void ShowFiche(SaveLibraryRow? row)
+    private static float RowHeight(SKSize size)
     {
-        try { await FillFicheAsync(row); }
+        var area = ListArea(size);
+        // Never none, even before the list has a size: offsets are divided by it.
+        return Math.Max(1, area.Height / Math.Max(1, (int)(area.Height / (SavesPaint.RowDesign * Unit(size)))));
+    }
+
+    private static SKRect BarArea(SKSize size)
+    {
+        var (area, unit) = (ListArea(size), Unit(size));
+        return new SKRect(size.Width - 50f * unit, area.Top, size.Width - 8f * unit, area.Bottom);
+    }
+
+    private void PaintList(object? sender, SKPaintSurfaceEventArgs args)
+    {
+        var canvas = args.Surface.Canvas;
+        canvas.Clear(SKColors.Transparent);
+        var size = new SKSize(args.Info.Width, args.Info.Height);
+        var unit = Unit(size);
+        StoragePaint.WellPanel(canvas, new SKRect(0, 0, size.Width, size.Height), unit);
+        var rows = _viewModel.Rows;
+        if (rows.Count == 0)
+        {
+            // Said once the library is read: before, the well just waits.
+            if (_viewModel.Status.Length == 0) return;
+            canvas.Save();
+            canvas.Scale(unit);
+            var width = SavesPaint.ListDesignWidth;
+            var lines = SummaryInk.Wrap(_viewModel.Status, 30, width - 120);
+            var y = size.Height / unit / 2 - lines.Count * 20;
+            foreach (var line in lines)
+            {
+                SummaryInk.Draw(canvas, line, width / 2, SummaryInk.Center(y + 18, 30), 30, Pksm.InkSoft, align: SKTextAlign.Center);
+                y += 40;
+            }
+            canvas.Restore();
+            return;
+        }
+        var area = ListArea(size);
+        var rowHeight = RowHeight(size);
+        var visible = Math.Max(1, (int)MathF.Round(area.Height / rowHeight));
+        if (visible != _visible)
+        {
+            _visible = visible;
+            KeepInView();
+        }
+
+        canvas.Save();
+        var first = (int)_top;
+        var between = _top - first;
+        if (between > 0) canvas.ClipRect(new SKRect(0, area.Top, size.Width, area.Bottom));
+        canvas.Translate(area.Left, area.Top - between * rowHeight);
+        canvas.Scale(rowHeight / SavesPaint.RowDesign);
+        var rowWidth = area.Width / (rowHeight / SavesPaint.RowDesign);
+        for (var row = 0; row < _visible + (between > 0 ? 1 : 0) && first + row < rows.Count; row++)
+        {
+            var absolute = first + row;
+            var save = rows[absolute];
+            SavesPaint.PaintRow(canvas, new SKRect(0, row * SavesPaint.RowDesign, rowWidth, (row + 1) * SavesPaint.RowDesign),
+                new SavesPaint.Row(save.Title, save.Who, save.Tag, save.Entry.Save), absolute == _index, Redraw);
+        }
+        canvas.Restore();
+        // In hundredths of a row, so the bar follows a finger too.
+        SearchListPaint.ScrollBar(canvas, BarArea(size), rows.Count * 100, (int)MathF.Round(_top * 100), _visible * 100, unit);
+    }
+
+    private int MostTop => Math.Max(0, _viewModel.Rows.Count - _visible);
+
+    /// <summary>Whole rows again, with the cursor's among them.</summary>
+    private void KeepInView()
+    {
+        _scroller.Stop();
+        _reveal = true;
+        _top = MathF.Round(_top);
+        if (_index < _top) _top = _index;
+        else if (_index >= _top + _visible) _top = _index - _visible + 1;
+        _top = Math.Clamp(_top, 0, MostTop);
+    }
+
+    /// <summary>The list moves under the finger; the cursor and its card stay on their save.</summary>
+    private void ScrollTo(float top)
+    {
+        top = Math.Clamp(top, 0, MostTop);
+        // Less than a pixel from a whole row is that row.
+        if (MathF.Abs(top - MathF.Round(top)) < 0.005f) top = MathF.Round(top);
+        if (top == _top) return;
+        _top = top;
+        _list.InvalidateSurface();
+    }
+
+    private bool MoveCursor(int delta)
+    {
+        var count = _viewModel.Rows.Count;
+        if (count == 0) return true;
+        // A finger moved the list away from the cursor: it goes on from what is in sight.
+        var (first, last) = TouchMode.On ? InSight() : ((int)MathF.Round(_top), (int)MathF.Round(_top) + _visible - 1);
+        var index = Math.Clamp(_index < first ? first : _index > last ? last : _index + delta, 0, count - 1);
+        if (index == _index) return true;
+        _index = index;
+        KeepInView();
+        ShowFiche(Current);
+        Redraw();
+        return true;
+    }
+
+    /// <summary>A tap picks a save; a tap on the picked one shows its card. A drag scrolls, on the bar too; a sideways swipe turns the filters.</summary>
+    private void TouchList(object? sender, SKTouchEventArgs args)
+    {
+        var size = _list.CanvasSize;
+        if (args.ActionType == SKTouchAction.Pressed && _finger.Pressed is null && !_finger.Moving)
+            _onBar = MostTop > 0 && args.Location.X >= BarArea(size).Left;
+        var result = _finger.Handle(_list, args);
+        if (_onBar)
+        {
+            _scroller.Stop();
+            if (_finger.Pressed is null && !_finger.Moving) return;
+            // The middle of the shown rows goes under the finger.
+            var bar = BarArea(size);
+            ScrollTo((_finger.At.Y - bar.Top) / Math.Max(1, bar.Height) * _viewModel.Rows.Count - _visible / 2f);
+            return;
+        }
+        var tapped = _scroller.Handle(args);
+        if (result is FingerResult.SwipeLeft or FingerResult.SwipeRight)
+        {
+            SelectChip(_viewModel.ChipIndex + (result == FingerResult.SwipeLeft ? 1 : -1));
+            return;
+        }
+        if (tapped is not { } at) return;
+        var area = ListArea(size);
+        if (!area.Contains(at)) return;
+        var hit = (int)(_top + (at.Y - area.Top) / RowHeight(size));
+        if (hit >= _viewModel.Rows.Count) return;
+        if (hit == _index)
+        {
+            ShowCardAsync(_viewModel.Rows[hit]).Observe("saves", ReportError);
+            return;
+        }
+        _index = hit;
+        ShowFiche(Current, atOnce: true);
+        Redraw();
+    }
+
+    // ── The card ──────────────────────────────────────────────────────────────
+
+    /// <summary>Fills the card for <paramref name="row"/>: what the list knows at once, then what the file says.</summary>
+    private async void ShowFiche(SaveLibraryRow? row, bool atOnce = false)
+    {
+        try { await FillFicheAsync(row, atOnce); }
         catch (Exception error)
         {
             // async void: an escaping exception would close the app.
             AppLog.Error("saves", "The save details could not be shown", error);
-            if (ReferenceEquals(_shown, row)) _ficheFacts.Text = "This file could not be read for more.";
+            if (ReferenceEquals(_shown, row))
+            {
+                _unreadable = true;
+                Redraw();
+            }
         }
     }
 
-    private async Task FillFicheAsync(SaveLibraryRow? row)
+    private async Task FillFicheAsync(SaveLibraryRow? row, bool atOnce)
     {
         var turn = ++_ficheTurn;
         _shown = row;
-        _fiche.IsVisible = row is not null;
-        _ficheEmpty.IsVisible = row is null;
+        _insight = null;
+        _unreadable = false;
+        Redraw();
         if (row is null) return;
 
-        _ficheTitle.Text = row.Title;
-        _ficheTag.Text = row.Tag.Length > 0 ? row.Tag : "On Home";
-        _ficheWhere.Text = row.Where;
-        _ficheFacts.Text = "Reading the save…";
-        _ficheMark.Generation = row.Generation;
-        _ficheMark.IsVisible = true;
-        _ficheArt.IsVisible = false;
-        _insight = null;
-        _ficheParty.InvalidateSurface();
-
-        var path = await GameArt.GetIconAsync(row.Entry.Save);
-        if (turn != _ficheTurn) return;
-        _ficheArt.Source = path;
-        _ficheArt.IsVisible = path is not null;
-        _ficheMark.IsVisible = path is null;
-
-        // A moment's pause: a cursor running down the list does not read every file.
-        await Task.Delay(180);
+        // A moment's pause: a cursor running down the list does not read every file. A finger chose this one.
+        if (!atOnce) await Task.Delay(180);
         if (turn != _ficheTurn) return;
         var insight = await _viewModel.InsightAsync(row);
         if (turn != _ficheTurn) return;
         _insight = insight;
-        _ficheFacts.Text = insight is null
-            ? "This file could not be read for more."
-            : string.Join('\n', SaveInsights.Lines(insight, _viewModel.SpeciesName).Where(line => !line.StartsWith("Party", StringComparison.Ordinal)));
-        _ficheParty.InvalidateSurface();
+        _unreadable = insight is null;
+        Redraw();
     }
 
-    /// <summary>The party as the box icons, six seats wide.</summary>
-    private void PaintParty(object? sender, SKPaintSurfaceEventArgs args)
+    private static string Count(long value) => value.ToString("N0", System.Globalization.CultureInfo.InvariantCulture);
+
+    /// <summary>
+    /// The card for a save: its party and its facts once the file is read, its name and file at once.
+    /// What the save's own row says (trainer, play time, emulator) is not said again.
+    /// </summary>
+    private SavesPaint.Card? CardOf(SaveLibraryRow? row)
     {
-        var canvas = args.Surface.Canvas;
-        canvas.Clear(SKColors.Transparent);
-        if (_insight?.PartyMembers is not { Count: > 0 } party) return;
-        var seat = args.Info.Width / 6f;
-        var height = Math.Min(args.Info.Height, seat * 0.75f);
-        var sampling = new SKSamplingOptions(SKFilterMode.Nearest, SKMipmapMode.None);
-        for (var i = 0; i < party.Count && i < 6; i++)
+        if (row is null) return null;
+        var save = row.Entry.Save;
+        var facts = new List<SavesPaint.Fact>();
+        IReadOnlyList<SavesPaint.Member>? party = null;
+        string? note = null;
+        if (_insight is { } insight)
         {
-            var look = party[i].Look;
-            var dest = SKRect.Create(i * seat + (seat - height / 0.75f) / 2, (args.Info.Height - height) / 2, height / 0.75f, height);
-            if (!_sprites.TryGetShowdownIcon(look, RepaintParty, out var sheet, out var cell)) continue; // still loading
-            if (sheet is not null)
-            {
-                canvas.DrawImage(SpriteImages.Of(sheet), SKRect.Create(cell.Left, cell.Top, cell.Width, cell.Height), dest, sampling, null);
-                continue;
-            }
-            if (_sprites.GetSprite(look) is { } sprite) canvas.DrawImage(SpriteImages.Of(sprite), dest, sampling);
-            else _sprites.Warm(look, RepaintParty);
+            facts.Add(new("ID No.", insight.Ids.TidText));
+            if (insight.Badges is { Total: > 0 } badges) facts.Add(new("Badges", $"{badges.Earned} of {badges.Total}"));
+            if (insight.DexTotal > 0) facts.Add(new("Pokédex", Count(insight.DexCaught)));
+            if (insight.Money > 0) facts.Add(new("Money", Count(insight.Money)));
+            facts.Add(new("In boxes", Count(insight.Boxed)));
+            facts.Add(new("Shiny", Count(insight.Shiny)));
+            party = [.. (insight.PartyMembers ?? []).Select(MemberOf)];
         }
+        else
+        {
+            note = _unreadable ? "PKForge couldn't read more from this file." : "Reading the save…";
+        }
+        var lines = new List<string>
+        {
+            $"Generation {save.Generation}" + (save.Language is { Length: > 0 } language ? $" · {language}" : ""),
+            save.FolderHint is { Length: > 0 } folder ? $"{folder} · {save.FileName}" : save.FileName,
+        };
+        if (save.LastModified is { } modified) lines.Add($"Last changed {RestorePoints.When(modified, DateTimeOffset.Now)}");
+        return new SavesPaint.Card(row.Title, party, facts, note, lines);
     }
 
-    /// <summary>The sprite loader calls back from its own thread: the repaint goes to the UI thread.</summary>
-    private void RepaintParty() => MainThread.BeginInvokeOnMainThread(_ficheParty.InvalidateSurface);
-
-    private async Task OpenAsync(SaveLibraryRow row)
+    private SavesPaint.Member MemberOf(SlotSummary slot)
     {
-        await Navigation.PopAsync();
-        if (OpenSave is not null) await OpenSave(row.Entry.Save);
+        if (slot.IsEgg) return new SavesPaint.Member(slot.Look, "EGG", true, null);
+        var species = slot.Species ?? 0;
+        var type = HabitatCatalog.TypesFor(species, slot.Form).FirstOrDefault(t => t > 0);
+        return new SavesPaint.Member(slot.Look, _viewModel.SpeciesName(species).ToUpperInvariant(), false, type > 0 ? type - 1 : null);
     }
+
+    private async Task OpenAsync(DetectedSave save)
+    {
+        if (_leaving) return;
+        _leaving = true;
+        await Navigation.PopAsync(false);
+        if (OpenSave is not null) await OpenSave(save);
+    }
+
+    /// <summary>What a button asked for stopped on an error: said at once, not left to look like a dead button.</summary>
+    private void ReportError(Exception error) => _toast.Show(ErrorText.Plain(error), NoticeTone.Problem);
 
     public bool OnPadButton(PadButton button)
     {
+        _touchBoard?.Drop();
+        var was = _index;
+        var taken = Press(button);
+        // The cursor is where it was: no tick.
+        if (_index == was) IPlatformApplication.Current?.Services.GetService<GamepadRouter>()?.Still();
+        return taken;
+    }
+
+    private bool Press(PadButton button)
+    {
         // The museum (or its loading screen) owns the pad while it opens and stays up.
         if (_museumOpen) return true;
-        var row = _index >= 0 && _index < _viewModel.Rows.Count ? _viewModel.Rows[_index] : null;
+        var row = Current;
         switch (button)
         {
             case PadButton.Up: return MoveCursor(-1);
             case PadButton.Down: return MoveCursor(1);
-            // With no cursor yet, a button first puts it on the first save.
             case PadButton.A:
-                if (row is null) return MoveCursor(1);
-                _ = ShowActionsAsync(row);
+                if (row is not null) OpenAsync(row.Entry.Save).Observe("saves", ReportError);
                 return true;
             case PadButton.Y:
-                if (row is null) return MoveCursor(1);
-                _ = SnapshotAsync(row);
+                if (row is not null) SnapshotAsync(row).Observe("saves", ReportError);
                 return true;
             case PadButton.X:
-                if (row is null) return MoveCursor(1);
-                _ = _viewModel.SetOnShelfAsync(row, !row.Entry.OnShelf);
+                if (row is not null) ShowCardAsync(row).Observe("saves", ReportError);
                 return true;
-            case PadButton.Start:
-                if (row is null) return MoveCursor(1);
-                _ = OpenAsync(row);
-                return true;
+            case PadButton.Start: MuseumAsync().Observe("saves", ReportError); return true;
             case PadButton.L: SelectChip(_viewModel.ChipIndex - 1); return true;
             case PadButton.R: SelectChip(_viewModel.ChipIndex + 1); return true;
-            case PadButton.Select: _ = MuseumAsync(); return true;
             case PadButton.B: _ = Navigation.PopAsync(); return true;
             default: return true; // own the pad while this page is up
         }
     }
 
-    /// <summary>The Hall of Fame museum over this page; A on a hall opens that save.</summary>
+    /// <summary>The Hall of Fame of every save over this page; A on one opens it.</summary>
     private async Task MuseumAsync()
     {
         if (_museumOpen) return;
         _museumOpen = true;
         SaveLibraryRow? chosen;
-        try { chosen = await MuseumScreen.ShowAsync(_hostGrid, _viewModel, _sprites); }
+        try { chosen = await HallTour.ShowAsync(_hostGrid, _viewModel, _sprites); }
         catch (Exception error)
         {
             AppLog.Error("museum", "The museum could not open", error);
+            _toast.Show($"The museum couldn't open. {ErrorText.Plain(error)}");
             return;
         }
         finally { _museumOpen = false; }
-        if (chosen is not null) await OpenAsync(chosen);
+        if (chosen is not null) await OpenAsync(chosen.Entry.Save);
     }
 
     private bool _museumOpen;
 
-    private bool MoveCursor(int delta)
+    /// <summary>The save's card over this page; L and R turn the saves of the list.</summary>
+    private async Task ShowCardAsync(SaveLibraryRow row)
     {
-        if (_viewModel.Rows.Count == 0) return true;
-        _index = Math.Clamp(_index < 0 ? 0 : _index + delta, 0, _viewModel.Rows.Count - 1);
-        // Only a real change fires SelectionChanged: set on a clamped move, the flag would stick
-        // and swallow the next tap, leaving the highlight on one row and the actions on another.
-        if (!Equals(_list.SelectedItem, _viewModel.Rows[_index])) _padSelecting = true;
-        _list.SelectedItem = _viewModel.Rows[_index];
-        _list.ScrollTo(_index, position: ScrollToPosition.MakeVisible, animate: false);
-        ShowFiche(_viewModel.Rows[_index]);
-        return true;
-    }
-
-    private async Task ShowActionsAsync(SaveLibraryRow row)
-    {
-        var save = row.Entry.Save;
-        var options = new List<PadOption>
+        if (IPlatformApplication.Current?.Services.GetService<GameCardModel>() is not { } model) return;
+        var end = await GameCard.ShowAsync(_hostGrid, _sprites, model, row.Entry.Save.DocumentId, () => [.. _viewModel.Rows.Select(shown => model.Find(shown.Entry.Save.DocumentId) ?? shown.Entry.Save)]);
+        if (end.Open is { } save)
         {
-            new(OpenOption, IconPath: "game"),
-            new(SnapshotOption, IconPath: "history", Detail: "A copy of it as it is now."),
-            new(DetailsOption, IconPath: "info", Detail: "Party, boxes, Pokédex, file."),
-            new(JournalOption, IconPath: "report"),
-            new(HistoryOption, IconPath: "history", Detail: row.Snapshots == 0 ? "Put it back as it was." : $"And your {(row.Snapshots == 1 ? "snapshot" : $"{row.Snapshots} snapshots")}."),
-            new(IdentityOption, IconPath: "palette"),
-            row.Entry.OnShelf
-                ? new(HideOption, IconPath: "close")
-                : new(ShowOption, IconPath: "show"),
-            new(ExportOption, IconPath: "export"),
-        };
-        if (row.Snapshots > 0)
-            options.Insert(2, new PadOption(RestoreSnapshotOption, IconPath: "history"));
-        // The playthrough's copies, grouped under this entry.
-        if (row.Versions.Count > 0)
-            options.Add(new PadOption(VersionsOption, IconPath: "file", Detail: $"{row.Versions.Count} other file{(row.Versions.Count == 1 ? "" : "s")} of this adventure."));
-        // Cartridge saves only: .sav, .srm and .dsv are the same memory in other wrappers.
-        if (save.Generation is >= 1 and <= 5)
-            options.Add(new PadOption(ConvertOption, IconPath: "export", Detail: "A new file. The original stays."));
-        // Only when the game has another save to compare it with.
-        if (_viewModel.SameGame(row).Count > 0)
-            options.Add(new PadOption(CompareOption, IconPath: "report"));
-        var choice = await PadMenu.ShowAsync(_hostGrid, row.Title, $"{row.Who}\n{row.Where}", [.. options]);
-        switch (choice)
-        {
-            case HistoryOption:
-                await Navigation.PopAsync();
-                if (OpenRestorePoints is not null) await OpenRestorePoints(save);
-                break;
-            case ExportOption:
-                await _viewModel.ExportAsync(row);
-                break;
-            case RestoreSnapshotOption:
-                await RestoreSnapshotAsync(row);
-                break;
-            case VersionsOption:
-                await VersionsAsync(row);
-                break;
-            case ConvertOption:
-                await ConvertAsync(row);
-                break;
-            case CompareOption:
-                await CompareAsync(row);
-                break;
-            case OpenOption:
-                await OpenAsync(row);
-                break;
-            case SnapshotOption:
-                await SnapshotAsync(row);
-                break;
-            case IdentityOption:
-                await SaveIdentitySheet.ShowAsync(_hostGrid, _viewModel.Picker, save, offerOpen: false);
-                await _viewModel.LoadAsync(keepStatus: true);
-                break;
-            case HideOption:
-                await _viewModel.SetOnShelfAsync(row, onShelf: false);
-                break;
-            case ShowOption:
-                await _viewModel.SetOnShelfAsync(row, onShelf: true);
-                break;
-            case JournalOption:
-            {
-                var overlay = LoadingOverlay.Show(_hostGrid, "Reading the save…", "Nothing is written.");
-                (BackupInfo? Since, IReadOnlyList<JournalFact> Facts)? journal;
-                try { journal = await _viewModel.JournalAsync(row); }
-                finally { overlay.Close(); }
-                var text = journal switch
-                {
-                    null => "The save or its restore point could not be read.",
-                    { Since: null } => "No restore point of this save yet.",
-                    { Since: { } since, Facts: var facts } =>
-                        $"Since {(SaveLibrary.SnapshotName(since.ChangeDescription) is { } name ? $"the snapshot \"{name}\"" : "the last restore point")} ({RestorePoints.When(since.CreatedUtc, DateTimeOffset.Now)}):\n{SaveJournal.Report(facts)}",
-                };
-                await PadMenu.ShowAsync(_hostGrid, $"{row.Title}: what changed", text, "OK");
-                break;
-            }
-            case DetailsOption:
-            {
-                var overlay = LoadingOverlay.Show(_hostGrid, "Reading the save…", "Nothing is written.");
-                SaveInsight? insight;
-                try { insight = await _viewModel.InsightAsync(row); }
-                finally { overlay.Close(); }
-                await PadMenu.ShowAsync(_hostGrid, row.Title, Details(row, insight), "OK");
-                break;
-            }
+            await OpenAsync(save);
+            return;
         }
+        await _viewModel.LoadAsync(keepStatus: true);
+        // The cursor goes where the card was left, if the list still shows it.
+        if (_viewModel.Rows.ToList().FindIndex(shown => shown.Entry.Save.DocumentId == end.LastSeen) is >= 0 and var at) _index = at;
+        Refresh();
     }
 
     private async Task SnapshotAsync(SaveLibraryRow row)
@@ -581,127 +514,5 @@ public sealed class SaveLibraryPage : ContentPage, IPadHandler
         var name = await TextPopup.ShowLineAsync(_hostGrid, $"Snapshot of {row.Title}", "A name, like: before the League", "");
         if (name is null) return;
         await _viewModel.SnapshotAsync(row, name);
-    }
-
-    /// <summary>Lists the save's snapshots and restores the one picked, once the player confirms.</summary>
-    private async Task RestoreSnapshotAsync(SaveLibraryRow row)
-    {
-        var snapshots = await _viewModel.SnapshotsAsync(row);
-        if (snapshots.Count == 0) return;
-        var options = snapshots.Select((point, i) => new PadOption($"{i + 1}. {SaveLibrary.SnapshotName(point.ChangeDescription)}", IconPath: "history",
-            Detail: $"kept {RestorePoints.When(point.CreatedUtc, DateTimeOffset.Now)}")).ToArray();
-        var picked = await PadMenu.ShowAsync(_hostGrid, "Restore a snapshot", Place(row), options);
-        if (picked is null) return;
-        var snapshot = snapshots[Array.FindIndex(options, option => option.Label == picked)];
-        // Hardcore restores are checked for Pokémon that would come back twice: that check lives in Restore points.
-        if (HardcoreMode.IsOn)
-        {
-            await PadMenu.ShowAsync(_hostGrid, "Restore a snapshot",
-                $"{HardcoreMode.Marker}: open {row.Title} and restore it from Restore points, which checks that no Pokémon would exist twice.", "OK");
-            return;
-        }
-        var confirmed = await PadMenu.ConfirmAsync(_hostGrid, "Restore this snapshot?",
-            $"Put {Place(row)} back as it was in \"{SaveLibrary.SnapshotName(snapshot.ChangeDescription)}\" ({RestorePoints.When(snapshot.CreatedUtc, DateTimeOffset.Now)})? Restore points can undo it.",
-            "Restore");
-        if (!confirmed) return;
-        var overlay = LoadingOverlay.Show(_hostGrid, "Restoring…");
-        try { await _viewModel.RestoreSnapshotAsync(row, snapshot); }
-        finally { overlay.Close(); }
-    }
-
-    /// <summary>The other files of this playthrough, newest first; picking one offers its own actions.</summary>
-    private async Task VersionsAsync(SaveLibraryRow row)
-    {
-        var options = row.Versions.Select((version, i) => new PadOption($"{i + 1}. {Place(version)}", IconPath: "file",
-            Detail: string.Join(" · ", new[] { version.Entry.Tag, version.Entry.Save.LastModified is { } changed ? $"changed {RestorePoints.When(changed, DateTimeOffset.Now)}" : "" }
-                .Where(part => part.Length > 0)))).ToArray();
-        var picked = await PadMenu.ShowAsync(_hostGrid, $"{row.Title}: other versions", $"Newest first. Shown: {Place(row)}", options);
-        if (picked is null) return;
-        await ShowActionsAsync(row.Versions[Array.FindIndex(options, option => option.Label == picked)]);
-    }
-
-    /// <summary>Offers the other emulator formats; a conversion is written as a new file, never over the original.</summary>
-    private async Task ConvertAsync(SaveLibraryRow row)
-    {
-        var overlay = LoadingOverlay.Show(_hostGrid, "Reading the save…", "Nothing is written.");
-        IReadOnlyList<(SaveContainer Target, SaveConversion Result)> conversions;
-        try { conversions = await _viewModel.ConversionsAsync(row); }
-        finally { overlay.Close(); }
-        if (conversions.Count == 0) return;
-
-        static string Label(SaveContainer target) => target switch
-        {
-            SaveContainer.RetroArch => "RetroArch (.srm)",
-            SaveContainer.DeSmuME => "DraStic / DeSmuME (.dsv)",
-            _ => "mGBA, melonDS and others (.sav)",
-        };
-        var options = conversions.Select(option => new PadOption(Label(option.Target), IconPath: "export",
-            Detail: option.Result.Succeeded ? $"As {option.Result.FileName}" : option.Result.Refusal)).ToArray();
-        var picked = await PadMenu.ShowAsync(_hostGrid, "Convert for another emulator",
-            null, options);
-        if (picked is null) return;
-        var chosen = conversions[Array.FindIndex(options, option => option.Label == picked)].Result;
-        if (!chosen.Succeeded)
-        {
-            await PadMenu.ShowAsync(_hostGrid, "Convert", chosen.Refusal, "OK");
-            return;
-        }
-        await _viewModel.WriteConversionAsync(row, chosen);
-    }
-
-    /// <summary>Picks another save of the same game and says what each holds that the other lacks.</summary>
-    private async Task CompareAsync(SaveLibraryRow row)
-    {
-        var others = _viewModel.SameGame(row);
-        if (others.Count == 0) return;
-        var other = others[0];
-        if (others.Count > 1)
-        {
-            // Told apart by folder and date: saves of one game share its name, and a copy its file name.
-            var options = others.Select((o, i) => new PadOption($"{i + 1}. {Place(o)}", IconPath: "file",
-                Detail: o.Entry.Save.LastModified is { } changed ? $"changed {RestorePoints.When(changed, DateTimeOffset.Now)}" : null)).ToArray();
-            var picked = await PadMenu.ShowAsync(_hostGrid, "Compare with", Place(row), options);
-            if (picked is null) return;
-            other = others[Array.FindIndex(options, option => option.Label == picked)];
-        }
-
-        var overlay = LoadingOverlay.Show(_hostGrid, "Comparing…");
-        SaveComparison? comparison;
-        try { comparison = await _viewModel.CompareAsync(row, other); }
-        finally { overlay.Close(); }
-        if (comparison is null)
-        {
-            await PadMenu.ShowAsync(_hostGrid, "Compare", "One of the two saves could not be read.", "OK");
-            return;
-        }
-
-        string Names(IReadOnlyList<SlotSummary> slots) => slots.Count == 0 ? "nothing"
-            : string.Join(", ", slots.Take(12).Select(slot => (slot.IsShiny ? "shiny " : "") + (slot.Nickname ?? _viewModel.SpeciesName(slot.Species ?? 0))))
-              + (slots.Count > 12 ? $" and {slots.Count - 12} more" : "");
-        var message = comparison.OnlyInFirst.Count == 0 && comparison.OnlyInSecond.Count == 0
-            ? $"Both hold the same {comparison.InBoth} Pokémon.\n{Place(row)}\n{Place(other)}"
-            : $"{comparison.InBoth} Pokémon are in both.\n" +
-              $"Only in {Place(row)} ({comparison.OnlyInFirst.Count}): {Names(comparison.OnlyInFirst)}\n" +
-              $"Only in {Place(other)} ({comparison.OnlyInSecond.Count}): {Names(comparison.OnlyInSecond)}";
-        await PadMenu.ShowAsync(_hostGrid, $"{row.Title}: two saves", message, "OK");
-    }
-
-    /// <summary>A save by where it lives ("nds/backup/Platinum.sav"): what tells two files of one game apart.</summary>
-    private static string Place(SaveLibraryRow row) =>
-        row.Entry.Save.FolderHint is { Length: > 0 } folder ? $"{folder}/{row.Entry.Save.FileName}" : row.Entry.Save.FileName;
-
-    private string Details(SaveLibraryRow row, SaveInsight? insight)
-    {
-        var save = row.Entry.Save;
-        // What is in the save first, then where the file lives.
-        var lines = new List<string>();
-        if (insight is not null) lines.AddRange(SaveInsights.Lines(insight, _viewModel.SpeciesName));
-        else if (save.TrainerName is { Length: > 0 } trainer) lines.Add($"Trainer {trainer}" + (save.PlayTime is { Length: > 0 } time ? $" · {time} played" : ""));
-        lines.Add($"{SaveDescriptions.EmulatorName(save.Emulator)} · Generation {save.Generation}" + (save.Language is { Length: > 0 } language ? $" · {language}" : ""));
-        lines.Add($"{save.FolderHint ?? "A single file you opened"} · {save.FileName}");
-        if (save.LastModified is { } modified) lines.Add($"Last changed {RestorePoints.When(modified, DateTimeOffset.Now)}");
-        lines.Add(row.Entry.OnShelf ? "On the Home shelf." : save.IsCopy ? "A backup copy, set aside from Home." : "Hidden from Home.");
-        lines.Add(row.Snapshots == 0 ? "No snapshot yet." : $"{row.Snapshots} snapshot{(row.Snapshots == 1 ? "" : "s")} kept in Restore points.");
-        return string.Join('\n', lines);
     }
 }

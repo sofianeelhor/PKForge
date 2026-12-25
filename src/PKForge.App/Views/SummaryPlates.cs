@@ -191,10 +191,10 @@ internal static class SummaryChrome
 
     private static void Gradient(SKCanvas c, SKRect r, float radius, SKColor top, SKColor bottom)
     {
-        using var shader = SKShader.CreateLinearGradient(new SKPoint(0, r.Top), new SKPoint(0, r.Bottom), [top, bottom], SKShaderTileMode.Clamp);
+        using var shader = PixelArt.LinearGradient(new SKPoint(0, r.Top), new SKPoint(0, r.Bottom), [top, bottom], SKShaderTileMode.Clamp);
         Fill.Shader = shader;
         Fill.Color = SKColors.White;
-        c.DrawRoundRect(r, radius, radius, Fill);
+        c.DrawRoundRectPx(r, radius, radius, Fill);
         Fill.Shader = null;
     }
 
@@ -203,7 +203,7 @@ internal static class SummaryChrome
         Line.Color = color;
         Line.StrokeWidth = width;
         var inset = width / 2;
-        c.DrawRoundRect(SKRect.Inflate(r, -inset, -inset), radius, radius, Line);
+        c.DrawRoundRectPx(SKRect.Inflate(r, -inset, -inset), radius, radius, Line);
     }
 
     /// <summary>
@@ -216,11 +216,11 @@ internal static class SummaryChrome
         if (shadow)
         {
             Fill.Color = Pksm.LogoVoid.WithAlpha(0x88);
-            c.DrawRoundRect(new SKRect(r.Left + 3, r.Top + 3, r.Right + 3, r.Bottom + 3), PanelRadius, PanelRadius, Fill);
+            c.DrawRoundRectPx(new SKRect(r.Left + 3, r.Top + 3, r.Right + 3, r.Bottom + 3), PanelRadius, PanelRadius, Fill);
         }
         // Solid body (cheap to raster on tall pages) with the soft light along its top edge.
         Fill.Color = body;
-        c.DrawRoundRect(r, PanelRadius, PanelRadius, Fill);
+        c.DrawRoundRectPx(r, PanelRadius, PanelRadius, Fill);
         var light = new SKRect(r.Left + 2, r.Top + 2, r.Right - 2, r.Top + Math.Min(26, r.Height / 3));
         Gradient(c, light, PanelRadius - 2, Lighter(body, 0.05f), body);
         Stroke(c, r, PanelRadius, Pksm.PaperEdge, 2);
@@ -234,12 +234,12 @@ internal static class SummaryChrome
     {
         var body = accent ?? Pksm.HeaderBlue;
         Fill.Color = Pksm.ButtonBlueDeep;
-        c.DrawRoundRect(r, StripRadius, StripRadius, Fill);
+        c.DrawRoundRectPx(r, StripRadius, StripRadius, Fill);
         var inner = SKRect.Inflate(r, -1.5f, -1.5f);
         Gradient(c, inner, StripRadius - 1, Lighter(body, 0.16f), Darker(body, 0.1f));
         // The soft 3DS highlight across the upper half.
         Fill.Color = SKColors.White.WithAlpha(0x16);
-        c.DrawRoundRect(new SKRect(inner.Left + 1, inner.Top + 1, inner.Right - 1, inner.MidY), StripRadius - 2, StripRadius - 2, Fill);
+        c.DrawRoundRectPx(new SKRect(inner.Left + 1, inner.Top + 1, inner.Right - 1, inner.MidY), StripRadius - 2, StripRadius - 2, Fill);
         var baseline = SummaryInk.Center(r.MidY, size);
         SummaryInk.Draw(c, title, r.Left + 10 + 1, baseline + 1, size, Pksm.LogoVoid.WithAlpha(0x90), bold: true);
         SummaryInk.Draw(c, title, r.Left + 10, baseline, size, SKColors.White, bold: true);
@@ -256,7 +256,7 @@ internal static class SummaryChrome
         if (active)
         {
             Fill.Color = Pksm.ButtonBlueDeep;
-            c.DrawRoundRect(r, StripRadius, StripRadius, Fill);
+            c.DrawRoundRectPx(r, StripRadius, StripRadius, Fill);
             var inner = SKRect.Inflate(r, -1.5f, -1.5f);
             Gradient(c, inner, StripRadius - 1, Lighter(accent, 0.18f), Darker(accent, 0.08f));
             Stroke(c, inner, StripRadius - 1, Pksm.Ink.WithAlpha(0x70), 1.2f);
@@ -265,7 +265,7 @@ internal static class SummaryChrome
         else
         {
             Fill.Color = Pksm.ButtonBlueDeep;
-            c.DrawRoundRect(r, StripRadius, StripRadius, Fill);
+            c.DrawRoundRectPx(r, StripRadius, StripRadius, Fill);
             var inner = SKRect.Inflate(r, -1, -1);
             Gradient(c, inner, StripRadius - 1, Lighter(Pksm.LogoDeck, 0.04f), Darker(Pksm.LogoDeck, 0.05f));
             Stroke(c, inner, StripRadius - 1, Pksm.LogoGrid, 1.5f);
@@ -280,7 +280,7 @@ internal static class SummaryChrome
     public static void Gauge(SKCanvas c, SKRect track, float fraction, SKColor color)
     {
         Fill.Color = Pksm.LogoVoid;
-        c.DrawRoundRect(track, track.Height / 2, track.Height / 2, Fill);
+        c.DrawRoundRectPx(track, track.Height / 2, track.Height / 2, Fill);
         var fill = new SKRect(track.Left + 1, track.Top + 1, track.Left + 1 + Math.Max(track.Height, (track.Width - 2) * Math.Clamp(fraction, 0, 1)), track.Bottom - 1);
         Gradient(c, fill, fill.Height / 2, Lighter(color, 0.22f), color);
     }
@@ -288,12 +288,12 @@ internal static class SummaryChrome
     public static void Divider(SKCanvas c, float left, float right, float y)
     {
         Fill.Color = Pksm.PaperEdge.WithAlpha(0x70);
-        c.DrawRect(new SKRect(left, y, right, y + 1), Fill);
+        c.DrawRectPx(new SKRect(left, y, right, y + 1), Fill);
     }
 
     public static void Band(SKCanvas c, SKRect r, SKColor color)
     {
         Fill.Color = color;
-        c.DrawRect(r, Fill);
+        c.DrawRectPx(r, Fill);
     }
 }

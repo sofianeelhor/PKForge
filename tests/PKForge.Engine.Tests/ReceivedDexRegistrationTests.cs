@@ -8,8 +8,7 @@ namespace PKForge.Engine.Tests;
 /// <summary>
 /// A Pokémon that arrives from outside the save (bank transfer, .pk import, a catch)
 /// must register in that save's Pokédex, exactly as it would if the game had handed it
-/// over. Reported case: a Pokémon moved from the Bank into Pokémon Yellow never showed
-/// as owned. Edits to Pokémon already in the save stay surgical and must not touch it.
+/// over. Edits to Pokémon already in the save stay surgical and must not touch it.
 /// </summary>
 public sealed class ReceivedDexRegistrationTests
 {
@@ -60,10 +59,7 @@ public sealed class ReceivedDexRegistrationTests
         }
     }
 
-    /// <summary>
-    /// "When creating a Pokémon it is not registered in the Pokédex the way PKHeX does."
-    /// A Pokémon the player creates is one they now own, in every game.
-    /// </summary>
+    /// <summary>A Pokémon the player creates is one they now own, in every game.</summary>
     [Theory]
     [InlineData(1)]
     [InlineData(3)]

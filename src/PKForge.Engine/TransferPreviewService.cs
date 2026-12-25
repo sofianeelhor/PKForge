@@ -103,7 +103,7 @@ public sealed class TransferPreviewService
                     ? "It crosses with everything it has. Only its met place becomes an in-game trade."
                     : fitted
                     ? adjustments.Count == 0 ? "It arrives with everything it has." : "Everything else arrives as it is."
-                    : "Conversion details are not available for this game's engine; the transfer itself is unchanged."],
+                    : "PKForge can't tell what changes in this game."],
                 TransferLegality.Unknown,
                 ["PKForge can't check legality in this game."], adjustments);
         }
@@ -156,10 +156,7 @@ public sealed class TransferPreviewService
             yield return line;
 
         if (before.Ability != after.Ability)
-        {
-            var reason = crossGen ? " (re-derived from the ability slot in the target game's species data)" : "";
-            yield return $"Ability: {AbilityName(before.Ability)} → {AbilityName(after.Ability)}{reason}.";
-        }
+            yield return $"Ability: {AbilityName(before.Ability)} → {AbilityName(after.Ability)}.";
         if (before.Nature != after.Nature)
             yield return $"Nature: {NatureName(before.Nature)} → {NatureName(after.Nature)}.";
         if (before.Gender != after.Gender)
@@ -182,10 +179,7 @@ public sealed class TransferPreviewService
 
         var ivs = DiffIvs(before, after);
         if (ivs.Length > 0)
-        {
-            var reason = before.Format <= 2 ? " (Gen 1-2 stat DNA does not map 1:1 to modern IVs)" : "";
-            yield return $"IVs rewritten: {string.Join(", ", ivs)}{reason}.";
-        }
+            yield return $"IVs rewritten: {string.Join(", ", ivs)}.";
 
         var beforeBall = BallName(before.Ball, before.Format);
         var afterBall = BallName(after.Ball, after.Format);
@@ -223,18 +217,19 @@ public sealed class TransferPreviewService
 
     private IEnumerable<string> DiffMoves(PKM before, PKM after)
     {
-        var b = new[] { before.Move1, before.Move2, before.Move3, before.Move4 };
-        var a = new[] { after.Move1, after.Move2, after.Move3, after.Move4 };
-        for (var i = 0; i < 4; i++)
+        // As sets: a conversion puts the moves it keeps first, so the same move can stand in another slot.
+        ushort[] b = [before.Move1, before.Move2, before.Move3, before.Move4];
+        ushort[] a = [after.Move1, after.Move2, after.Move3, after.Move4];
+        var gone = b.Where(move => move != 0 && !a.Contains(move)).ToList();
+        var come = a.Where(move => move != 0 && !b.Contains(move)).ToList();
+        for (var i = 0; i < Math.Max(gone.Count, come.Count); i++)
         {
-            if (b[i] == a[i])
-                continue;
-            if (a[i] == 0)
-                yield return $"Moves: {MoveName(b[i])} will be lost (the target format cannot hold it).";
-            else if (b[i] == 0)
-                yield return $"Moves: slot {i + 1} gains {MoveName(a[i])}.";
+            if (i >= come.Count)
+                yield return $"Moves: {MoveName(gone[i])} will be lost (the target format cannot hold it).";
+            else if (i >= gone.Count)
+                yield return $"Moves: slot {Array.IndexOf(a, come[i]) + 1} gains {MoveName(come[i])}.";
             else
-                yield return $"Moves: {MoveName(b[i])} → {MoveName(a[i])}.";
+                yield return $"Moves: {MoveName(gone[i])} → {MoveName(come[i])}.";
         }
     }
 

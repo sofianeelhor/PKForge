@@ -111,14 +111,14 @@ public sealed partial class ParkLife
                 {
                     script.Then(shiny, new Spark(ParkEffectKind.Shine));
                     script.Beat(2200, a => a == shiny ? (ParkPose.Pose, ParkEmote.Sparkle) : (ParkPose.Idle, ParkEmote.Sparkle));
-                    journal = $"{plain.Resident.Name} could not stop staring at {shiny.Resident.Name}, one of its own kind in all the wrong colours. " +
+                    journal = $"{plain.Resident.Name} could not stop staring at {shiny.Resident.Name}, one of its own kind in all the wrong colors. " +
                         $"{shiny.Resident.Name} pretended not to notice, and posed a little.";
                 }
                 else
                 {
                     script.Beat(1500, _ => (ParkPose.Idle, ParkEmote.Ellipsis));
                     script.Beat(1400, _ => (ParkPose.Nod, ParkEmote.Heart));
-                    journal = $"{plain.Resident.Name} met {shiny.Resident.Name}: the same kind, different colours. " +
+                    journal = $"{plain.Resident.Name} met {shiny.Resident.Name}: the same kind, different colors. " +
                         "They walked round each other twice, very puzzled, then decided it did not matter.";
                 }
                 break;

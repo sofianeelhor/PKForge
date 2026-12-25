@@ -10,15 +10,27 @@ public sealed class ShowdownCatalogTests
     [InlineData(6, 0, false, "showdown/front/charizard.png")]
     [InlineData(6, 1, true, "showdown/front-shiny/charizard-megax.png")]
     [InlineData(201, 2, false, "showdown/front/unown-c.png")]
+    [InlineData(201, 26, false, "showdown/front/unown-exclamation.png")]
+    [InlineData(172, 1, false, "showdown/front/pichu-spikyeared.png")]
+    [InlineData(978, 3, true, "showdown/front-shiny/tatsugiri-curlymega.png")]
     public void FrontsResolveToTheFormsOwnSprite(int species, int form, bool shiny, string path) =>
         Assert.Equal(path, ShowdownCatalog.FrontPath(new SpriteLook(species, form, shiny)));
 
-    [Theory]
-    [InlineData(201, 26, false)] // Unown !: Showdown only draws it shiny
-    [InlineData(978, 3, false)]  // a Legends: Z-A Mega with no front yet
-    [InlineData(6, 99, false)]   // a form Showdown does not know
-    public void MissingFrontsReturnNullSoPkhexArtIsUsed(int species, int form, bool shiny) =>
-        Assert.Null(ShowdownCatalog.FrontPath(new SpriteLook(species, form, shiny)));
+    [Fact]
+    public void AFormShowdownDoesNotKnowReturnsNullSoPkhexArtIsUsed() =>
+        Assert.Null(ShowdownCatalog.FrontPath(new SpriteLook(6, 99, false)));
+
+    /// <summary>Twenty Megas, the cosplay Pikachu and six females have a large picture like the others.</summary>
+    [Fact]
+    public void EveryFormHasALargePictureNormalAndShiny()
+    {
+        var bare = ShowdownCatalog.Entries.Where(pair => pair.Value is not { Front: true, ShinyFront: true }).Select(pair => pair.Key).ToArray();
+        Assert.Empty(bare);
+        // Every form anyone has drawn is in the table (nobody has Koraidon's and Miraidon's riding builds, which no game stores).
+        var unknown = SpriteCatalog.Entries.Where(pair => pair.Value.HomeStem is not null && pair.Key.Split('-') is [_, var form] && int.TryParse(form, out _))
+            .Select(pair => pair.Key).Except(ShowdownCatalog.Entries.Keys);
+        Assert.Empty(unknown);
+    }
 
     [Fact]
     public void IconCellsFollowTheSheetGrid()
@@ -43,16 +55,23 @@ public sealed class ShowdownCatalogTests
     public void UnknownFormsHaveNoIconSoPkhexArtIsUsed() =>
         Assert.Null(ShowdownCatalog.IconCell(new SpriteLook(6, 99, false)));
 
-    /// <summary>A Gigantamax Pokémon (a ROM hack's held-item form, a dex's Gigantamax entry) drew as its
-    /// plain form: Showdown has no Gigantamax art, PKHeX has.</summary>
-    [Fact]
-    public void GigantamaxLooksUsePkhexArt()
+    /// <summary>A Gigantamax Pokémon (a ROM hack's held-item form, a dex's Gigantamax entry) is not drawn as its plain form.</summary>
+    [Theory]
+    [InlineData(6, 0, "charizard-gmax", 1370)]
+    [InlineData(849, 1, "toxtricity-gmax", 1389)] // Low Key looks like Amped
+    [InlineData(869, 5, "alcremie-gmax", 1393)]   // so does every Alcremie
+    [InlineData(892, 0, "urshifu-gmax", 1402)]
+    [InlineData(892, 1, "urshifu-rapidstrike-gmax", 1403)]
+    public void AGigantamaxHasItsOwnPictureAndIcon(int species, int form, string stem, int icon)
     {
-        var look = new SpriteLook(6, 0, false, new SpriteTraits(Gigantamax: true));
-        Assert.Null(ShowdownCatalog.FrontPath(look));
-        Assert.Null(ShowdownCatalog.IconCell(look));
-        Assert.Equal("sprites/b_6-gmax.png", SpriteCatalog.BundledCandidates(look)[0].Path);
+        var look = new SpriteLook(species, form, false, new SpriteTraits(Gigantamax: true));
+        Assert.Equal($"showdown/front/{stem}.png", ShowdownCatalog.FrontPath(look));
+        Assert.Equal(icon, ShowdownCatalog.For(look)!.Icon);
     }
+
+    [Fact]
+    public void PkhexDrawsAGigantamaxTooWhenItIsAskedTo() =>
+        Assert.Equal("sprites/b_6-gmax.png", SpriteCatalog.BundledCandidates(new SpriteLook(6, 0, false, new SpriteTraits(Gigantamax: true)))[0].Path);
 
     /// <summary>A ROM hack's Pokémon PKForge cannot name looked like an empty slot.</summary>
     [Theory]
@@ -63,6 +82,57 @@ public sealed class ShowdownCatalogTests
         var look = new SpriteLook(0, 0, shiny);
         Assert.Equal(new SheetCell(0, 0, 40, 30), ShowdownCatalog.IconCell(look));
         Assert.Equal(new SpriteCandidate(ShowdownCatalog.UnknownPath, SpriteFidelity.Unknown), Assert.Single(SpriteCatalog.BundledCandidates(look)));
+    }
+
+    [Fact]
+    public void CostumesFemalesAndToppingsKeepTheirOwnLook()
+    {
+        static SheetCell? Cell(int species, int form, SpriteTraits traits) => ShowdownCatalog.IconCell(new SpriteLook(species, form, false, traits));
+        // The Gen 6 Rock Star shares its number with the Original Cap.
+        Assert.NotEqual(Cell(25, 1, default), Cell(25, 1, new(Cosplay: true)));
+        Assert.Equal("showdown/front/pikachu-rockstar.png", ShowdownCatalog.FrontPath(new SpriteLook(25, 1, false, new(Cosplay: true))));
+        Assert.NotEqual(Cell(521, 0, default), Cell(521, 0, new(Female: true)));
+        // PKHeX draws the icons the sheet has not: female Hippowdon, an Alcremie with a berry.
+        Assert.Null(Cell(450, 0, new(Female: true)));
+        Assert.Null(Cell(869, 2, new(FormArgument: 1)));
+        // Most females share the male's icon; the large picture shows the difference.
+        Assert.Equal(Cell(25, 0, default), Cell(25, 0, new(Female: true)));
+        Assert.Equal("showdown/front/pikachu-f.png", ShowdownCatalog.FrontPath(new SpriteLook(25, 0, false, new(Female: true))));
+    }
+
+    [Theory]
+    [InlineData(0, 0, "alcremie")]
+    [InlineData(0, 1, "alcremie-berry")]
+    [InlineData(3, 3, "alcremie-mintcream-star")]
+    [InlineData(8, 6, "alcremie-rainbowswirl-ribbon")]
+    public void EveryAlcremieWearsItsSweet(int cream, int sweet, string stem)
+    {
+        var look = new SpriteLook(SpriteCatalog.Alcremie, cream, false, new SpriteTraits(FormArgument: sweet));
+        Assert.Equal($"showdown/front/{stem}.png", ShowdownCatalog.FrontPath(look));
+        Assert.Equal($"showdown/front-shiny/{stem}.png", ShowdownCatalog.FrontPath(look with { Shiny = true }));
+    }
+
+    [Fact]
+    public void AHacksOwnPictureComesFirstAndNeverBecomesAnotherPokemon()
+    {
+        var look = new SpriteLook(714, 0, true, new SpriteTraits(Own: "rr866"));
+        Assert.Equal("showdown/front-shiny/rr866.png", ShowdownCatalog.FrontPath(look));
+        Assert.Equal(new SpriteCandidate("showdown/front-shiny/rr866.png", SpriteFidelity.Exact), Assert.Single(SpriteCatalog.BundledCandidates(look)));
+        Assert.Empty(BdspIcons.Candidates(look));
+        Assert.Empty(VersionSprites.For(look));
+        Assert.NotEqual(look.CacheKey, (look with { Traits = default }).CacheKey);
+        // Nobody drew this one's shiny: its own picture stays, and says it is not the shiny one.
+        var plain = new SpriteLook(593, 0, true, new SpriteTraits(Own: "er2127"));
+        Assert.Equal(new SpriteCandidate("showdown/front/er2127.png", SpriteFidelity.ShinyMissing), Assert.Single(SpriteCatalog.BundledCandidates(plain)));
+    }
+
+    [Fact]
+    public void ABankEntryKeepsItsHackPictureAndOldOnesStillRead()
+    {
+        var traits = new SpriteTraits(Female: true, Own: "er1026");
+        Assert.Equal(traits, System.Text.Json.JsonSerializer.Deserialize<SpriteTraits>(System.Text.Json.JsonSerializer.Serialize(traits)));
+        Assert.DoesNotContain("Own", System.Text.Json.JsonSerializer.Serialize(new SpriteTraits(Female: true)), StringComparison.Ordinal);
+        Assert.Equal(new SpriteTraits(Female: true), System.Text.Json.JsonSerializer.Deserialize<SpriteTraits>("""{"Female":true,"FormArgument":0,"Cosplay":false,"Gigantamax":false}"""));
     }
 
     [Fact]
@@ -85,7 +155,7 @@ public sealed class ShowdownCatalogTests
         var entries = ShowdownCatalog.Parse(table);
         var fronts = Directory.GetFiles(Path.Combine(assets, "front")).Select(Path.GetFileName).ToHashSet(StringComparer.Ordinal);
         var shinies = Directory.GetFiles(Path.Combine(assets, "front-shiny")).Select(Path.GetFileName).ToHashSet(StringComparer.Ordinal);
-        foreach (var (key, entry) in entries)
+        foreach (var (key, entry) in entries.Concat(ShowdownCatalog.HackEntries))
         {
             if (entry.Front) Assert.True(fronts.Contains(entry.Stem + ".png"), $"{key}: front/{entry.Stem}.png");
             if (entry.ShinyFront) Assert.True(shinies.Contains(entry.Stem + ".png"), $"{key}: front-shiny/{entry.Stem}.png");
@@ -94,7 +164,7 @@ public sealed class ShowdownCatalogTests
         // The sheet must hold the last icon the table points at (a PNG's size sits at bytes 16-23).
         var header = File.ReadAllBytes(Path.Combine(assets, "icons.png"))[16..24];
         Assert.Equal(ShowdownCatalog.SheetColumns * ShowdownCatalog.IconWidth, BinaryPrimitives.ReadInt32BigEndian(header));
-        var rows = entries.Values.Max(e => e.Icon) / ShowdownCatalog.SheetColumns + 1;
+        var rows = entries.Values.Concat(ShowdownCatalog.HackEntries.Values).Max(e => e.Icon) / ShowdownCatalog.SheetColumns + 1;
         Assert.True(rows * ShowdownCatalog.IconHeight <= BinaryPrimitives.ReadInt32BigEndian(header.AsSpan(4)));
     }
 }

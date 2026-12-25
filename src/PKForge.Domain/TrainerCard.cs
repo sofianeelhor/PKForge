@@ -49,6 +49,8 @@ public sealed record TrainerCardDetails(
     bool SupportsFlyDestinations, IReadOnlyList<TrainerFlyDestination> FlyDestinations)
 {
     public int BadgeCount => Badges.Count(b => b.Obtained);
+    /// <summary>Whether the save says if the trainer is a boy or a girl.</summary>
+    public bool HasGender { get; init; } = true;
 }
 
 /// <summary>A trainer card write. Null leaves the field as it is; a value for an unsupported field is refused.</summary>

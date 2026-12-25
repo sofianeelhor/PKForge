@@ -90,4 +90,40 @@ public sealed class ItemBankShelfTests
         for (var i = 0; i < 4; i++) sort = ItemBankShelf.Next(sort);
         Assert.Equal(ItemBankSort.Name, sort);
     }
+
+    private static readonly ItemBagItem[] EmeraldBag =
+    [
+        new("Items", 13, 3, "Potion", null),
+        new("Medicine", 13, 4, "Potion", null),
+        new("Balls", 4, 1, "Poké Ball", null),
+        new("KeyItems", 259, 1, "Mach Bike", "Key items stay with their game."),
+    ];
+
+    [Fact]
+    public void AnItemBothSidesHoldIsOneLine()
+    {
+        var lines = ItemBankShelf.Lines(ItemBankShelf.Rows(Bank(), null, "", ItemBankSort.Name, Emerald, "Gen3"), EmeraldBag, "", ItemBankSort.Name);
+        Assert.Equal(["Mach Bike", "Poké Ball", "Potion", "Potion", "Rare Candy", "TM01"], lines.Select(l => l.Name));
+        Assert.Equal((20, 1), (lines[1].Banked, lines[1].InBag));
+        // The stack in another pouch is not the one the bank sends to: it keeps its own line.
+        Assert.Equal([(5, 4), (0, 3)], lines.Where(l => l.Name == "Potion").Select(l => (l.Banked, l.InBag)));
+        Assert.Equal((0, 1), (lines[0].Banked, lines[0].InBag));
+    }
+
+    [Fact]
+    public void ASearchLooksThroughBothSidesAndRefusedItemsStayLast()
+    {
+        var found = ItemBankShelf.Lines(ItemBankShelf.Rows(Bank(), null, "bike", ItemBankSort.Name, Emerald, "Gen3"), EmeraldBag, "bike", ItemBankSort.Name);
+        Assert.Equal(["Mach Bike"], found.Select(l => l.Name));
+        foreach (var sort in Enum.GetValues<ItemBankSort>())
+            Assert.Equal("TM01", ItemBankShelf.Lines(ItemBankShelf.Rows(Bank(), null, "", sort, Emerald, "Gen3"), EmeraldBag, "", sort)[^1].Name);
+    }
+
+    [Fact]
+    public void WithoutAGameTheLinesAreTheBank()
+    {
+        var lines = ItemBankShelf.Lines(ItemBankShelf.Rows(Bank(), null, "", ItemBankSort.Recent), [], "", ItemBankSort.Recent);
+        Assert.Equal(["TM01", "Rare Candy", "Poké Ball", "Potion"], lines.Select(l => l.Name));
+        Assert.All(lines, l => Assert.Null(l.Bag));
+    }
 }

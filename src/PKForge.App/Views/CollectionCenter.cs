@@ -98,13 +98,13 @@ public static class CollectionCenter
             return false;
         }
         var boxes = (files.Count + FileBankService.SlotsPerBox - 1) / FileBankService.SlotsPerBox;
-        var confirmed = await PadMenu.ConfirmAsync(host, "Deposit in the bank",
+        var confirmed = await PadMenu.ConfirmAsync(host, "Deposit in the Bank",
             $"\"{boxName}\" holds {files.Count} Pokémon. They will arrive in {(boxes == 1 ? "a fresh Bank box" : $"{boxes} fresh Bank boxes")}.",
             "Deposit");
         if (!confirmed) return false;
 
         var overlay = LoadingOverlay.Show(host, "Depositing…",
-            $"Downloading {boxName} into your Bank. Cancelling deposits nothing.");
+            $"Downloading {boxName} into your Bank. Canceling deposits nothing.");
         var deposits = new List<BankDeposit>(files.Count);
         var deposited = false;
         string summary;
@@ -128,7 +128,7 @@ public static class CollectionCenter
         }
         catch (OperationCanceledException)
         {
-            summary = "Cancelled. Nothing was deposited.";
+            summary = "Canceled. Nothing was deposited.";
         }
         catch (Exception error)
         {

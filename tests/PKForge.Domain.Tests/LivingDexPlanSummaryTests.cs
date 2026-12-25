@@ -38,6 +38,9 @@ public sealed class LivingDexPlanSummaryTests
         Assert.Equal("B 2 · C 1", move.Detail);
         Assert.Equal("Evolve 1 by trade on the way", groups[1].Title);
         Assert.Equal($"Still to catch: {plan.Guides}", groups[2].Title);
+        Assert.Equal("Move from 2 games", LivingDexPlanSummary.PlateTitle(move));
+        Assert.Equal("Evolve by trade on the way", LivingDexPlanSummary.PlateTitle(groups[1]));
+        Assert.Equal("Still to catch", LivingDexPlanSummary.PlateTitle(groups[2]));
         Assert.Equal(plan.Steps.Count, groups.Sum(g => g.Steps.Count));
     }
 
@@ -49,7 +52,7 @@ public sealed class LivingDexPlanSummaryTests
 
         var move = Assert.Single(LivingDexPlanSummary.Group(plan), g => g.Kind == LivingDexGroupKind.Move);
         Assert.Equal("Move 1 Pokémon from the Bank", move.Title);
-        Assert.Contains("DEST", move.Detail);
+        Assert.Equal("Spare ones only.", move.Detail); // the headline already names the destination
     }
 
     [Fact]

@@ -43,7 +43,16 @@ public sealed partial class HomePage
     private async Task PickPkforgeFolderAsync(PkforgeFolder mirror)
     {
         var picker = IPlatformApplication.Current?.Services.GetService<IFolderPicker>();
-        if (picker is null || await picker.PickFolderAsync() is not { } picked) return;
+        if (picker is null) return;
+        PickedFolder? picked;
+        try { picked = await picker.PickFolderAsync(); }
+        catch (InvalidOperationException error)
+        {
+            AppLog.Error("folder", "The PKForge folder could not be asked for", error);
+            _toast.Show(ErrorText.Plain(error));
+            return;
+        }
+        if (picked is null) return;
         mirror.Use(picked);
         AppLog.Info("folder", $"Player set the PKForge folder to {picked.DisplayName}");
         await SyncPkforgeFolderAsync(mirror);
@@ -61,7 +70,7 @@ public sealed partial class HomePage
             (new("Sync now", IconPath: "refresh", Detail: LastSyncLine()), Stay(() => SyncPkforgeFolderAsync(mirror))),
         };
         if (last is { } report && (report.Conflicts.Count > 0 || report.LeftAlone.Count > 0 || report.Error is not null))
-            rows.Add((new("Last sync details", IconPath: "report", Detail: $"{report.Conflicts.Count} conflict(s), {report.LeftAlone.Count} file(s) left alone"),
+            rows.Add((new("Last sync details", IconPath: "report", Detail: $"{Words.Count(report.Conflicts.Count, "conflict")}, {Words.Count(report.LeftAlone.Count, "file")} left alone"),
                 Stay(() => ShowSyncDetailsAsync(report))));
         if (held > 0)
             rows.Add((new($"Recently removed ({held})", IconPath: "history", Detail: "Kept 30 days."),
@@ -92,7 +101,7 @@ public sealed partial class HomePage
     private async Task ShowSyncDetailsAsync(PkforgeFolder.Stored report)
     {
         var lines = new List<string> { report.Summary };
-        if (report.Error is not null)
+        if (report is { Error: not null, NotReady: false })
             lines.Add("Choose the folder again from Change folder.");
         if (report.Conflicts.Count > 0)
         {

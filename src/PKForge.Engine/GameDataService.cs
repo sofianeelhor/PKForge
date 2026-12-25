@@ -43,7 +43,8 @@ public sealed class GameDataService : IGameDataService
                     || form.Contains("Hisui", StringComparison.Ordinal) || form.Contains("Paldea", StringComparison.Ordinal)) regional = true;
             }
             var gmax = Domain.SpeciesCategories.GigantamaxCapable.Contains(id);
-            var hasForms = forms.Any(form => form.Length > 0) || mega || gmax;
+            // The newest list knows only the newest games' forms: the older ones name the rest (Spiky-eared Pichu).
+            var hasForms = forms.Any(form => form.Length > 0) || mega || gmax || PokemonForms.Name(id, 1) is { Length: > 0 } other && other != "Form 1";
             if (!hasForms)
                 continue;
             flags[id] = new Domain.SpeciesFormFlags(hasForms, mega, gmax, regional);

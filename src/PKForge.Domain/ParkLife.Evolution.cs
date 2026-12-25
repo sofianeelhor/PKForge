@@ -30,7 +30,7 @@ public sealed partial class ParkLife
 
         if (_residentEvolutionDay == Today) return;
         var residents = _actors.Values.Where(a => !IsVisitor(a.Resident.Id) && Ready(a) && ParkSpecies.EvolvesInto(a.Resident.Species).Count > 0).ToArray();
-        // The dice only roll when someone could evolve, so a park without one plays out as before.
+        // The dice only roll when someone could evolve, so a park without one is not changed by it.
         if (residents.Length == 0 || _random.Next(ResidentEvolutionOdds) != 0) return;
         var resident = residents[_random.Next(residents.Length)];
         var forms = ParkSpecies.EvolvesInto(resident.Resident.Species);

@@ -50,7 +50,6 @@ internal static class OriginHeartGoldFormat
     public const int BoxChangedFlagsOffset = BoxEnd + 4; // u32 bit per box, as retail
     public const int BoxNamesOffset = BoxEnd + 8; // 0x18008
     public const int BoxNameSize = 40; // 20 Gen 4 characters
-    public const int WallpapersOffset = BoxNamesOffset + BoxCount * BoxNameSize; // 0x183C8
     /// <summary>Every box marked changed (retail HGSS: 0x3FFFF for 18 boxes).</summary>
     public const uint AllBoxesChanged = (1u << BoxCount) - 1;
 
@@ -61,7 +60,6 @@ internal static class OriginHeartGoldFormat
     public const int MoneyOffset = 0x78;
     public const int GenderOffset = 0x7C;
     public const int LanguageOffset = 0x7D;
-    public const int BadgesOffset = 0x7E;
     public const int PlayTimeHoursOffset = 0x86;
     public const int PlayTimeMinutesOffset = 0x88;
     public const int PlayTimeSecondsOffset = 0x89;

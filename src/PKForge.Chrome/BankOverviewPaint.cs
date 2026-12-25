@@ -63,7 +63,7 @@ public sealed record BankOverviewHits(
     float Unit);
 
 /// <summary>
-/// Every box of the Bank or of a save at a glance, in the app's art direction: the view's name in the slanted box
+/// Every box of the Bank or of a save at a glance: the view's name in the slanted box
 /// banner between its chevrons, the boxes as rimmed cards in the box well (each a mini box of
 /// its 30 icons over its own wallpaper, name plate on top), groups as slanted heading tabs, the
 /// cursor as the cyan section chip on the card's plate. No springs, no glow: what moves, moves
@@ -186,7 +186,7 @@ public static class BankOverviewPaint
                     Color = T.Rim.WithAlpha(150), IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = 4f,
                     PathEffect = SKPathEffect.CreateDash([18f, 12f], 0),
                 };
-                c.DrawRoundRect(SKRect.Inflate(rect, -2f, -2f), 18f, 18f, dash);
+                c.DrawRoundRectPx(SKRect.Inflate(rect, -2f, -2f), 18f, 18f, dash);
                 continue;
             }
             PaintCard(c, rect, scene.Cards[box], box == scene.Cursor && scene.Held is null, scene, name, small);
@@ -203,7 +203,7 @@ public static class BankOverviewPaint
                 {
                     // Swapping: the box under the cursor is marked as the one to trade places.
                     using var veil = new SKPaint { Color = T.Well.WithAlpha(150), IsAntialias = true };
-                    c.DrawRoundRect(target, 18f, 18f, veil);
+                    c.DrawRoundRectPx(target, 18f, 18f, veil);
                 }
                 else
                 {
@@ -211,7 +211,7 @@ public static class BankOverviewPaint
                     // the box comes from before it.
                     var at = held < scene.Cursor ? target.Right + 5f : target.Left - 15f;
                     using var bar = new SKPaint { Color = T.Rim, IsAntialias = true };
-                    c.DrawRoundRect(new SKRect(at, target.Top, at + 10f, target.Bottom), 5f, 5f, bar);
+                    c.DrawRoundRectPx(new SKRect(at, target.Top, at + 10f, target.Bottom), 5f, 5f, bar);
                 }
                 // The carried box itself rides over the cursor's card, lifted a step up and away from the bar.
                 var aside = !scene.Swap && held < scene.Cursor ? -26f : 26f;
@@ -219,12 +219,12 @@ public static class BankOverviewPaint
                 lifted.Offset(0, Math.Max(0, scene.Scroll - lifted.Top));
                 PaintCard(c, lifted, scene.Cards[held], true, scene, name, small);
                 using var gold = new SKPaint { Color = Pksm.ShinyGold, IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = 5f };
-                c.DrawRoundRect(SKRect.Inflate(lifted, -2.5f, -2.5f), 18f, 18f, gold);
+                c.DrawRoundRectPx(SKRect.Inflate(lifted, -2.5f, -2.5f), 18f, 18f, gold);
                 if (scene.Swap && held != scene.Cursor)
                 {
                     var chip = new SKRect(lifted.MidX - 90f, lifted.Bottom - 34f, lifted.MidX + 90f, lifted.Bottom + 12f);
                     using var under = new SKPaint { Color = T.Well, IsAntialias = true };
-                    c.DrawRoundRect(chip, 8f, 8f, under);
+                    c.DrawRoundRectPx(chip, 8f, 8f, under);
                     Chip(c, chip, true);
                     Centered(c, "SWAP", chip.MidX, chip.MidY, name, T.ChipInk);
                 }
@@ -244,11 +244,11 @@ public static class BankOverviewPaint
         {
             var rail = new SKRect(well.Right - 14f, view.Top, well.Right - 8f, view.Bottom);
             using var track = new SKPaint { Color = T.Band.WithAlpha(120), IsAntialias = true };
-            c.DrawRoundRect(rail, 3f, 3f, track);
+            c.DrawRoundRectPx(rail, 3f, 3f, track);
             var span = Math.Max(30f, rail.Height * view.Height / layout.ContentHeight);
             var at = rail.Top + (rail.Height - span) * scene.Scroll / Math.Max(1f, layout.ContentHeight - view.Height);
             using var thumb = new SKPaint { Color = T.Rim, IsAntialias = true };
-            c.DrawRoundRect(new SKRect(rail.Left, at, rail.Right, at + span), 3f, 3f, thumb);
+            c.DrawRoundRectPx(new SKRect(rail.Left, at, rail.Right, at + span), 3f, 3f, thumb);
         }
 
         var prompts = PaintFooter(c, new SKRect(0, height - FooterHeight, DesignWidth, height), scene, small);
@@ -277,7 +277,7 @@ public static class BankOverviewPaint
             if (run.Title is null)
             {
                 using var fill = new SKPaint { Color = T.Band, IsAntialias = true };
-                c.DrawPath(path, fill);
+                c.DrawPathPx(path, fill);
                 Outline(c, path, T.Rim.WithAlpha(140), 3f);
             }
             else
@@ -293,7 +293,7 @@ public static class BankOverviewPaint
             : $"{boxes} box{(boxes == 1 ? "" : "es")} · {count} Pokémon";
         Text(c, about, tab.Right + 18f, tab.MidY, small, T.SubInk, r.Right - tab.Right - 30f);
         using var rule = new SKPaint { Color = T.Rim.WithAlpha(70), IsAntialias = true, StrokeWidth = 2f };
-        c.DrawLine(tab.Right + 18f, tab.Bottom - 1f, r.Right, tab.Bottom - 1f, rule);
+        c.DrawLinePx(tab.Right + 18f, tab.Bottom - 1f, r.Right, tab.Bottom - 1f, rule);
     }
 
     // ── A box card: the name plate (the cursor's chip when selected), the mini box under it ──
@@ -301,7 +301,7 @@ public static class BankOverviewPaint
     private static void PaintCard(SKCanvas c, SKRect r, BankOverviewCard card, bool selected, BankOverviewScene scene, SKFont name, SKFont small)
     {
         const float radius = 18f;
-        using (var fill = new SKPaint { Color = T.PanelFill, IsAntialias = true }) c.DrawRoundRect(r, radius, radius, fill);
+        using (var fill = new SKPaint { Color = T.PanelFill, IsAntialias = true }) c.DrawRoundRectPx(r, radius, radius, fill);
 
         // The mini box: the wallpaper (or the box's tone) in a small well, then its 30 Pokémon.
         var body = new SKRect(r.Left + 10f, r.Top + PlateHeight + 2f, r.Right - 10f, r.Bottom - 10f);
@@ -310,9 +310,9 @@ public static class BankOverviewPaint
         else
         {
             using var well = new SKPaint { Color = T.Well, IsAntialias = true };
-            c.DrawRoundRect(body, 12f, 12f, well);
+            c.DrawRoundRectPx(body, 12f, 12f, well);
             using var tint = new SKPaint { Color = StoragePaint.BoxTint(card.Tone), IsAntialias = true };
-            c.DrawRoundRect(SKRect.Inflate(body, -3f, -3f), 10f, 10f, tint);
+            c.DrawRoundRectPx(SKRect.Inflate(body, -3f, -3f), 10f, 10f, tint);
         }
         var cellW = (body.Width - 12f) / SlotColumns;
         var cellH = (body.Height - 10f) / SlotRows;
@@ -339,7 +339,7 @@ public static class BankOverviewPaint
         else
         {
             using var band = new SKPaint { Color = EditorPaint.RowBand(true), IsAntialias = true };
-            c.DrawRoundRect(plate, 10f, 10f, band);
+            c.DrawRoundRectPx(plate, 10f, 10f, band);
         }
         var ink = selected ? T.ChipInk : T.Value;
         var full = card.Count >= card.Capacity;
@@ -354,7 +354,7 @@ public static class BankOverviewPaint
             var size = 26f;
             var at = new SKRect(plate.Right - 30f - countWidth - size - 8f, plate.MidY - size / 2, plate.Right - 30f - countWidth - 8f, plate.MidY + size / 2);
             using var gold = new SKPaint { Color = Pksm.ShinyGold, IsAntialias = true };
-            c.DrawRoundRect(SKRect.Inflate(at, 4f, 4f), 6f, 6f, gold);
+            c.DrawRoundRectPx(SKRect.Inflate(at, 4f, 4f), 6f, 6f, gold);
             c.DrawImage(padlock, at, Nearest);
         }
         using var rim = new SKPaint
@@ -362,15 +362,15 @@ public static class BankOverviewPaint
             Color = selected ? T.Rim : T.Rim.WithAlpha(90), IsAntialias = true,
             Style = SKPaintStyle.Stroke, StrokeWidth = selected ? 5f : 3f,
         };
-        c.DrawRoundRect(SKRect.Inflate(r, -1.5f, -1.5f), radius, radius, rim);
+        c.DrawRoundRectPx(SKRect.Inflate(r, -1.5f, -1.5f), radius, radius, rim);
         if (card.Marked)
         {
             // Marked: a green rim and the check on the card's corner, over whatever the cursor does.
             using var green = new SKPaint { Color = Pksm.CursorGreen, IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = 6f };
-            c.DrawRoundRect(SKRect.Inflate(r, -3f, -3f), radius, radius, green);
+            c.DrawRoundRectPx(SKRect.Inflate(r, -3f, -3f), radius, radius, green);
             var tag = new SKRect(r.Right - 58f, r.Bottom - 54f, r.Right - 3f, r.Bottom - 3f);
             using var tagFill = new SKPaint { Color = Pksm.CursorGreen, IsAntialias = true };
-            c.DrawRoundRect(new SKRoundRect(tag, 14f, 14f), tagFill);
+            c.DrawRoundRectPx(new SKRoundRect(tag, 14f, 14f), tagFill);
             using var check = new SKPaint
             {
                 Color = T.Well, IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = 7f,
@@ -380,16 +380,16 @@ public static class BankOverviewPaint
             tick.MoveTo(tag.MidX - 12f, tag.MidY);
             tick.LineTo(tag.MidX - 3f, tag.MidY + 9f);
             tick.LineTo(tag.MidX + 13f, tag.MidY - 9f);
-            c.DrawPath(tick, check);
+            c.DrawPathPx(tick, check);
         }
         if (card.LivingDex)
         {
             // Where the living dex starts: a tag sitting on the card's lower rim, clear of the Pokémon.
             var tag = new SKRect(r.Right - 150f, r.Bottom - 16f, r.Right - 24f, r.Bottom + 14f);
             using var plateFill = new SKPaint { Color = T.Well, IsAntialias = true };
-            c.DrawRoundRect(tag, 8f, 8f, plateFill);
+            c.DrawRoundRectPx(tag, 8f, 8f, plateFill);
             using var tagRim = new SKPaint { Color = Pksm.ShinyGold, IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = 3f };
-            c.DrawRoundRect(tag, 8f, 8f, tagRim);
+            c.DrawRoundRectPx(tag, 8f, 8f, tagRim);
             Centered(c, "DEX ▸", tag.MidX, tag.MidY, small, Pksm.ShinyGold);
         }
     }
@@ -405,13 +405,14 @@ public static class BankOverviewPaint
             var keyWidth = Math.Max(44f, font.MeasureFallback(key) + 24f);
             var width = keyWidth + 12f + font.MeasureFallback(label) + 26f;
             var plate = new SKRect(x, r.Top + 8f, x + width, r.Bottom - 8f);
-            using (var fill = new SKPaint { Color = T.Band.WithAlpha(150), IsAntialias = true }) c.DrawRoundRect(plate, 12f, 12f, fill);
+            using (var fill = new SKPaint { Color = T.Band.WithAlpha(150), IsAntialias = true }) c.DrawRoundRectPx(plate, 12f, 12f, fill);
             var cap = new SKRect(plate.Left + 6f, plate.Top + 6f, plate.Left + 6f + keyWidth, plate.Bottom - 6f);
-            using (var capFill = new SKPaint { Color = T.Rim, IsAntialias = true }) c.DrawRoundRect(cap, 8f, 8f, capFill);
+            using (var capFill = new SKPaint { Color = T.Rim, IsAntialias = true }) c.DrawRoundRectPx(cap, 8f, 8f, capFill);
             // A light theme's rim is dark: its letters are pale.
             Centered(c, key, cap.MidX, cap.MidY, font, ColorTheme.Current.Light ? T.PanelFill : T.ChipInk);
             Text(c, label, cap.Right + 12f, plate.MidY, font, T.Value, width);
-            hits.Add(plate);
+            // The finger gets the gaps and the edge of the screen too.
+            hits.Add(new SKRect(plate.Left - 6f, plate.Top - 12f, plate.Right + 6f, plate.Bottom + 40f));
             x = plate.Right + 12f;
         }
         if (scene.Status.Length > 0)

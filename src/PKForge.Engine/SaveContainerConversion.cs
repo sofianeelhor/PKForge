@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Text;
+using PKForge.Domain;
 
 namespace PKForge.Engine;
 
@@ -84,7 +85,7 @@ public static class SaveContainerConversion
 
         byte[] raw;
         try { raw = Unwrap(bytes, from); }
-        catch (InvalidDataException error) { return Refuse($"The file could not be read as {Extension(from)}: {error.Message}"); }
+        catch (InvalidDataException error) { return Refuse(ErrorText.Plain(error)); }
         if (raw.Length == 0) return Refuse("The file is empty.");
 
         var output = Wrap(raw, target, out var refusal);
@@ -116,7 +117,7 @@ public static class SaveContainerConversion
         {
             case SaveContainer.RetroArch: return RetroArchSaveContainer.Decode(bytes);
             case SaveContainer.DeSmuME:
-                var footer = ReadFooter(bytes) ?? throw new InvalidDataException("No DeSmuME footer.");
+                var footer = ReadFooter(bytes) ?? throw new InvalidDataException("This file isn't a .dsv save.");
                 return bytes[..footer.PadSize].ToArray();
             default: return bytes.ToArray();
         }
@@ -129,7 +130,7 @@ public static class SaveContainerConversion
         if (target != SaveContainer.DeSmuME) return raw.ToArray();
         if (DeSmuMEType(raw.Length) is not { } type)
         {
-            refusal = $"A {raw.Length:N0}-byte save is not a DS flash size PKForge knows the .dsv footer for.";
+            refusal = $"PKForge can't make a .dsv file from a save of this size.";
             return null;
         }
         var output = new byte[raw.Length + FooterLength];

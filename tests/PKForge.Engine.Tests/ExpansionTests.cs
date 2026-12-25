@@ -82,20 +82,20 @@ public sealed class ExpansionTests
     [Fact]
     public void TheBatchHeartAndSoulSaveIsReadAndEditedLikeTheOthers()
     {
-        // This save's player stands at X = 2, which the old "save version" test read as
-        // SaveBlock1+0 and refused. Same layout as the other samples: 14 boxes, 3968 bytes.
+        // This save's player stands at X = 2, the first bytes of SaveBlock1: they are not a
+        // save version. Same layout as the other samples: 14 boxes, 3968 bytes.
         if (Sample("batch-2026-11-12/romhack/romhack saves/Pokemon - Heart and Soul.sav") is not { } bytes) return;
         Assert.Equal(ExpansionGame.HeartAndSoul20, ExpansionFormat.LooksLike(bytes)?.Game);
 
         using var session = Open(bytes);
         var trainer = session.GetTrainer();
-        Assert.Equal("Yuki", trainer.Name);
+        Assert.Equal("E6427AF550FB", PlayerFacts.Of(trainer.Name, trainer.TID, trainer.SID, trainer.Money));
         var larvesta = session.ReadEntity(-1, 0);
         Assert.Equal(636, larvesta.Species);
         Assert.Equal("Larvesta", larvesta.SpeciesName);
         Assert.Equal("LARVESTA", larvesta.Nickname);
         Assert.Equal(6, larvesta.Level);
-        Assert.Equal("Yuki", larvesta.OriginalTrainer);
+        Assert.Equal(trainer.Name, larvesta.OriginalTrainer);
         // Dragon Breath (225, 20 PP) and Spikes (191, 20 PP): the PP the record stores agree.
         Assert.Equal([225, 191, 0, 0], new[] { larvesta.Move1, larvesta.Move2, larvesta.Move3, larvesta.Move4 });
         Assert.True(session.ReadEntity(-1, 1).IsEmpty);

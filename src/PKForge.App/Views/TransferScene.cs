@@ -7,8 +7,8 @@ using SkiaSharp.Views.Maui;
 namespace PKForge.App.Views;
 
 /// <summary>
-/// The cartridge scene (<see cref="TransferScenePaint"/>) of one transfer: a move between two
-/// games, a copy between two games, or a duplicate inside one. Made before the write, while the
+/// The cartridge scene (<see cref="TransferScenePaint"/>) of a duplicate inside one
+/// game or the Bank (a send to another game is a trip: see <see cref="TripScene"/>). Made before the write, while the
 /// Pokémon still stand in their slots, and played once it has succeeded; disposing one that never
 /// played (the write failed) frees its art. With Animations not on Full it is empty and plays nothing.
 /// </summary>
@@ -34,12 +34,6 @@ internal sealed class TransferScene : IDisposable
         _from = Task.Run(from);
         _to = to is null ? null : Task.Run(to);
     }
-
-    /// <summary>From the open game into <paramref name="to"/>, the original leaving or staying.</summary>
-    public static TransferScene Between(bool copy, DetectedSave? from, int generation, DetectedSave to,
-        IReadOnlyList<SlotSummary> members, ISpriteService sprites, bool bdspStyle) =>
-        new(copy ? TransferSceneKind.Copy : TransferSceneKind.Move, members, sprites, bdspStyle,
-            () => CartridgeAsync(from, generation), () => CartridgeAsync(to, to.Generation));
 
     /// <summary>A second one into the same game.</summary>
     public static TransferScene Duplicate(DetectedSave? game, int generation, IReadOnlyList<SlotSummary> members, ISpriteService sprites, bool bdspStyle) =>

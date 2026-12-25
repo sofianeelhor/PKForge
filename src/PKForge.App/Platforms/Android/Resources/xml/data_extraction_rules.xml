@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The phone's own backup holds 25 MB and keeps nothing at all past it: only what the player can't download again goes in.
+     Restore points and the park's photos stay out: they can weigh more than that by themselves. -->
+<data-extraction-rules>
+  <cloud-backup>
+    <include domain="sharedpref" path="." />
+    <include domain="file" path="bank" />
+    <include domain="file" path="item-bank" />
+    <include domain="file" path="national-dex" />
+    <include domain="file" path="achievements" />
+    <include domain="file" path="game-art" />
+    <include domain="file" path="pokemon-history" />
+    <include domain="file" path="walker" />
+    <include domain="file" path="save-identities.json" />
+    <include domain="file" path="injected-gifts.json" />
+    <include domain="file" path="item-presets.json" />
+    <include domain="file" path="mon-presets.json" />
+    <include domain="file" path="bank-sprites.json" />
+    <include domain="file" path="save-writes.json" />
+    <include domain="file" path="pokepark-news.json" />
+  </cloud-backup>
+  <device-transfer>
+    <exclude domain="file" path="home" />
+    <exclude domain="file" path="showdown" />
+    <exclude domain="file" path="versions" />
+    <exclude domain="file" path="items" />
+    <exclude domain="file" path="cries" />
+    <exclude domain="file" path="bdsp" />
+    <exclude domain="file" path="spritepack" />
+    <exclude domain="file" path="logs" />
+    <exclude domain="file" path="scan-cache.json" />
+    <exclude domain="file" path="last-shelf.json" />
+    <!-- What the PKForge folder held on the old phone: an empty one on the new phone would read as everything deleted. -->
+    <exclude domain="file" path="mirror-state.json" />
+  </device-transfer>
+</data-extraction-rules>

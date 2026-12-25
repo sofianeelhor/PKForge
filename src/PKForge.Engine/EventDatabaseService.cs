@@ -13,16 +13,18 @@ namespace PKForge.Engine;
 public sealed class EventDatabaseService : IEventDatabaseService
 {
     /// <summary>Card content hash → the gallery file it was loaded from (event name, language).</summary>
-    private static readonly ConcurrentDictionary<string, string> Sources = new(StringComparer.Ordinal);
+    private static readonly ConcurrentDictionary<string, (int Generation, string File)> Sources = new(StringComparer.Ordinal);
 
     /// <summary>
     /// Remembers which gallery file every card in <paramref name="folder"/> came from, so the
     /// album can show English event names, languages and regions. PKHeX's local tables keep
     /// only the card bytes; this keeps the file names beside them, keyed by content.
     /// </summary>
-    public static void IndexArchive(string folder)
+    /// <param name="generation">Whose cards these are: they take the place of the same generation's, the others stay.</param>
+    public static void IndexArchive(string folder, int generation = 0)
     {
-        Sources.Clear();
+        foreach (var (key, known) in Sources)
+            if (known.Generation == generation) Sources.TryRemove(key, out _);
         if (!Directory.Exists(folder)) return;
         foreach (var file in Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories))
         {
@@ -32,7 +34,7 @@ public sealed class EventDatabaseService : IEventDatabaseService
                 if (!MysteryGift.IsMysteryGift(info.Length)) continue;
                 if (MysteryGift.GetMysteryGift(File.ReadAllBytes(file), info.Extension) is not { } gift) continue;
                 if (ContentKey(gift) is { } key)
-                    Sources.TryAdd(key, Path.GetRelativePath(folder, file).Replace('\\', '/'));
+                    Sources.TryAdd(key, (generation, Path.GetRelativePath(folder, file).Replace('\\', '/')));
             }
             catch (Exception e) when (e is not OutOfMemoryException)
             {
@@ -64,15 +66,15 @@ public sealed class EventDatabaseService : IEventDatabaseService
         {
             var gift = raw[index];
             var kind = gift.IsEntity && gift.Species > 0 ? EventGiftKind.Pokemon
-                : gift.IsItem && gift.ItemID > 0 ? EventGiftKind.Item
+                : (gift.IsItem && gift.ItemID > 0) || LegendsZaMission.Of(gift) is not null ? EventGiftKind.Item
                 : (EventGiftKind?)null;
             if (kind is null) continue;
 
             var key = ContentKey(gift);
-            var source = key is null ? null : Sources.GetValueOrDefault(key);
+            var source = key is null ? null : Sources.GetValueOrDefault(key).File;
             var entry = new EventGift(
                 index,
-                gift.CardTitle.Replace('　', ' ').Trim(),
+                TitleOf(gift, raw, strings),
                 gift.CardHeader,
                 kind == EventGiftKind.Pokemon ? gift.Species : 0,
                 kind == EventGiftKind.Pokemon ? gift.LevelMin : 0,
@@ -98,6 +100,20 @@ public sealed class EventDatabaseService : IEventDatabaseService
         return [.. result.Where(g => g.Kind == EventGiftKind.Pokemon), .. result.Where(g => g.Kind == EventGiftKind.Item)];
     }
 
+    /// <summary>The card's own title. A Z-A mission takes the mission's name, and a card given in several
+    /// patterns says which: they share one number and one title, and their Pokémon can look the same.</summary>
+    private static string TitleOf(MysteryGift gift, IReadOnlyList<MysteryGift> all, GameStrings strings)
+    {
+        if (LegendsZaMission.Of(gift) is { } mission) return mission.Title;
+        var title = gift.CardTitle.Replace('　', ' ').Trim();
+        if (gift is not WA9 { IsEntity: true } card || !all.Any(o => o is WA9 && o.CardID == card.CardID && o.Species == card.Species && o.Form != card.Form)) return title;
+        var form = FormConverter.GetStringFromForm(card.Species, card.Form, strings, GameInfo.GenderSymbolASCII, card.Context);
+        return form.Length > 0 ? $"{title} ({form})" : title;
+    }
+
+    /// <summary>The game whose tables describe the card: PKHeX says Scarlet for a Z-A card that names no game.</summary>
+    private static GameVersion GameOf(MysteryGift gift) => gift is WA9 ? GameVersion.ZA : gift.Version;
+
     /// <summary>The printed facts, resolved to English names. Every read is guarded: a
     /// malformed card loses a fact, never the album.</summary>
     private static EventGiftDetails Describe(MysteryGift gift, EventGiftKind kind, string? source, GameStrings strings)
@@ -115,6 +131,7 @@ public sealed class EventDatabaseService : IEventDatabaseService
             Format = gift.Type,
             Date = CardDate(gift, source),
             Items = kind == EventGiftKind.Item ? Try(() => ItemsOf(gift, strings), []) : [],
+            Opens = LegendsZaMission.Of(gift)?.Opens ?? "",
         };
         if (kind != EventGiftKind.Pokemon) return details;
 
@@ -128,11 +145,16 @@ public sealed class EventDatabaseService : IEventDatabaseService
             HeldItem = Try(() => gift.HeldItem, 0),
             HeldItemName = Try(() => Name(strings.itemlist, gift.HeldItem), ""),
             Moves = Try(() => MovesOf(gift, strings), []),
+            MoveIds = Try(() => MoveIdsOf(gift), []),
+            FixedNature = Try(() => gift is INature n && n.Nature.IsFixed && (int)n.Nature < strings.natures.Length ? strings.natures[(int)n.Nature] : "", ""),
+            FixedAbility = Try(() => FixedAbilityOf(gift, strings), ""),
+            PerfectIvs = Try(() => PerfectIvsOf(gift), 0),
             OriginalTrainer = ot,
             TrainerId = ot.Length == 0 ? "" : Try(() => gift.TrainerIDDisplayFormat == TrainerIDFormat.SixDigit
                 ? gift.DisplayTID.ToString("000000") : gift.TID16.ToString("00000"), ""),
-            MetLocation = Try(() => gift.Location == 0 ? "" :
-                GameInfo.GetLocationName(false, gift.Location, gift.Generation, gift.Generation, gift.Version), ""),
+            // PKHeX numbers the places that share a name ("a lovely place (40001)"), to tell them apart in a list.
+            MetLocation = Try(() => gift.Location == 0 ? "" : System.Text.RegularExpressions.Regex.Replace(
+                GameInfo.GetLocationName(false, gift.Location, gift.Generation, gift.Generation, GameOf(gift)) ?? "", @" \(\d+\)$", ""), ""),
         };
     }
 
@@ -145,8 +167,43 @@ public sealed class EventDatabaseService : IEventDatabaseService
             .ToArray();
     }
 
+    private static IReadOnlyList<int> MoveIdsOf(MysteryGift gift)
+    {
+        var moves = gift.Moves;
+        return new[] { (int)moves.Move1, moves.Move2, moves.Move3, moves.Move4 }.Where(m => m > 0).ToArray();
+    }
+
+    /// <summary>The ability a card pins (first, second or hidden), by name; empty when it can roll.</summary>
+    private static string FixedAbilityOf(MysteryGift gift, GameStrings strings)
+    {
+        var index = gift.Ability switch
+        {
+            AbilityPermission.OnlyFirst => 0,
+            AbilityPermission.OnlySecond => 1,
+            AbilityPermission.OnlyHidden => 2,
+            _ => -1,
+        };
+        if (index < 0) return "";
+        var personal = GameData.GetPersonal(GameOf(gift)).GetFormEntry(gift.Species, gift.Form);
+        if (index >= personal.AbilityCount) return "";
+        var ability = personal.GetAbilityAtIndex(index);
+        return ability > 0 && ability < strings.abilitylist.Length ? strings.abilitylist[ability] : "";
+    }
+
+    /// <summary>IVs the card fixes at 31, or the flawless count it guarantees, whichever is more.</summary>
+    private static int PerfectIvsOf(MysteryGift gift)
+    {
+        Span<int> ivs = stackalloc int[6];
+        gift.GetIVs(ivs);
+        var fixedPerfect = 0;
+        foreach (var iv in ivs) if (iv == 31) fixedPerfect++;
+        var flawless = gift is IFlawlessIVCount f ? f.FlawlessIVCount : 0;
+        return Math.Max(fixedPerfect, flawless);
+    }
+
     private static IReadOnlyList<EventGiftItem> ItemsOf(MysteryGift gift, GameStrings strings)
     {
+        if (LegendsZaMission.Of(gift) is { } mission) return [.. mission.Items.Select(i => new EventGiftItem(i.Item, strings.itemlist[i.Item], i.Quantity))];
         Func<int, int>? item = null, quantity = null;
         switch (gift)
         {
@@ -170,6 +227,32 @@ public sealed class EventDatabaseService : IEventDatabaseService
             items.Add(new EventGiftItem(id, NameOf(id), Math.Max(1, quantity(i))));
         }
         return items;
+    }
+
+    /// <summary>
+    /// Blank saves of a generation's games, held by the open save's trainer: what the cards of games
+    /// other than the open one are read from and made for, on their way to the Bank.
+    /// </summary>
+    public IReadOnlyList<ISaveEngineSession> StandIns(ISaveEngineSession session, int generation)
+    {
+        GameVersion[] games = generation switch
+        {
+            4 => [GameVersion.Pt], 5 => [GameVersion.B2], 6 => [GameVersion.AS], 7 => [GameVersion.UM, GameVersion.GE],
+            8 => [GameVersion.SW, GameVersion.BD, GameVersion.PLA], 9 => [GameVersion.VL, GameVersion.ZA], _ => [],
+        };
+        var trainer = session.GetTrainer();
+        var language = (LanguageID)(GetSaveProfile(session)?.Language ?? 0);
+        if (language is LanguageID.None or LanguageID.UNUSED_6 || !Enum.IsDefined(language)) language = LanguageID.English;
+        // The first games in Chinese are Sun and Moon.
+        if (generation < 7 && language > LanguageID.Korean) language = LanguageID.English;
+        return [.. games.Select(game =>
+        {
+            var save = BlankSaveFile.Get(game, trainer.Name.Length > 0 ? trainer.Name : "PKForge", language);
+            save.TID16 = (ushort)trainer.TID;
+            save.SID16 = (ushort)trainer.SID;
+            save.Gender = (byte)Math.Clamp(trainer.Gender, 0, 1);
+            return new SaveEngineSession(save, null);
+        })];
     }
 
     public EventGiftSaveProfile? GetSaveProfile(ISaveEngineSession session) => session switch
@@ -243,19 +326,53 @@ public sealed class EventDatabaseService : IEventDatabaseService
         }
     }
 
+    /// <summary>
+    /// The card's Pokémon. PKHeX builds the HOME starters of Z-A unlike the gift it then checks for: the card
+    /// promises three perfect IVs and leaves the others at 0, which it takes for the IVs themselves, where the
+    /// gift has one same value; and what comes from HOME is in its receiver's hands, not in its trainer's.
+    /// </summary>
+    internal static PKM Create(MysteryGift gift, SaveFile save)
+    {
+        var made = gift.ConvertToPKM(save);
+        // One in 4096 is rolled shiny on a card that never is: PKHeX turns it plain, then no longer knows it as this gift.
+        for (var i = 0; i < 8 && gift is WA9 { IsHOMEGift: false, PIDType: ShinyType8.Never } plain && plain.TryGetSeed(made, out _) != SeedCorrelationResult.Success; i++)
+            made = gift.ConvertToPKM(save);
+        if (gift is not WA9 { IsHOMEGift: true } card || made is not PA9 pk) return made;
+        if (card.FlawlessIVCount > 0)
+        {
+            Span<int> ivs = stackalloc int[6];
+            ivs.Fill(card.HomeBaseIV);
+            ivs[..card.FlawlessIVCount].Fill(31);
+            Random.Shared.Shuffle(ivs);
+            pk.SetIVs(ivs);
+        }
+        if (pk.CurrentHandler == 0)
+        {
+            (pk.CurrentHandler, pk.HandlingTrainerName, pk.HandlingTrainerGender, pk.HandlingTrainerLanguage) = (1, save.OT, save.Gender, (byte)save.Language);
+            pk.CurrentFriendship = pk.PersonalInfo.BaseFriendship;
+        }
+        made.ResetPartyStats();
+        made.RefreshChecksum();
+        return made;
+    }
+
     public GenerationOutcome Receive(ISaveEngineSession session, int giftId, int box, int slot)
     {
         if (GiftSave(session) is not { } save)
-            return new GenerationOutcome(false, "Unsupported session type.");
+            return new GenerationOutcome(false, HackRefusal.Unsupported);
 
         var gifts = GetRawGifts(save);
         if (giftId < 0 || giftId >= gifts.Count)
             return new GenerationOutcome(false, "Unknown gift.");
 
         var gift = gifts[giftId];
-        var created = gift.ConvertToPKM(save);
+        var created = Create(gift, save);
         if (created.Species == 0)
             return new GenerationOutcome(false, "This gift could not be converted for your save.");
+
+        if (BattleRevolutionTrainers.FormRefusal(save, created.Species, created.Form) is { } lacks)
+            return new GenerationOutcome(false, lacks);
+        created = BattleRevolutionTrainers.Native(save, created);
 
         const string Welcome = "Here's your gift. Take good care of it!";
         if (session is BoundlessBlack2EngineSession boundless)
@@ -265,17 +382,43 @@ public sealed class EventDatabaseService : IEventDatabaseService
                 ? new GenerationOutcome(false, refusal)
                 : new GenerationOutcome(true, string.Join(" ", [Welcome, .. notes]));
         }
-        save.SetBoxSlotAtIndex(created, box, slot, NewcomerImport.For(save, created));
+        var settings = NewcomerImport.For(save, created);
+        if (box == -1)
+        {
+            if (SaveEngineSession.JoinParty(save, created, settings) is { } full) return new GenerationOutcome(false, full);
+        }
+        else if (save.GetBoxSlotAtIndex(box, slot).Species != 0) return new GenerationOutcome(false, "Someone is already in that space.");
+        else save.SetBoxSlotAtIndex(created, box, slot, settings);
         return new GenerationOutcome(true, Welcome);
     }
 
     public GenerationOutcome ReceiveItems(ISaveEngineSession session, int giftId)
     {
         if (GiftSave(session) is not { } save)
-            return new GenerationOutcome(false, "Unsupported session type.");
+            return new GenerationOutcome(false, HackRefusal.Unsupported);
+        if (save is SAV4BR) return new GenerationOutcome(false, "Battle Revolution has no bag to put it in.");
         var gifts = GetRawGifts(save);
-        if (giftId < 0 || giftId >= gifts.Count || gifts[giftId] is not { IsItem: true } gift)
+        if (giftId < 0 || giftId >= gifts.Count || gifts[giftId] is not { } gift || (LegendsZaMission.Of(gift) is var mission && mission is null && !gift.IsItem))
             return new GenerationOutcome(false, "Unknown item gift.");
+
+        (EventWorkFlagStorage Table, int Index)? opening = null;
+        if (mission is not null)
+        {
+            if (save is not SAV9ZA za) return new GenerationOutcome(false, "Only Legends: Z-A has this mission.");
+            // The revision says the game was updated since, not that its player bought the DLC.
+            if (mission.NeedsMegaDimension && za.SaveRevision == 0) return new GenerationOutcome(false, "This save is from before Mega Dimension.");
+            opening = mission.Find(za);
+            if (opening is not { } place) return new GenerationOutcome(false, "This save doesn't list this mission, so PKForge can't open it.");
+            if (place.Table.GetValue(place.Index)) return new GenerationOutcome(false, $"{mission.Title} is already open in this save.");
+            if (mission.Items.Count == 0) return Open();
+        }
+
+        // The switch goes on last: a mission is never open without the stones it is played for.
+        GenerationOutcome Open()
+        {
+            opening!.Value.Table.SetValue(opening.Value.Index, true);
+            return new GenerationOutcome(true, $"{mission!.Title} is open, {mission.Where}.");
+        }
 
         var items = ItemsOf(gift, GameInfo.Strings);
         if (session is BoundlessBlack2EngineSession boundless)
@@ -290,6 +433,8 @@ public sealed class EventDatabaseService : IEventDatabaseService
         {
             var bag = save.Inventory;
             var delivered = new List<string>();
+            // Mega Stones come one of each: a player who already has a mission's can still open it.
+            if (mission is not null) items = [.. items.Where(i => !bag.Pouches.Any(p => p.Items.Any(held => held.Index == i.ItemId && held.Count > 0)))];
             foreach (var item in items)
             {
                 var pouch = bag.Pouches.FirstOrDefault(p => bag.Info.GetItems(p.Type).Contains((ushort)item.ItemId));
@@ -297,10 +442,12 @@ public sealed class EventDatabaseService : IEventDatabaseService
                 if (pouch.GiveItem(bag, (ushort)item.ItemId, item.Quantity) < 0) continue;
                 delivered.Add(item.Quantity > 1 ? $"{item.Name} ×{item.Quantity}" : item.Name);
             }
-            if (delivered.Count == 0)
+            if (mission is null ? delivered.Count == 0 : delivered.Count < items.Count)
                 return new GenerationOutcome(false, "This game's bag has no room for these items.");
             pouchCleanup(bag);
             bag.CopyTo(save);
+            if (mission is not null)
+                return delivered.Count == 0 ? Open() : Open() with { Message = $"Received {string.Join(", ", delivered)}. {mission.Title} is open, {mission.Where}." };
             return new GenerationOutcome(true, $"Received {string.Join(", ", delivered)}. Check your bag!");
         }
         catch (Exception e) when (e is NotSupportedException or NotImplementedException or InvalidOperationException)
@@ -327,7 +474,7 @@ public sealed class EventDatabaseService : IEventDatabaseService
         if (GiftSave(session) is not { } save) return null;
         var gifts = GetRawGifts(save);
         if (giftId < 0 || giftId >= gifts.Count || !gifts[giftId].IsEntity) return null;
-        var created = gifts[giftId].ConvertToPKM(save);
+        var created = Create(gifts[giftId], save);
         if (created.Species == 0) return null;
         var data = new byte[created.SIZE_PARTY];
         created.WriteDecryptedDataParty(data);
@@ -351,6 +498,7 @@ public sealed class EventDatabaseService : IEventDatabaseService
         EntityContext.Gen8a => [.. EncounterEvent.MGDB_G8A, .. EncounterEvent.EGDB_G8A],
         EntityContext.Gen8b => [.. EncounterEvent.MGDB_G8B, .. EncounterEvent.EGDB_G8B],
         EntityContext.Gen9 => [.. EncounterEvent.MGDB_G9, .. EncounterEvent.EGDB_G9],
+        EntityContext.Gen9a => [.. EncounterEvent.MGDB_G9A, .. EncounterEvent.EGDB_G9A],
         _ => [],
     };
 }

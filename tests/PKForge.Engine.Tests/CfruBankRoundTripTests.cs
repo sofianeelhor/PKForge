@@ -9,17 +9,15 @@ namespace PKForge.Engine.Tests;
 
 /// <summary>
 /// CFRU Pokémon (Unbound, Radical Red, GS Chronicles) through the Bank and through their
-/// own PC, on the demo saves in .local-testdata/romhacks/demo (gitignored: derived from
-/// players' saves; skipped when absent). The old export turned each one into a vanilla
-/// .pk3: species past Deoxys could not be described at all (108 of Radical Red's 160, 16 of
-/// Unbound's 28), and the rest came back with a Poké Ball, 70 friendship, no met data, no
-/// hidden ability and (Unbound) no language. Every mon must now deposit, show in the Bank,
-/// and come back to its own game byte for byte.
+/// own PC, on the real saves in .local-testdata (gitignored: players' saves; skipped when
+/// absent). A vanilla .pk3 could not describe species past Deoxys at all (108 of Radical Red's
+/// 160, 16 of Unbound's 28), nor the rest's ball, friendship, met data and hidden ability.
+/// Every mon must deposit, show in the Bank, and come back to its own game byte for byte.
 /// </summary>
 public sealed class CfruBankRoundTripTests : IDisposable
 {
-    private const string RadicalRedSave = "Radical Red.sav";
-    private const string UnboundSave = "Pokemon Unbound.srm";
+    private const string RadicalRedSave = "thor/retroarch/mGBA/Radical-red-champ.sav";
+    private const string UnboundSave = "thor/retroarch/mGBA/Pokémon Unbound (v2.1.1.1).srm";
 
     private readonly string _root = Path.Combine(Path.GetTempPath(), "pkforge-cfrubank-" + Guid.NewGuid().ToString("N"));
     private readonly SaveEngine _engine = new();
@@ -33,18 +31,18 @@ public sealed class CfruBankRoundTripTests : IDisposable
     {
         { UnboundSave, CfruEntity.Unbound },
         { RadicalRedSave, CfruEntity.RadicalRed },
-        { "Pokemon GS Chronicles.sav", CfruEntity.GsChronicles },
+        { "romhacks/batch-2026-11-12/romhack/romhack saves/Pokemon - GS Chronicles.sav", CfruEntity.GsChronicles },
     };
 
     public static TheoryData<string> PartyGames => new() { UnboundSave, RadicalRedSave };
 
-    /// <summary>The demo save's bytes, or null when the gitignored data is absent (CI).</summary>
+    /// <summary>The save's bytes, or null when the gitignored data is absent (CI).</summary>
     private static byte[]? Demo(string file)
     {
         var directory = new DirectoryInfo(AppContext.BaseDirectory);
         while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "PKForge.sln")))
             directory = directory.Parent;
-        var path = directory is null ? null : Path.Combine(directory.FullName, ".local-testdata", "romhacks", "demo", file);
+        var path = directory is null ? null : Path.Combine(directory.FullName, ".local-testdata", file);
         return path is not null && File.Exists(path) ? File.ReadAllBytes(path) : null;
     }
 
@@ -67,7 +65,7 @@ public sealed class CfruBankRoundTripTests : IDisposable
         var last = party[^1].Slot.Slot;
 
         // The first and the last Pokémon trade places byte for byte; the others stay put,
-        // even with six in the party (moving to the end used to be refused as "full").
+        // even with six in the party (moving to the end is not "full").
         session.MoveSlot(-1, 0, -1, last);
         Assert.Equal(party[^1].Bytes, SlotBytes(session, new SlotRef(-1, 0)));
         Assert.Equal(party[0].Bytes, SlotBytes(session, new SlotRef(-1, last)));
@@ -294,10 +292,11 @@ public sealed class CfruBankRoundTripTests : IDisposable
     {
         if (Demo(RadicalRedSave) is not { } bytes || Demo(UnboundSave) is not { } unboundBytes) return;
         using var session = _engine.OpenSession(bytes, "Radical Red");
-        var kirlia = session.ExportSlot(0, 0); // Kirlia exists in Gen 3, its Quick Ball does not
-        Assert.Equal((int)PKHeX.Core.Ball.Poke, EntityBytes.Parse(kirlia.Data, kirlia.Format)!.Ball);
-        Assert.Contains("Its Quick Ball becomes a Poké Ball: Generation 3 does not have it.",
-            CfruEntity.Pk3Adjustments(kirlia.Data, kirlia.Format!));
+        // A species Gen 3 has, in a ball it doesn't.
+        var newBall = session.Snapshot.Slots.Where(s => s.Species is not null).Select(s => session.ExportSlot(s.Box, s.Slot))
+            .First(e => EntityBytes.Parse(e.Data, e.Format) is not null
+                && CfruEntity.Pk3Adjustments(e.Data, e.Format!).Any(line => line.EndsWith("becomes a Poké Ball: Generation 3 does not have it.", StringComparison.Ordinal)));
+        Assert.Equal((int)PKHeX.Core.Ball.Poke, EntityBytes.Parse(newBall.Data, newBall.Format)!.Ball);
         var (convertible, pk3) = session.Snapshot.Slots.Where(s => s.Species is not null)
             .Select(s => session.ExportSlot(s.Box, s.Slot))
             .Select(e => (Export: e, Pk3: EntityBytes.Parse(e.Data, e.Format)))
@@ -307,7 +306,7 @@ public sealed class CfruBankRoundTripTests : IDisposable
         var terapagos = session.ExportSlot(-1, 0); // Gen 9: no PK3 can hold it
         Assert.Null(EntityBytes.Parse(terapagos.Data, terapagos.Format));
         var refusal = TransferCompatibility.ExplainRefusal(terapagos.Data, "Terapagos", "Gen3", 3, "Emerald", terapagos.Format);
-        Assert.Equal("Terapagos cannot go to Emerald. Terapagos (No. 1024) does not exist in Generation 3 games: " +
+        Assert.Equal("Terapagos can't go to Emerald. Terapagos (No. 1024) does not exist in Generation 3 games: " +
             "their data only knows species No. 1 to 386, so there is nothing to store it as.", refusal);
         Assert.Contains("Radical Red", PksmEntityConversion.Encode(terapagos.Data, terapagos.Format).Reason);
         Assert.Equal("Radical Red", EntityBytes.RomHackGame(terapagos.Format));

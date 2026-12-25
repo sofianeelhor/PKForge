@@ -1,3 +1,4 @@
+using PKForge.App.Services;
 using PKForge.App.Theme;
 using PKForge.Domain;
 using PKForge.Engine;
@@ -36,6 +37,8 @@ public static class LegalityAssistUi
             return false;
         }
         overlay.Close();
+        // By touch it is seen on a page of its own, what it was against what it becomes.
+        if (TouchMode.On && preview.Available) return await LegalityWindow.OfferAsync(host, session, preview);
         return await ConfirmAsync(host, session, preview);
     }
 
@@ -71,26 +74,6 @@ public static class LegalityAssistUi
         lines.Add(preview.Outcome);
         return string.Join('\n', lines);
     }
-
-    /// <summary>The move verdicts for a slot, or unsupported when the game has no tables (never throws).</summary>
-    public static async Task<MoveLegality> MoveLegalityAsync(ISaveEngineSession session, int box, int slot)
-    {
-        if (!session.SupportsLegalityAnalysis) return MoveLegality.Unsupported;
-        try { return await Task.Run(() => Assist.GetMoveLegality(session, box, slot)); }
-        catch (Exception error) when (error is ArgumentException or InvalidOperationException or NotSupportedException)
-        {
-            return MoveLegality.Unsupported;
-        }
-    }
-
-    /// <summary>Row accent for a move verdict: green legal, red not legal, the type colour when unknown.</summary>
-    public static Color? VerdictColor(MoveVerdict? verdict, Color? fallback) =>
-        verdict is null || verdict.Move == 0 ? fallback : verdict.Valid ? UiTokens.Green : verdict.LegalIfHatched ? UiTokens.Warn : UiTokens.Bad;
-
-    /// <summary>The verdict tail for a move row: "Legal · Level Up" or "Illegal · Invalid Move".</summary>
-    public static string VerdictText(MoveVerdict? verdict) =>
-        verdict is null || verdict.Move == 0 ? "" : verdict.Valid ? $"Legal · {verdict.Reason}"
-            : verdict.LegalIfHatched ? $"Possibly legal · {verdict.Reason}" : $"Illegal · {verdict.Reason}";
 }
 
 /// <summary>
@@ -105,6 +88,7 @@ public static class LegalityReportEditor
 
     public static async Task<bool> ShowAsync(Grid host, ISaveEngineSession session, int box, int slot)
     {
+        if (TouchMode.On) return await LegalityWindow.ShowAsync(host, session, box, slot);
         var dirty = false;
         while (true)
         {
@@ -120,7 +104,7 @@ public static class LegalityReportEditor
             var fixable = report.Fixes.Count;
             if (!report.Valid && fixable > 0)
                 options.Add(new PadOption(FixAll, Glyph: "●", Accent: UiTokens.Green,
-                    Detail: $"Applies the {fixable} suggestion(s) below"));
+                    Detail: fixable == 1 ? "Applies the suggestion below" : $"Applies the {fixable} suggestions below"));
             foreach (var group in report.Groups)
                 options.Add(GroupOption(group));
 
@@ -151,9 +135,9 @@ public static class LegalityReportEditor
     {
         var (glyph, accent) = group.Severity switch
         {
-            CheckSeverity.Invalid => ("!", UiTokens.Bad),
+            CheckSeverity.Invalid => ("✗", UiTokens.Bad),
             CheckSeverity.Fishy => ("?", UiTokens.Warn),
-            _ => ("●", UiTokens.Green),
+            _ => ("✓", UiTokens.Green),
         };
         var first = group.Lines.Count == 0 ? "" : group.Lines[0].Text;
         var more = group.Lines.Count > 1 ? $" (+{group.Lines.Count - 1} more)" : "";

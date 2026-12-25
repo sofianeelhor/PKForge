@@ -9,10 +9,9 @@ using Xunit;
 namespace PKForge.Engine.Tests;
 
 /// <summary>
-/// Pokémon going between CFRU hacks, and Bank Pokémon of those hacks that grow. The crossing
-/// went through a PK3, so nothing newer than Generation 3 could leave its own game for another
-/// hack; and the Poképark daycare and the Pokéwalker wrote a hack's Pokémon back as a PK3 under
-/// the hack's label, which no game read any more.
+/// Pokémon going between CFRU hacks, and Bank Pokémon of those hacks that grow. Neither may go
+/// through a PK3: it holds nothing newer than Generation 3, and under the hack's label no game
+/// reads it.
 /// </summary>
 public sealed class CfruCrossingTests
 {
@@ -140,7 +139,7 @@ public sealed class CfruCrossingTests
     public void WhatTheOtherGameLacksIsNamedInTheRefusal()
     {
         var sprigatito = Record(Red, (int)Species.Sprigatito, moves: [Move.Leafage]);
-        Assert.Equal("Leafy cannot go to Pokémon Unbound. Sprigatito does not exist in Unbound.",
+        Assert.Equal("Leafy can't go to Pokémon Unbound. Sprigatito does not exist in Unbound.",
             TransferCompatibility.ExplainRefusal(sprigatito, "Leafy", Unbound.SnapshotTag, 3, "Pokémon Unbound", Red.Format));
         using var session = Blank(Unbound);
         Assert.False(session.ImportSlot(0, 0, sprigatito, Red.Format));

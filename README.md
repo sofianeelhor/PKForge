@@ -1,6 +1,6 @@
 <p align="center"><img src="docs/images/logo-transparent.png" alt="PKForge" width="140" /></p>
 
-<p align="center"><b>A Pokémon save editor and bank for Android, with support for dual-screen handhelds.</b></p>
+<p align="center"><b>A Pokémon save editor and bank for Android, for handhelds, phones and tablets.</b></p>
 
 <p align="center">
   <a href="https://discord.gg/bMtzZmTDfu"><img src="https://img.shields.io/badge/Discord-Join%20the%20server-5865F2?logo=discord&logoColor=white" alt="Discord" /></a>
@@ -11,8 +11,8 @@
 
 ---
 
-A Pokémon save editor and cross-generation Bank for Android, tuned for dual-screen
-handhelds like the AYN Thor.
+A Pokémon save editor and cross-generation Bank for Android: buttons and both screens on
+a handheld like the AYN Thor, a layout of its own for touch on a phone or a tablet.
 Built on [PKHeX.Core](https://github.com/kwsch/PKHeX) with the
 [Auto Legality Mod](https://github.com/santacrab2/PKHeX-Plugins) built in, so
 legalizing a Pokémon works fully offline, on device.
@@ -73,9 +73,11 @@ Not affiliated with Nintendo, Game Freak, or The Pokémon Company.
 - **Pokéwalker.** Take a Poképark resident on walks counted by your phone's step
   counter, with the Poké Radar, Dowsing, catches and HeartGold / SoulSilver sync.
 - **Battle tools.** Matchups, tiers, a team check, speed tiers and common sets.
-- **Achievements.** 94 of them, stamped in a Trainer Passport and earned from your
+- **Achievements.** 94 of them, kept in a medal box and earned from your
   collection, your saves, the Poképark and the Pokéwalker. Many unlock a color scheme.
 - **Color schemes.** More than 50, with pixel art scenes behind the main screens.
+- **Music and sounds.** Original music and menu sounds, made for PKForge. Play your own
+  music instead, keep only the sounds, or turn it all off.
 - **Home-screen widgets.** A living Poképark, the Pokéwalker, your partner Pokémon and
   the Day Care egg, set up from Settings.
 - **Every save in one place.** The Saves section lists every save with named snapshots,
@@ -102,9 +104,11 @@ Not affiliated with Nintendo, Game Freak, or The Pokémon Company.
 - **HaX and Hardcore modes.** HaX lifts the legality limits. Hardcore turns data editing
   off for challenge runs and RetroAchievements players, while moving Pokémon stays
   possible.
-- **Built for handhelds.** Fully playable with a gamepad or by touch. On dual-screen
+- **Built for handhelds.** Everything can be done with the buttons. On dual-screen
   devices the second screen shows the Pokémon inspector, game art, Pokédex entries or
   the Poképark journal.
+- **Phones and tablets too.** Say in the setup that you play by touch: every screen gets a
+  layout made for two thumbs, and nothing is left out. You can switch in Settings.
 - **Keep your saves safe.** Every write is validated, then preceded by a restore point.
   Only the Pokémon you touched may change, and risky saves open read-only. The 20 most
   recent restore points of each save are kept, and the ones you pin stay for good.
@@ -163,28 +167,28 @@ Not affiliated with Nintendo, Game Freak, or The Pokémon Company.
 
 ## Supported games
 
-PKForge reads and edits saves from every mainline generation, plus the GameCube side
+PKForge reads and edits saves from every mainline generation, plus the GameCube and Wii side
 games and popular romhacks:
 
 - **Generation I:** Red, Blue, Green (JP), Yellow
 - **Generation II:** Gold, Silver, Crystal
 - **Generation III:** Ruby, Sapphire, Emerald, FireRed, LeafGreen, Pokémon Box: Ruby & Sapphire, Colosseum, XD: Gale of Darkness
-- **Generation IV:** Diamond, Pearl, Platinum, HeartGold, SoulSilver
+- **Generation IV:** Diamond, Pearl, Platinum, HeartGold, SoulSilver, Pokémon Battle Revolution
 - **Generation V:** Black, White, Black 2, White 2
 - **Generation VI:** X, Y, Omega Ruby, Alpha Sapphire
 - **Generation VII:** Sun, Moon, Ultra Sun, Ultra Moon, Let's Go Pikachu, Let's Go Eevee
 - **Generation VIII:** Sword, Shield, Brilliant Diamond, Shining Pearl, Legends: Arceus
-- **Generation IX:** Scarlet, Violet
+- **Generation IX:** Scarlet, Violet, Legends: Z-A
 - **Romhacks:** Pokémon Unbound, Radical Red, GS Chronicles, Elite Redux, Origin HeartGold, Fire Red Extended, Crystal Advance Redux, Emerald Exceeded, Pokémon Recharged Yellow, Pokémon Quetzal, Pokémon Soul Gold, pokeemerald-expansion hacks, Luminescent Platinum, Pokémon Compass, Boundless Black 2
 
 ## Supported emulators
 
-Link a storage unit and PKForge finds your saves automatically:
+Link an emulator's folder and PKForge finds your saves:
 
 - **Game Boy / Game Boy Color:** RetroArch, Linkboy, Pizza Boy C, My OldBoy!
 - **Game Boy Advance:** RetroArch, Linkboy, Pizza Boy A, My Boy!
 - **Nintendo DS:** melonDS, DraStic, RetroArch
-- **GameCube:** Dolphin
+- **GameCube and Wii:** Dolphin
 - **Nintendo 3DS:** Azahar, Lime3DS, Citra MMJ
 - **Nintendo Switch:** Eden
 - **All in one:** PokeDaisy (Game Boy, Game Boy Advance and Nintendo DS)
@@ -194,8 +198,8 @@ You can also open a single save file directly, like one exported from Afterplay.
 ## Installation
 
 Download the APK from [Releases](https://github.com/sofianeelhor/PKForge/releases) and
-allow installs from unknown sources. First run walks you through linking an emulator or
-opening a single save file.
+allow installs from unknown sources. It needs a 64-bit ARM device (arm64). The first start
+asks how you play, how PKForge should look and sound, and which emulators to link.
 
 New to PKForge? Start with [Getting Started](https://github.com/sofianeelhor/PKForge/wiki/Getting-Started).
 If PKForge finds no saves, the folder picked is usually the wrong one: see
@@ -211,7 +215,7 @@ Join for updates, support, bug reports, feature requests, or just to chat about 
 
 ## Building
 
-.NET 10 SDK with the `maui-android` workload, Android SDK (API 36).
+.NET SDK 10.0.4xx (10.0.403 or later) with the `maui-android` workload, Android SDK (API 36).
 
 ```bash
 git submodule update --init --recursive
@@ -226,12 +230,12 @@ Version tags build and publish the APK from CI.
 
 ```
 src/PKForge.Domain          contracts and DTOs, no engine or Android dependencies
-src/PKForge.Engine          adapters over pinned PKHeX.Core
+src/PKForge.Engine          adapters over pinned PKHeX.Core, with a few fixes
 src/PKForge.AutoMod         compiles the Auto Legality Mod against our Core
 src/PKForge.Infrastructure  bank, backups, atomic save writer
 src/PKForge.App             MAUI app, SkiaSharp UI, gamepad and second screen
 src/PKForge.Chrome          the design system: tokens and painters, pure Skia
-tools/ChromePreview         renders the design system off-device
+tools/                      scripts that build the bundled tables and sprites; each one says how to run it
 docs/                       this page's images
 ```
 
@@ -242,9 +246,16 @@ docs/                       this page's images
 - [spritedmistery](https://www.instagram.com/spritedmistery/), the PKForge logo, the app's
   look, its color schemes and logos (the Gengar, Delta and shiny achievement themes included),
   its buttons, and the Poképark's map
+- [Anti](https://tristan-serva-com.l.ink/), the music
+- [Leaf](https://www.instagram.com/leaf.bro/), the sound effects of the menus and the voices of
+  the talking boxes
 - AlchemyBats, the tileset the Poképark's map is built on (tiles by AlchemyBats)
 - [PKHeX-Plugins / Auto Legality Mod](https://github.com/santacrab2/PKHeX-Plugins), the
   offline legalizer built into the app
+- [Project Pokémon's EventsGallery](https://github.com/projectpokemon/EventsGallery), the
+  Wonder Cards of the Mystery Gift database
+- [FlagsEditorEX](https://github.com/fattard/FlagsEditorEXPlugin) by fattard, the names of
+  Legends: Z-A's flags in the flag editor (GPL-3.0)
 - [PKSM](https://github.com/FlagBrew/PKSM), the pixel chrome this UI builds on (GPL-3,
   see [UI attribution](src/PKForge.App/Resources/UI/ATTRIBUTION.md))
 - [SteamGridDB](https://www.steamgriddb.com), cartridge icons, second-screen logos, and
@@ -261,6 +272,16 @@ docs/                       this page's images
 - [PokeAPI](https://pokeapi.co), item art and cries fetched at runtime and cached on device,
   and the evolution data of the Poképark (BSD-3)
 - [Open-Meteo](https://open-meteo.com), the Poképark's real weather (CC BY 4.0)
+- The data of the ROM hacks: [PUSE](https://github.com/Zannael/PUSE) (Unbound, MIT),
+  [Rad-Red-4.1-Team-Exporter](https://github.com/eliyahu1702/Rad-Red-4.1-Team-Exporter),
+  [pokeemerald-expansion](https://github.com/rh-hideout/pokeemerald-expansion) by RHH,
+  [soulgold](https://github.com/Eemeliri/soulgold),
+  the Elite Redux team, G0LD and Ruki Studios (GS Chronicles), Team Lumi and
+  [BlupBlurp](https://github.com/BlupBlurp) (Luminescent Platinum), and the artists of the hacks' own sprites (see
+  [sprite attribution](src/PKForge.App/Resources/Showdown/ATTRIBUTION.md))
+- Fonts: NDS12 by [Caveras](https://www.caveras.net) (CC BY-NC-SA 3.0) and Rounded M+ by The
+  Rounded M+ Project Authors (SIL OFL 1.1)
+- [ZXing.Net](https://github.com/micjahn/ZXing.Net), QR codes (Apache-2.0)
 - [game-icons.net](https://game-icons.net) (CC-BY 3.0, © Lorc, Delapouite, Guard13007,
   Carl Olsen and other contributing artists), UI symbols
 - [Bulbagarden Archives](https://archives.bulbagarden.net), Pokérus status sprites
@@ -268,4 +289,5 @@ docs/                       this page's images
 
 ## License
 
-GPLv3 or later, inherited from PKHeX.Core. See [LICENSE](LICENSE).
+GPLv3 or later, inherited from PKHeX.Core. See [LICENSE](LICENSE). The fonts, the art, the
+music and the sounds belong to their authors and keep their own licenses.

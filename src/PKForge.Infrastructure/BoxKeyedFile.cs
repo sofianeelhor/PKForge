@@ -67,6 +67,7 @@ internal sealed class BoxKeyedFile
         }
         catch (Exception error) when (error is IOException or JsonException or UnauthorizedAccessException or NotSupportedException)
         {
+            if (error is JsonException) AtomicFile.KeepDamaged(path);
             // Decoration: an unreadable file means no values, not a broken bank.
         }
         return [];

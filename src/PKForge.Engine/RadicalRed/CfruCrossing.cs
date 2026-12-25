@@ -80,11 +80,36 @@ internal static class CfruForms
     {
         var national = hack.SpeciesToNational(species);
         if (national <= 0) return (0, default);
-        if (hack.Format != CfruEntity.Unbound) return RomhackForms.Resolve(national, hack.SpeciesName(species));
+        return RomhackForms.Resolve(national, NameOf(hack, species, national));
+    }
+
+    /// <summary>The form and whose picture it is, a form only the hack has included.</summary>
+    public static (int Form, SpriteTraits Traits) LookOf(CfruHack hack, int species)
+    {
+        var (form, traits) = Of(hack, species);
+        if (hack == CfruHack.RadicalRed && ShowdownCatalog.HackPicture(ShowdownCatalog.RadicalRed, species) is { } own) return (form, traits with { Own = own });
+        var national = hack.SpeciesToNational(species);
+        return (form, national <= 0 ? traits : RomhackForms.Drawn(national, form, traits, RomhackForms.LabelOf(national, NameOf(hack, species, national))));
+    }
+
+    /// <summary>What the hack calls the form, when PKHeX has no number for it; null when it does, or for the usual form.</summary>
+    public static string? WordOf(CfruHack hack, int species)
+    {
+        var national = hack.SpeciesToNational(species);
+        if (national <= 0) return null;
+        var (form, traits) = Of(hack, species);
+        return RomhackForms.Word(national, form, traits, RomhackForms.LabelOf(national, NameOf(hack, species, national)));
+    }
+
+    /// <summary>The species' name with its form. Unbound's table writes no form, Radical Red's leaves some out
+    /// (its three Burmy are all "Burmy"): GS Chronicles names the same ids.</summary>
+    private static string NameOf(CfruHack hack, int species, int national)
+    {
+        var own = hack.SpeciesName(species);
         var named = CfruHack.GsChronicles;
-        return species <= SharedWithUnbound && named.SpeciesToNational(species) == national
-            ? RomhackForms.Resolve(national, named.SpeciesName(species))
-            : (0, default);
+        if (hack.Format == named.Format || own.Contains('-') && RomhackForms.LabelOf(national, own).Length > 0) return own;
+        var shared = hack.Format == CfruEntity.Unbound ? species <= SharedWithUnbound : species <= SharedByAll && !Reused(species);
+        return shared && named.SpeciesToNational(species) == national ? named.SpeciesName(species) : own;
     }
 
     /// <summary>The species id <paramref name="hack"/> gives a national species' form, 0 when it has none.
@@ -132,8 +157,7 @@ internal static class CfruForms
 /// A Pokémon going from one CFRU hack to another. Their 58-byte record is the same, so it
 /// crosses whole: only the ids the two games number apart (species, held item, moves) are
 /// rewritten, and its PID when the other game would read another ability or gender from it.
-/// The crossing used to go through a PK3, which holds nothing newer than Generation 3: any
-/// later species, form, move or item was refused although both games have it.
+/// A PK3 can't carry it: it holds nothing newer than Generation 3.
 /// </summary>
 internal static class CfruCrossing
 {

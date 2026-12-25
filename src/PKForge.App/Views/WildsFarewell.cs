@@ -18,8 +18,9 @@ public static class WildsFarewell
         var services = IPlatformApplication.Current?.Services;
         services?.GetService<PokeparkWildsStore>()?.Remember(friend);
         var portraits = services?.GetService<PokeparkSpriteService>();
-        await PokeparkCardOverlay.ShowDialogueAsync(host, friend.Name, ParkWilds.Farewell(friend, Random.Shared),
-            portraits is null ? null : () => portraits.GetPortrait(friend.Species, friend.Form, friend.Shiny, friend.Hearts >= 4 ? "Teary-Eyed" : "Happy"));
+        await ParkDialogue.ShowAsync(host, friend.Name, ParkWilds.Farewell(friend, Random.Shared),
+            portraits is null ? null : () => portraits.GetPortrait(friend.Species, friend.Form, friend.Shiny, friend.Hearts >= 4 ? "Teary-Eyed" : "Happy"),
+            MenuSounds.VoiceOf(friend.Species, friend.Hearts >= 4 ? "Teary-Eyed" : "Happy"));
         return true;
     }
 }

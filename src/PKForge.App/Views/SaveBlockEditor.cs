@@ -36,7 +36,7 @@ public static class SaveBlockEditor
             if (!block.Editable)
             {
                 await EditorMenu.ShowAsync(host, $"Block {block.Key:X8}",
-                    $"{block.Name ?? "Unnamed block"}\n{block.Type} · {block.Size} bytes\n\nRead-only here: only bool and single-number blocks can be edited.", "Back");
+                    $"{block.Name ?? "Unnamed block"}\n{block.Type} · {block.Size} bytes\n\nThis block can only be read: PKForge edits yes/no and single-number blocks.", "Back");
                 continue;
             }
 

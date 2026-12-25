@@ -11,7 +11,7 @@ public static class HeldItemSearch
     /// it is null - boxes first in box/slot order, then the party. Eggs hold nothing a player can
     /// take, but PKHeX reports what the bytes say, so they are kept.</summary>
     public static IReadOnlyList<SlotSummary> Find(IEnumerable<SlotSummary> slots, int? itemId = null) =>
-        slots.Where(s => s.Species is not null && s.HasItem && (itemId is not { } wanted || s.HeldItem == wanted))
+        slots.Once().Where(s => s.Species is not null && s.HasItem && (itemId is not { } wanted || s.HeldItem == wanted))
             .OrderBy(s => s.Box < 0 ? 1 : 0)
             .ThenBy(s => s.Box)
             .ThenBy(s => s.Slot)

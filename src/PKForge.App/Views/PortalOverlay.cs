@@ -7,6 +7,9 @@ using SkiaSharp.Views.Maui.Controls;
 
 namespace PKForge.App.Views;
 
+/// <summary>A box laid out its own way: its area, how large an icon's pixel is, and each cell's icon's top left, in the canvas's pixels.</summary>
+internal sealed record PortalGrid(SKRect Area, float IconScale, Func<int, SKPoint> IconAt);
+
 /// <summary>A Pokémon leaving through the portal: its slot as the grid drew it, and its cell
 /// in the shown box (null when it sits in another box or in the party).</summary>
 internal readonly record struct PortalSource(Domain.SlotSummary Slot, int? Cell);
@@ -58,13 +61,12 @@ internal sealed class PortalOverlay
     public static void Stop() => _current?.Finish();
 
     /// <summary>
-    /// Plays the portal over <paramref name="source"/> (a storage grid painted by
-    /// <see cref="BoxGridRenderer.PaintScene"/>) for <paramref name="members"/>, read before the
+    /// Plays the portal over <paramref name="source"/> (a box's grid) for <paramref name="members"/>, read before the
     /// transfer emptied their slots. <paramref name="liftedCell"/> is the cursor's cell, whose
     /// Pokémon stands lifted. Call only once the transfer has succeeded.
     /// </summary>
     public static void Play(Grid host, SKCanvasView source, IReadOnlyList<PortalSource> members, ISpriteService sprites,
-        bool bdspStyle = false, int liftedCell = -1)
+        bool bdspStyle = false, int liftedCell = -1, PortalGrid? grid = null)
     {
         if (!MotionSetting.Decorative || members.Count == 0 || source.Width <= 0 || source.CanvasSize.Width <= 0) return;
         // The art as the grid shows it right now, before the slots repaint empty.
@@ -76,10 +78,10 @@ internal sealed class PortalOverlay
             if (icon is not null) shots.Add((new PortalMon(icon), member.Cell));
         }
         if (shots.Count == 0) return;
-        _ = StartAsync(host, source, shots, liftedCell);
+        _ = StartAsync(host, source, shots, liftedCell, grid);
     }
 
-    private static async Task StartAsync(Grid host, SKCanvasView source, List<(PortalMon Mon, int? Cell)> shots, int liftedCell)
+    private static async Task StartAsync(Grid host, SKCanvasView source, List<(PortalMon Mon, int? Cell)> shots, int liftedCell, PortalGrid? grid)
     {
         _art ??= Task.Run(LoadArt);
         // The grid already shows the slots empty: a portal that could only start later would bring
@@ -93,7 +95,7 @@ internal sealed class PortalOverlay
             return;
         }
         _current?.Finish();
-        _current = new PortalOverlay(host, source, shots, liftedCell, loaded.Pad, loaded.Star);
+        _current = new PortalOverlay(host, source, shots, liftedCell, grid, loaded.Pad, loaded.Star);
     }
 
     private static (SKImage Pad, SKImage Star)? LoadArt()
@@ -119,7 +121,7 @@ internal sealed class PortalOverlay
         return null;
     }
 
-    private PortalOverlay(Grid host, SKCanvasView source, List<(PortalMon Mon, int? Cell)> shots, int liftedCell, SKImage pad, SKImage star)
+    private PortalOverlay(Grid host, SKCanvasView source, List<(PortalMon Mon, int? Cell)> shots, int liftedCell, PortalGrid? grid, SKImage pad, SKImage star)
     {
         _pad = pad;
         _star = star;
@@ -131,9 +133,11 @@ internal sealed class PortalOverlay
         var density = pixels.Width / (float)source.Width;
         var layout = BoxGridRenderer.StorageMetrics(pixels);
         var offset = OffsetIn(source, host);
-        _artScale = StoragePaint.IconScale * layout.Unit / density;
+        var area = grid?.Area ?? layout.Area;
+        _artScale = (grid?.IconScale ?? StoragePaint.IconScale * layout.Unit) / density;
         SKPoint IconTopLeft(int cell)
         {
+            if (grid is not null) return new SKPoint(offset.X + grid.IconAt(cell).X / density, offset.Y + grid.IconAt(cell).Y / density);
             var lift = cell == liftedCell ? StoragePaint.CursorLift * layout.Unit : 0f;
             var rect = StoragePaint.IconRect(layout.Cell(cell), layout.Unit, lift);
             return new SKPoint(offset.X + rect.Left / density, offset.Y + rect.Top / density);
@@ -154,10 +158,10 @@ internal sealed class PortalOverlay
             // Under the group's middle, the whole pad inside the grid.
             var points = seen.Select(cell => Art(IconTopLeft(cell))).ToArray();
             var padHalf = PortalPaint.PadWidth / 2f;
-            var lowX = Art(new SKPoint(offset.X + layout.Area.Left / density, 0)).X + padHalf;
-            var highX = Art(new SKPoint(offset.X + layout.Area.Right / density, 0)).X - padHalf;
-            var lowY = Art(new SKPoint(0, offset.Y + layout.Area.Top / density)).Y + PortalMon.Height;
-            var highY = Art(new SKPoint(0, offset.Y + layout.Area.Bottom / density)).Y - PortalPaint.PadHeight / 2f;
+            var lowX = Art(new SKPoint(offset.X + area.Left / density, 0)).X + padHalf;
+            var highX = Art(new SKPoint(offset.X + area.Right / density, 0)).X - padHalf;
+            var lowY = Art(new SKPoint(0, offset.Y + area.Top / density)).Y + PortalMon.Height;
+            var highY = Art(new SKPoint(0, offset.Y + area.Bottom / density)).Y - PortalPaint.PadHeight / 2f;
             _centre = new SKPoint(
                 Math.Clamp(points.Average(p => p.X) + feet.X, lowX, Math.Max(lowX, highX)),
                 Math.Clamp(points.Average(p => p.Y) + feet.Y, lowY, Math.Max(lowY, highY)));
@@ -178,7 +182,7 @@ internal sealed class PortalOverlay
         _canvas.IsVisible = true;
         _canvas.InvalidateSurface();
         // Every button skips it, and none reaches the page while it plays.
-        _buttons = new PadOverlay(Finish, Finish, _ => { Finish(); return true; });
+        _buttons = new PadOverlay(Finish, Finish, _ => { Finish(); return true; }, silent: true);
         // If the screen stops painting (the page left), the portal still gives the buttons back.
         host.Dispatcher.DispatchDelayed(TimeSpan.FromSeconds(_length / (double)PortalPaint.FramesPerSecond + 1.5), Finish);
     }

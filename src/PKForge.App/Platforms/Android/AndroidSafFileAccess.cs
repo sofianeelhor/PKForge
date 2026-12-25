@@ -13,27 +13,53 @@ public sealed class AndroidSafFileAccess : ISaveFileAccess
     public async ValueTask<ReadOnlyMemory<byte>> ReadAsync(string documentId, CancellationToken cancellationToken = default)
     {
         var uri = Parse(documentId);
-        await using var input = Resolver.OpenInputStream(uri)
-            ?? throw new IOException($"The document provider could not open {uri} for reading.");
-        using var buffer = new MemoryStream();
-        await input.CopyToAsync(buffer, cancellationToken).ConfigureAwait(false);
-        return buffer.ToArray();
+        try
+        {
+            await using var input = Resolver.OpenInputStream(uri)
+                ?? throw new IOException($"The document provider could not open {uri} for reading.");
+            using var buffer = new MemoryStream();
+            await input.CopyToAsync(buffer, cancellationToken).ConfigureAwait(false);
+            return buffer.ToArray();
+        }
+        catch (Exception error) when (SafErrors.Translate(error) is { } said) { throw said; }
     }
 
     public ValueTask WriteAtomicallyAsync(string documentId, ReadOnlyMemory<byte> bytes, CancellationToken cancellationToken = default)
     {
         var uri = Parse(documentId);
+        // Everything that can fail beforehand does so here: opening the file already empties it.
+        var content = bytes.ToArray();
         cancellationToken.ThrowIfCancellationRequested();
 
         // SAF providers do not expose a portable rename-and-swap primitive. The descriptor must support
         // reliable truncate/write/flush; providers that reject this mode fail closed.
-        using var descriptor = Resolver.OpenFileDescriptor(uri, "rwt")
-            ?? throw new IOException($"The document provider does not support safe truncate/write access for {uri}.");
-        var output = new ParcelFileDescriptor.AutoCloseOutputStream(descriptor);
-        cancellationToken.ThrowIfCancellationRequested();
-        output.Write(bytes.ToArray());
-        output.Flush();
-        output.Close();
+        ParcelFileDescriptor descriptor;
+        try
+        {
+            descriptor = Resolver.OpenFileDescriptor(uri, "rwt")
+                ?? throw new IOException($"The document provider does not support safe truncate/write access for {uri}.");
+        }
+        catch (Exception error) when (SafErrors.Translate(error) is { } said) { throw said; }
+
+        using (descriptor)
+        {
+            try
+            {
+                var output = new ParcelFileDescriptor.AutoCloseOutputStream(descriptor);
+                output.Write(content);
+                output.Flush();
+                // Not every provider can be asked to put the bytes on the storage; those written are read back anyway.
+                try { descriptor.FileDescriptor?.Sync(); }
+                catch (Java.IO.IOException) { }
+                output.Close();
+            }
+            catch (Exception error)
+            {
+                try { descriptor.Close(); }
+                catch (Java.IO.IOException) { }
+                throw new SaveWriteInterruptedException("The save could not be written.", error);
+            }
+        }
         return ValueTask.CompletedTask;
     }
 
@@ -41,7 +67,7 @@ public sealed class AndroidSafFileAccess : ISaveFileAccess
     {
         var grants = intent.Flags & (ActivityFlags.GrantReadUriPermission | ActivityFlags.GrantWriteUriPermission);
         if (grants == 0)
-            throw new InvalidOperationException("The picker result did not grant document access.");
+            throw new InvalidOperationException("Android didn't let PKForge open it. Choose it again.");
         Resolver.TakePersistableUriPermission(uri, grants);
     }
 

@@ -1,57 +1,36 @@
-using System.ComponentModel;
 using PKForge.App.Services;
-using PKForge.Chrome;
-using PKForge.Domain;
 using SkiaSharp;
 using SkiaSharp.Views.Maui;
-using SkiaSharp.Views.Maui.Controls;
 
 namespace PKForge.App.Views;
 
-/// <summary>The lower screen while the park is open: the selected resident's portrait, hearts,
-/// mood, tastes and needs, and the park's latest moments (<see cref="ParkCardPaint.PaintJournal"/>).</summary>
-public sealed class PokeparkJournalView : SKCanvasView
+/// <summary>The lower screen while the park is open: the park paints it (<see cref="PokeparkJournalState.Painter"/>).</summary>
+public sealed class PokeparkJournalView : ContentView
 {
+    // Through the GPU like the park itself: a whole map moves down there.
+    private readonly ParkCanvas _canvas = new("The park's lower screen");
     private readonly PokeparkJournalState? _state;
-    private readonly PokeparkSpriteService? _sprites;
-    private readonly PropertyChangedEventHandler _changed;
-    private SKBitmap? _portraitSource;
-    private SKImage? _portrait;
+    private SKPoint _down;
 
     public PokeparkJournalView()
     {
-        var services = IPlatformApplication.Current?.Services;
-        _state = services?.GetService<PokeparkJournalState>();
-        _sprites = services?.GetService<PokeparkSpriteService>();
-        _changed = (_, _) => MainThread.BeginInvokeOnMainThread(InvalidateSurface);
-        if (_state is not null) _state.PropertyChanged += _changed;
-        PaintSurface += PaintGuard.Wrap("PokeparkJournalView.Paint", Paint);
+        _state = IPlatformApplication.Current?.Services.GetService<PokeparkJournalState>();
+        if (_state is not null) _state.Repainted += InvalidateSurface;
+        _canvas.Touch += (_, e) =>
+        {
+            e.Handled = true;
+            if (e.ActionType == SKTouchAction.Pressed) _down = e.Location;
+            else if (e.ActionType == SKTouchAction.Released && SKPoint.Distance(_down, e.Location) < 30) _state?.Tapped?.Invoke(e.Location);
+        };
+        _canvas.Paint += (canvas, width, height) => _state?.Painter?.Invoke(canvas, width, height);
+        Content = _canvas.View;
     }
+
+    public void InvalidateSurface() => _canvas.InvalidateSurface();
 
     /// <summary>Stops listening to the park; call when the lower screen lets go of the view.</summary>
     public void Detach()
     {
-        if (_state is not null) _state.PropertyChanged -= _changed;
-        _portrait?.Dispose();
-        _portrait = null;
-    }
-
-    private void Paint(object? sender, SKPaintSurfaceEventArgs e)
-    {
-        var c = e.Surface.Canvas;
-        var unit = e.Info.Width / 1240f;
-        PksmPaint.LogoGrid(c, new SKRect(0, 0, e.Info.Width, e.Info.Height), 24 * unit, 3 * unit);
-        if (_state?.Resident is not { } mon) return;
-        var bitmap = _sprites?.GetPortrait(mon.Species, mon.Form, mon.Shiny, ParkLife.PortraitFor(_state.Mood));
-        if (!ReferenceEquals(bitmap, _portraitSource))
-        {
-            _portrait?.Dispose();
-            _portrait = bitmap is null ? null : SKImage.FromBitmap(bitmap);
-            _portraitSource = bitmap;
-        }
-        var card = new ParkCardPaint.Card(mon.Name, mon.Shiny, _state.Personality, _state.Mood, _state.Activity, _state.Likes,
-            _state.Needs, _state.Hearts);
-        ParkCardPaint.PaintJournal(c, new SKRect(0, 0, e.Info.Width, e.Info.Height),
-            new ParkCardPaint.Journal(card, _state.Taste, _state.Story, _state.Recent, _state.Bonds), _portrait, PixelFont.Face, unit);
+        if (_state is not null) _state.Repainted -= InvalidateSurface;
     }
 }

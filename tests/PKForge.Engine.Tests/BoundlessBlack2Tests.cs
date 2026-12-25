@@ -11,7 +11,7 @@ namespace PKForge.Engine.Tests;
 /// <summary>
 /// Pokémon Boundless Black 2 (v1.0.9). The first part needs no file: a sealed blank save, built the
 /// way the game lays one out, carries every write rule. The second reads the save sent with issue #98
-/// (kept out of the repository; those cases skip without it): trainer Elliot, 2 badges, 3:24:05, a
+/// (kept out of the repository; those cases skip without it): 2 badges and a
 /// party of three at level 21. Its expectations were read with an independent Python decoder, and the
 /// write rules were checked in the game itself (melonDS core).
 /// </summary>
@@ -127,6 +127,7 @@ public sealed class BoundlessBlack2Tests
         damaged[MirrorOffset + Blocks[MiscBlock].Offset] ^= 1;
         Assert.Null(SaveParser.HackRoute(damaged));
         Assert.Equal("Boundless Black 2", RecognizedHacks.Identify(damaged)?.Name);
+        Assert.Equal("This Pokémon Boundless Black 2 save looks damaged, so PKForge can't open it.", SaveParser.NotReadable(damaged).Message);
     }
 
     [Fact]
@@ -164,6 +165,51 @@ public sealed class BoundlessBlack2Tests
         Assert.Equal(5u, readOnly.GetTrainer().Money);
         Assert.Throws<NotSupportedException>(() => readOnly.SetTrainer(readOnly.GetTrainer() with { Money = 6 }));
         Assert.Equal(LayoutRiskKind.CorruptingLayout, new SaveEngine().AssessLayoutRisk(unsealed)?.Kind);
+    }
+
+    /// <summary>The bytes between the blocks, in one copy: nothing the game writes.</summary>
+    private static List<int> Gaps()
+    {
+        var unused = Enumerable.Repeat(true, CopyEnd).ToArray();
+        foreach (var (offset, length) in Blocks) unused.AsSpan(offset, length + 4).Clear();
+        unused.AsSpan(TableOffset, CopyEnd - TableOffset).Clear();
+        return Enumerable.Range(0, CopyEnd).Where(i => unused[i]).ToList();
+    }
+
+    /// <summary>An emulator that made the file 0xFF in its first half and 0 in the second leaves the unused
+    /// bytes of the two copies different for good: the game loads such a save and saves over it (checked in
+    /// v1.0.9), so it is as writable as any other.</summary>
+    [Fact]
+    public void UnusedBytesThatDifferDoNotCloseASave()
+    {
+        var file = BlankImage();
+        var gaps = Gaps();
+        Assert.Equal(5248, gaps.Count);
+        foreach (var i in gaps) (file[i], file[MirrorOffset + i]) = (0xFF, 0);
+        Assert.Null(new SaveEngine().AssessLayoutRisk(file));
+        using var session = Open(file);
+        Assert.Null(session.ReadOnlyReason);
+        session.SetTrainer(session.GetTrainer() with { Money = 4321 });
+        var written = session.Serialize().ToArray();
+        Assert.All(gaps, i => Assert.Equal((0xFF, 0), (written[i], written[MirrorOffset + i])));
+        using var reopened = Open(written);
+        Assert.Null(reopened.ReadOnlyReason);
+        Assert.Equal(4321u, reopened.GetTrainer().Money);
+    }
+
+    /// <summary>A save cut off between its copies: the game repairs it at its next save, so PKForge waits.</summary>
+    [Theory]
+    [InlineData(0)]
+    [InlineData(MirrorOffset)]
+    public void ACopyThatFellBehindClosesTheSave(int behind)
+    {
+        var before = BlankImage();
+        using var session = Open(before);
+        session.SetTrainer(session.GetTrainer() with { Money = 99 });
+        var file = session.Serialize().ToArray();
+        before.AsSpan(behind, CopyEnd).CopyTo(file.AsSpan(behind));
+        using var cut = Open(file);
+        Assert.NotNull(cut.ReadOnlyReason);
     }
 
     [Fact]
@@ -459,7 +505,8 @@ public sealed class BoundlessBlack2Tests
         Assert.Equal("Takes off its Everstone", blocked.MeetCondition);
         Assert.False(evolution.Evolve(held, 0, 0, new EvolutionRequest(blocked.Id)).Success);
         Assert.True(evolution.Evolve(held, 0, 0, new EvolutionRequest(blocked.Id, MeetCondition: true)).Success);
-        Assert.Equal((65, 0, Data.GameName(65)), (held.ReadEntity(0, 0).Species, held.ReadEntity(0, 0).HeldItem, held.ReadEntity(0, 0).Nickname));
+        // The Everstone is only off for the trade.
+        Assert.Equal((65, 229, Data.GameName(65)), (held.ReadEntity(0, 0).Species, held.ReadEntity(0, 0).HeldItem, held.ReadEntity(0, 0).Nickname));
         AssertSealed(held.Serialize().Span);
     }
 
@@ -474,6 +521,34 @@ public sealed class BoundlessBlack2Tests
         var outcome = evolution.Evolve(session, 0, 0, new EvolutionRequest(steelix.Id, MeetCondition: true));
         Assert.Equal("Onix evolved into Steelix! Metal Coat was used up.", outcome.Message);
         Assert.Equal((208, 0), (session.ReadEntity(0, 0).Species, session.ReadEntity(0, 0).HeldItem));
+    }
+
+    [Fact]
+    public void AnEvolutionKeepsWhatPKForgeTaughtAndWhatItWasHolding()
+    {
+        var evolution = new EvolutionService();
+        using var onix = WithMon(With(Mon(95, 0x0101_0101, level: 30), item: 234)); // Leftovers
+        var steelix = Way(evolution.Plan(onix, 0, 0, hax: false), 208);
+        Assert.Equal(("Gives it Metal Coat to hold instead of Leftovers", "Leftovers"), (steelix.MeetCondition, steelix.ItemBack));
+        Assert.True(evolution.Evolve(onix, 0, 0, new EvolutionRequest(steelix.Id, MeetCondition: true)).Success);
+        Assert.Equal((208, 234), (onix.ReadEntity(0, 0).Species, onix.ReadEntity(0, 0).HeldItem));
+
+        // Piloswine is taught Ancient Power (246) in its last place; the move it learns can't take it.
+        int[] own = [33, 45, 316, 246];
+        var level = Data.LevelUpMoves(473, 0).First(learned => learned.Level > 20 && !own.Contains(learned.Move)).Level;
+        using var piloswine = WithMon(Mon(221, 0x0101_0101, level: level, moves: [33, 45, 316, 0]));
+        var mamoswine = Way(evolution.Plan(piloswine, 0, 0, hax: false), 473);
+        Assert.Equal(own, mamoswine.MovesThen.Select(move => move.Fact.Id));
+        Assert.Equal([false, false, false, true], mamoswine.MovesThen.Select(move => move.JustTaught));
+        var offer = mamoswine.Moves[0];
+        var outcome = evolution.Evolve(piloswine, 0, 0, new EvolutionRequest(mamoswine.Id, [new EvolutionMoveChoice(offer.Move, 3)], MeetCondition: true));
+        Assert.Contains($"There was no room for {offer.Name} beside", outcome.Message);
+        var kept = piloswine.ReadEntity(0, 0);
+        Assert.Equal(own, new[] { kept.Move1, kept.Move2, kept.Move3, kept.Move4 });
+        // Nothing left the bag, so nothing is said to be used up.
+        using var pikachu = WithMon(Mon(25, 0x0101_0101, level: 20));
+        var raichu = Assert.Single(evolution.Plan(pikachu, 0, 0, hax: true).Options);
+        Assert.Equal("Pikachu evolved into Raichu!", evolution.Evolve(pikachu, 0, 0, new EvolutionRequest(raichu.Id, Hax: true)).Message);
     }
 
     [Fact]
@@ -993,8 +1068,7 @@ public sealed class BoundlessBlack2Tests
         using var session = Open(bytes);
         Assert.Null(session.ReadOnlyReason);
         var trainer = session.GetTrainer();
-        Assert.Equal(("Elliot", 8506, 60826, 16064u), (trainer.Name, trainer.TID, trainer.SID, trainer.Money));
-        Assert.Equal("3:24:05", session.PlayTimeText());
+        Assert.Equal("B84530CAFA8A", PlayerFacts.Of(trainer.Name, trainer.TID, trainer.SID, trainer.Money, session.PlayTimeText()));
         Assert.Equal(2, session.GetBadges()!.Earned);
         var party = Enumerable.Range(0, 3).Select(slot => session.ReadEntity(-1, slot)).ToList();
         Assert.Equal([448, 496, 700], party.Select(p => p.Species));

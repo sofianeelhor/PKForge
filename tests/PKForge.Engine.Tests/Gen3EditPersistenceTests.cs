@@ -6,10 +6,9 @@ using Xunit;
 namespace PKForge.Engine.Tests;
 
 /// <summary>
-/// "I change the ability, press Save and it reverts" and "I can't change moves on FireRed
-/// and Unbound": Gen 3 and its hacks store an ability SLOT and a move table of their own,
-/// so a pick outside them was dropped on save. The pickers now offer only what the game
-/// can store (<see cref="ISaveEngineSession.StoresMove"/>, <see cref="ISaveEngineSession.StoresAnyAbility"/>),
+/// Gen 3 and its hacks store an ability SLOT and a move table of their own, so a pick outside
+/// them would be dropped on save. The pickers offer only what the game can store
+/// (<see cref="ISaveEngineSession.StoresMove"/>, <see cref="ISaveEngineSession.StoresAnyAbility"/>),
 /// and what they offer sticks, in a save and in a Bank entry alike.
 /// </summary>
 public sealed class Gen3EditPersistenceTests
@@ -56,7 +55,7 @@ public sealed class Gen3EditPersistenceTests
         Assert.Contains(Oblivious, choices);
         Assert.DoesNotContain(Insomnia, choices);
 
-        // Asked anyway (an older picker did), it stays put rather than writing garbage.
+        // Asked anyway, it stays put rather than writing garbage.
         session.ApplyEdit(0, 0, new EntityEdit(Ability: Insomnia));
         Assert.Equal(Oblivious, session.ReadEntity(0, 0).Ability);
     }
@@ -112,7 +111,7 @@ public sealed class Gen3EditPersistenceTests
         using var session = engine.OpenSession(File.ReadAllBytes(path), "Unbound");
         var slot = session.Snapshot.Slots.First(s => s.Species is not null);
 
-        // Every move the plain picker now lists is one Unbound's table holds, and it sticks.
+        // Every move the plain picker lists is one Unbound's table holds, and it sticks.
         var offered = Enumerable.Range(1, 950).Where(session.StoresMove).ToList();
         Assert.True(offered.Count > 354);
         Assert.Contains(Enumerable.Range(1, 950), m => !session.StoresMove(m)); // the table has holes

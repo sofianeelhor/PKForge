@@ -1,5 +1,4 @@
 using SkiaSharp;
-using static PKForge.Chrome.PaintKit;
 
 namespace PKForge.Chrome;
 
@@ -8,9 +7,6 @@ public enum WalkerPage { Walk, Radar, Dowsing, Bag, Sync, Info, Debug }
 
 /// <summary>What the course looks like behind the walking Pokémon.</summary>
 public enum WalkerScenery { Field, Forest, Rocky, Water, Town, Cave }
-
-/// <summary>Where the device stands: at the left with a card of facts beside it, or alone in the middle.</summary>
-public enum WalkerLayout { Side, Centered }
 
 /// <summary>Everything the Pokéwalker screen shows at one moment.</summary>
 /// <param name="Walker">The walking Pokémon in LCD tones (<see cref="WalkerLcd.Convert"/>); null when nobody walks.</param>
@@ -42,9 +38,6 @@ public sealed record WalkerScene(
     int Pressed = -1,
     string Headline = "",
     IReadOnlyList<string>? Notes = null);
-
-/// <summary>Where the device's buttons, its screen and the screen's targets landed, in canvas pixels.</summary>
-public sealed record WalkerHits(SKRect Left, SKRect Centre, SKRect Right, SKRect Screen, IReadOnlyList<SKRect> Targets);
 
 /// <summary>
 /// The artist's Pokéwalker: the shell and the three buttons (each normal and pressed), PNGs in
@@ -90,10 +83,6 @@ public static class WalkerDevice
 /// </summary>
 public static class WalkerPaint
 {
-    public static float DesignWidth => UiScale.DesignWidth;
-
-    private const float HeaderHeight = 88f;
-
     /// <summary>The LCD's four tones, light to dark: the device's grey-green.</summary>
     public static readonly SKColor[] LcdTones = [new(0xC6, 0xD0, 0xA2), new(0x93, 0xA0, 0x6F), new(0x58, 0x64, 0x47), new(0x23, 0x29, 0x1F)];
 
@@ -107,113 +96,13 @@ public static class WalkerPaint
         _ => WalkerScenery.Field,
     };
 
-    private static readonly SKSamplingOptions Crisp = new(SKFilterMode.Nearest, SKMipmapMode.None);
-
-    public static WalkerHits Paint(SKCanvas c, SKImageInfo info, WalkerScene scene, SKTypeface face,
-        WalkerDeviceArt? art, WalkerLayout layout = WalkerLayout.Side)
-    {
-        var unit = info.Width / DesignWidth;
-        var designHeight = info.Height / unit;
-        c.Save();
-        c.Scale(unit);
-        var header = new SKRect(240f, 0, DesignWidth - 240f, HeaderHeight);
-        using (var font = new SKFont(face, 40f)) StoragePaint.BoxHeader(c, header, "POKéWALKER", font, false, false, 1f, chevrons: false);
-        c.Restore();
-
-        var top = (HeaderHeight + 24f) * unit;
-        var bottom = info.Height - 12f * unit;
-        var zone = layout == WalkerLayout.Side ? info.Width * 0.52f : info.Width;
-        var area = new SKRect(30f * unit, top, zone - 30f * unit, bottom);
-
-        var (hits, device) = art is null ? PaintBare(c, area, scene, face, unit) : PaintDevice(c, area, scene, art);
-
-        c.Save();
-        c.Scale(unit);
-        if (layout == WalkerLayout.Side)
-            Card(c, new SKRect(info.Width * 0.53f / unit, HeaderHeight + 24f, DesignWidth, designHeight - 12f), scene, face);
-        else
-            Margins(c, new SKRect(device.Left / unit, device.Top / unit, device.Right / unit, device.Bottom / unit), designHeight, scene, face);
-        c.Restore();
-        return hits;
-    }
-
     // ---- The device -------------------------------------------------------------------------
-
-    // The artist's shell, as large as whole steps allow, the LCD in its window, the buttons on their anchors.
-    private static (WalkerHits, SKRect) PaintDevice(SKCanvas c, SKRect area, WalkerScene scene, WalkerDeviceArt art)
-    {
-        var device = Fit(art.Shell, area);
-        var s = device.Width / art.Shell.Width;
-        c.DrawImage(art.Shell, device, Crisp);
-        SKRect Place(SKRectI r) => SKRect.Create(device.Left + r.Left * s, device.Top + r.Top * s, r.Width * s, r.Height * s);
-        for (var i = 0; i < 3; i++)
-            c.DrawImage(scene.Pressed == i ? art.Pressed[i] : art.Buttons[i], Place(WalkerDevice.Buttons[i]), Crisp);
-        var screen = Place(WalkerDevice.Screen);
-        var targets = PaintLcd(c, screen, (int)s, scene);
-        SKRect Hit(int i) => SKRect.Inflate(Place(WalkerDevice.Buttons[i]), 4 * s, 4 * s);
-        return (new WalkerHits(Hit(0), Hit(1), Hit(2), screen, targets), device);
-    }
-
-    // Without the art: the LCD alone, framed by a plain panel, and three ordinary chips for ◀ ● ▶.
-    private static (WalkerHits, SKRect) PaintBare(SKCanvas c, SKRect area, WalkerScene scene, SKTypeface face, float unit)
-    {
-        var chipHeight = 84f * unit;
-        var s = Math.Max(1, (int)MathF.Floor(Math.Min((area.Width - 80f * unit) / WalkerLcd.Width, (area.Height - chipHeight - 110f * unit) / WalkerLcd.Height)));
-        var w = WalkerLcd.Width * s;
-        var h = WalkerLcd.Height * s;
-        var screen = SKRect.Create((int)(area.MidX - w / 2f), (int)(area.Top + (area.Height - h - chipHeight - 40f * unit) / 2f), w, h);
-        var panel = new SKRect(screen.Left - 30f * unit, screen.Top - 30f * unit, screen.Right + 30f * unit, screen.Bottom + chipHeight + 70f * unit);
-        var radius = 28f * unit;
-        using (var fill = new SKPaint { Color = T.PanelFill, IsAntialias = true }) c.DrawRoundRect(panel, radius, radius, fill);
-        using (var rim = new SKPaint { Color = T.Rim, IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = 3f * unit })
-            c.DrawRoundRect(SKRect.Inflate(panel, -1.5f * unit, -1.5f * unit), radius, radius, rim);
-        var targets = PaintLcd(c, screen, s, scene);
-
-        var gap = 24f * unit;
-        var chipWidth = (screen.Width - 2 * gap) / 3f;
-        var chips = new SKRect[3];
-        using var font = new SKFont(face, 32f * unit);
-        for (var i = 0; i < 3; i++)
-        {
-            var chip = SKRect.Create(screen.Left + i * (chipWidth + gap), screen.Bottom + 30f * unit, chipWidth, chipHeight - 10f * unit);
-            chips[i] = chip;
-            Chip(c, chip, focused: scene.Pressed == i);
-            var ink = scene.Pressed == i ? T.ChipInk : T.Value;
-            if (i == 1)
-                using (var paint = new SKPaint { Color = ink, IsAntialias = false })
-                    c.DrawTextFallback("OK", chip.MidX, Baseline(chip.MidY, font), SKTextAlign.Center, font, paint);
-            else
-            {
-                c.Save();
-                c.Translate(chip.MidX, chip.MidY);
-                c.Scale(unit);
-                Arrow(c, 0, 0, i == 0 ? -1 : 1, ink);
-                c.Restore();
-            }
-        }
-        return (new WalkerHits(chips[0], chips[1], chips[2], screen, targets), panel);
-    }
-
-    // The LCD at a whole scale into its window, with its dot grid; returns the targets in canvas pixels.
-    private static List<SKRect> PaintLcd(SKCanvas c, SKRect screen, int s, WalkerScene scene)
-    {
-        var lcd = new WalkerLcd();
-        var targets = Compose(lcd, scene);
-        using (var image = lcd.ToImage(LcdTones)) c.DrawImage(image, screen, Crisp);
-        // The LCD's dot grid: a hairline between the screen's pixels once they are big enough.
-        if (s >= 4)
-            using (var grid = new SKPaint { Color = LcdTones[0].WithAlpha(90), IsAntialias = false })
-            {
-                for (var i = 1; i < WalkerLcd.Width; i++) c.DrawRect(SKRect.Create(screen.Left + i * s, screen.Top, 1, screen.Height), grid);
-                for (var j = 1; j < WalkerLcd.Height; j++) c.DrawRect(SKRect.Create(screen.Left, screen.Top + j * s, screen.Width, 1), grid);
-            }
-        return [.. targets.Select(t => SKRect.Create(screen.Left + t.Left * s, screen.Top + t.Top * s, t.Width * s, t.Height * s))];
-    }
 
     // ---- The screen ---------------------------------------------------------------------------
 
-    /// <summary>Draws the scene's page into <paramref name="lcd"/>, as the device shows it (the home-screen widget reuses it).</summary>
-    public static void ComposeLcd(WalkerLcd lcd, WalkerScene scene) => Compose(lcd, scene);
+    /// <summary>Draws the scene's page into <paramref name="lcd"/>, as the device shows it (the park and the home-screen widget use it);
+    /// returns the bushes or patches to pick from, in LCD pixels.</summary>
+    public static IReadOnlyList<SKRectI> ComposeLcd(WalkerLcd lcd, WalkerScene scene) => Compose(lcd, scene);
 
     /// <summary>Draws the page into the LCD; returns the targets (bushes, patches) in LCD pixels.</summary>
     private static List<SKRectI> Compose(WalkerLcd lcd, WalkerScene scene)
@@ -438,79 +327,4 @@ public static class WalkerPaint
     }
 
     // ---- Beside the device --------------------------------------------------------------------
-
-    // The card at the right: the course on a tab, a few facts, and what the focused page does.
-    private static void Card(SKCanvas c, SKRect card, WalkerScene scene, SKTypeface face)
-    {
-        const float radius = 28f;
-        using (var fill = new SKPaint { Color = T.PanelFill, IsAntialias = true }) c.DrawRoundRect(card, radius, radius, fill);
-        using (var rim = new SKPaint { Color = T.Rim, IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = 3f })
-            c.DrawRoundRect(SKRect.Inflate(card, -1.5f, -1.5f), radius, radius, rim);
-        using var big = new SKFont(face, 44f);
-        using var mid = new SKFont(face, 32f);
-        using var small = new SKFont(face, 28f);
-
-        var tab = new SKRect(card.Left + 36f, card.Top + 30f, card.Right - 60f, card.Top + 96f);
-        using (var path = Tab(tab, 0f, 30f))
-        {
-            using (var band = new SKPaint { Color = EditorPaint.RowBand(true), IsAntialias = true }) c.DrawPath(path, band);
-            Outline(c, path, T.Rim.WithAlpha(120), 3f);
-        }
-        Text(c, scene.Course, tab.Left + 26f, tab.MidY, big, T.Value, tab.Width - 70f);
-
-        var y = tab.Bottom + 26f;
-        foreach (var (label, value) in scene.Facts)
-        {
-            var row = new SKRect(card.Left + 36f, y, card.Right - 36f, y + 64f);
-            using (var band = new SKPaint { Color = EditorPaint.RowBand(false), IsAntialias = true }) c.DrawRoundRect(row, 10f, 10f, band);
-            Text(c, label, row.Left + 26f, row.MidY, mid, T.SubInk, row.Width * 0.45f);
-            Right(c, Fitted(value, mid, row.Width * 0.5f), row.Right - 26f, row.MidY, mid, T.Value);
-            y = row.Bottom + 10f;
-        }
-
-        y += 24f;
-        if (scene.Headline.Length > 0)
-        {
-            Text(c, scene.Headline, card.Left + 40f, y + 20f, mid, T.Value, card.Width - 80f);
-            y += 54f;
-        }
-        foreach (var line in Wrap(scene.Status, small, card.Width - 80f).Take(Math.Max(0, (int)((card.Bottom - 30f - y) / 38f))))
-        {
-            Text(c, line, card.Left + 40f, y + 16f, small, T.SubInk, card.Width - 80f);
-            y += 38f;
-        }
-    }
-
-    // With the device in the middle: the course and facts at its left, what the page does at its right.
-    private static void Margins(SKCanvas c, SKRect device, float height, WalkerScene scene, SKTypeface face)
-    {
-        using var big = new SKFont(face, 40f);
-        using var mid = new SKFont(face, 30f);
-        using var small = new SKFont(face, 26f);
-        var leftWidth = device.Left - 60f;
-        if (leftWidth > 160f)
-        {
-            var y = device.Top + 60f;
-            Text(c, scene.Course, 30f, y, big, T.Value, leftWidth);
-            y += 56f;
-            foreach (var (label, value) in scene.Facts)
-            {
-                Text(c, label, 30f, y, small, T.SubInk, leftWidth);
-                Text(c, value, 30f, y + 32f, mid, T.Value, leftWidth);
-                y += 84f;
-            }
-        }
-        var rightLeft = device.Right + 30f;
-        var rightWidth = DesignWidth - rightLeft - 30f;
-        if (rightWidth > 160f)
-        {
-            var y = device.Top + 60f;
-            if (scene.Headline.Length > 0) { Text(c, scene.Headline, rightLeft, y, big, T.Value, rightWidth); y += 56f; }
-            foreach (var line in Wrap(scene.Status, small, rightWidth).Take(14))
-            {
-                Text(c, line, rightLeft, y, small, T.SubInk, rightWidth);
-                y += 36f;
-            }
-        }
-    }
 }

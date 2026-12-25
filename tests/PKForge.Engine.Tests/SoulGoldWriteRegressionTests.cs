@@ -7,9 +7,8 @@ using static PKForge.Engine.SoulGold.SoulGoldFormat;
 namespace PKForge.Engine.Tests;
 
 /// <summary>
-/// Soul Gold write regressions, each on a real save
-/// (gitignored; skipped when absent). Every write is checked the same way: the untouched
-/// round trip stays byte-identical, the edit survives a reopen, both slots still parse
+/// Soul Gold writes, each on a real save (gitignored; skipped when absent). Every write is
+/// checked the same way: the untouched round trip stays byte-identical, the edit survives a reopen, both slots still parse
 /// with every windowed checksum valid, and the sectors of the other slot are untouched.
 /// </summary>
 public sealed class SoulGoldWriteRegressionTests
@@ -47,7 +46,7 @@ public sealed class SoulGoldWriteRegressionTests
                     $"sector {offset / SectorSize} of the other slot changed");
     }
 
-    // ── #1: BX21 storage is written chunk by chunk, never as one block ──
+    // ── BX21 storage is written chunk by chunk, never as one block ──
 
     /// <summary>The real save turned into a BX21-era one: the "BX2!" header word at storage 0
     /// (sector of id 5) and a BX21 auxiliary record in slot 0's sector 28. No 1.2.1 save
@@ -94,8 +93,8 @@ public sealed class SoulGoldWriteRegressionTests
         using (var untouched = Open(image))
             Assert.Equal(image, untouched.Serialize().ToArray());
 
-        // Before the fix, a play-time edit alone copied the 43,456-byte image from
-        // sector 5 onwards: the footers of sectors 9-18 were zeroed, and no slot parsed.
+        // A play-time edit alone must not copy the 43,456-byte image from sector 5 onwards: the
+        // footers of sectors 9-18 would be zeroed, and no slot would parse.
         byte[] timeOnly;
         using (var session = Open(image))
         {
@@ -139,7 +138,7 @@ public sealed class SoulGoldWriteRegressionTests
         Assert.Equal(Checksum(written.AsSpan(overflow, 3968), 3968), BinaryPrimitives.ReadUInt16LittleEndian(written.AsSpan(overflow + 0xFF6)));
     }
 
-    // ── #2, #3, #4, #10: party moves, swaps, imports and releases ──
+    // ── Party moves, swaps, imports and releases ──
 
     [Fact]
     public void PartyPokemonMovedOntoAnEmptyPartySlotGoesToTheEnd()
@@ -150,7 +149,7 @@ public sealed class SoulGoldWriteRegressionTests
         {
             session.ReleaseSlot(-1, 5); // Spinarak: a party of five
             Assert.Equal(["Fennekin", "Ralts", "Pidgey", "Zigzagoon", "Pawmi", "-"], Party(session));
-            // Before the fix Fennekin was appended past the lowered count and lost.
+            // Fennekin must not be appended past the lowered count.
             session.MoveSlot(-1, 0, -1, 5);
             Assert.Equal(["Ralts", "Pidgey", "Zigzagoon", "Pawmi", "Fennekin", "-"], Party(session));
             written = session.Serialize().ToArray();
@@ -169,7 +168,7 @@ public sealed class SoulGoldWriteRegressionTests
         using (var session = Open(sample))
         {
             Assert.Equal(16, session.ReadEntity(0, 0).Species); // a boxed Pidgey, level 2
-            // Before the fix this threw after Fennekin had already overwritten the Pidgey.
+            // They swap: neither record overwrites the other.
             session.MoveSlot(-1, 0, 0, 0);
             written = session.Serialize().ToArray();
         }
@@ -193,7 +192,7 @@ public sealed class SoulGoldWriteRegressionTests
         {
             var export = session.ExportSlot(0, 0); // the boxed Pidgey's 76-byte record
             session.ReleaseSlot(-1, 5);
-            // Before the fix the record was cleared by its own copy: a counted species-0 member.
+            // Its own copy must not clear the record: that leaves a counted species-0 member.
             Assert.True(session.ImportSlot(-1, 0, export.Data, "pk3sg"));
             written = session.Serialize().ToArray();
         }
@@ -213,7 +212,7 @@ public sealed class SoulGoldWriteRegressionTests
         using (var session = Open(sample))
         {
             session.ReleaseSlot(-1, 5);
-            // Before the fix this removed Pawmi too.
+            // The slot is empty: Pawmi stays.
             session.ReleaseSlot(-1, 5);
             Assert.Equal(["Fennekin", "Ralts", "Pidgey", "Zigzagoon", "Pawmi", "-"], Party(session));
             written = session.Serialize().ToArray();
@@ -222,7 +221,7 @@ public sealed class SoulGoldWriteRegressionTests
         using (var reopened = Open(written))
             Assert.Equal(["Fennekin", "Ralts", "Pidgey", "Zigzagoon", "Pawmi", "-"], Party(reopened));
 
-        // An empty party: before the fix the count byte became 255 and the save no longer opened.
+        // An empty party: a count byte of 255 would keep the save from opening.
         byte[] empty;
         using (var session = Open(sample))
         {
@@ -237,7 +236,7 @@ public sealed class SoulGoldWriteRegressionTests
             Assert.All(Party(reopened), name => Assert.Equal("-", name));
     }
 
-    // ── #7: the legacy overflow footer covers the first 1324 bytes ──
+    // ── The legacy overflow footer covers the first 1324 bytes ──
 
     /// <summary>The sample's backup slot is a genuine BX19 save (19 boxes, overflow
     /// sector 31, aux sector 29); raising its counter makes it the slot the game loads.</summary>
@@ -276,7 +275,7 @@ public sealed class SoulGoldWriteRegressionTests
         using (var untouched = Open(image))
             Assert.Equal(image, untouched.Serialize().ToArray());
 
-        // Before the fix a play-time edit rewrote that footer with the 3968-byte sum.
+        // A play-time edit must not rewrite that footer with the 3968-byte sum.
         byte[] timeOnly;
         using (var session = Open(image))
         {
@@ -315,7 +314,7 @@ public sealed class SoulGoldWriteRegressionTests
         Assert.Equal(Checksum(written.AsSpan(aux, 3968), 3968), BinaryPrimitives.ReadUInt16LittleEndian(written.AsSpan(aux + 0xFF6)));
     }
 
-    // ── #14: an unreadable bag entry is never erased by an edit ──
+    // ── An unreadable bag entry is never erased by an edit ──
 
     [Fact]
     public void BagEditRefusesWhenAnUnreadableEntryWouldBeErased()
@@ -340,8 +339,8 @@ public sealed class SoulGoldWriteRegressionTests
         {
             Assert.Equal(image, session.Serialize().ToArray());
             Assert.Equal(count, session.GetBag().Single(pouch => pouch.Name == "Items").Items.Count);
-            // Before the fix this rewrote the pocket from the short list: the new entry took
-            // the unreadable one's place and the Potion behind it was cleared.
+            // Rebuilt from the short list, the pocket would give the new entry the unreadable one's
+            // place and lose the Potion behind it.
             Assert.Throws<InvalidOperationException>(() => session.SetItemCount("Items", 14, 2));
             // Another pocket still edits, and leaves Items as it was.
             session.SetItemCount("Balls", 4, 3);

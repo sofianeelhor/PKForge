@@ -1,4 +1,3 @@
-using System.Globalization;
 
 namespace PKForge.Domain.Strategy;
 
@@ -145,8 +144,6 @@ public static class SpeedTiers
             return evMax % 4 != 0 && Stat(generation, baseSpeed, iv, evMax, level, tenths) > target ? evMax : -1;
         }
     }
-
-    public static string Format(int speed) => speed.ToString(CultureInfo.InvariantCulture);
 
     private static string Capitalize(string text) => text.Length == 0 ? text : char.ToUpperInvariant(text[0]) + text[1..];
 

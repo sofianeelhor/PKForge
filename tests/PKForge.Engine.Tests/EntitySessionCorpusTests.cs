@@ -6,8 +6,8 @@ namespace PKForge.Engine.Tests;
 
 /// <summary>
 /// Feeds every loose .pk* entity in the pinned PKHeX test corpus through the bank-edit
-/// path (OpenEntitySession → edit → export). Any format that throws or returns null is
-/// the "pressing Edit does nothing" bug for that generation.
+/// path (OpenEntitySession → edit → export). For a format that throws or returns null,
+/// pressing Edit does nothing.
 /// </summary>
 public sealed class EntitySessionCorpusTests
 {

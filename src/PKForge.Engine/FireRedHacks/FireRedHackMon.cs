@@ -8,8 +8,8 @@ namespace PKForge.Engine.FireRedHacks;
 /// only the fields this class exposes are ever changed: every other bit is kept as the game left it.
 /// <para>Encrypted records (Fire Red Extended) use the retail scheme: the data area XORed with
 /// PID ^ OTID and its substructures ordered by PID % 24, sealed by the 16-bit sum of the
-/// plain data. Plain records (Crystal Advance Redux) keep G-A-E-M order and a zero checksum
-/// field, exactly as that game writes them; the field is left alone.</para>
+/// plain data. Plain records (Crystal Advance Redux) keep G-A-E-M order, and their checksum
+/// field is zero or, on a few Pokémon, a species id; the field is left alone.</para>
 /// </summary>
 internal sealed class FireRedHackMon
 {
@@ -36,8 +36,8 @@ internal sealed class FireRedHackMon
     public bool IsEmpty => _record.AsSpan(0, FireRedHackFormat.BoxRecordSize).IndexOfAnyExcept((byte)0) < 0;
 
     /// <summary>The record decodes to a real Pokémon: the stored checksum matches (encrypted) or
-    /// is the zero the plain format writes, and the species is set.</summary>
-    public bool LooksValid => !IsEmpty && Species != 0 && (Encrypted ? PlainSum() == StoredChecksum : StoredChecksum == 0);
+    /// is what the plain format writes there (zero or a species), and the species is set.</summary>
+    public bool LooksValid => !IsEmpty && Species != 0 && (Encrypted ? PlainSum() == StoredChecksum : StoredChecksum < 0x800);
 
     private ushort StoredChecksum => BinaryPrimitives.ReadUInt16LittleEndian(_record.AsSpan(0x1C));
 
@@ -51,7 +51,6 @@ internal sealed class FireRedHackMon
 
     public uint OtId => BinaryPrimitives.ReadUInt32LittleEndian(_record.AsSpan(4));
     public int Tid => (int)(OtId & 0xFFFF);
-    public int Sid => (int)(OtId >> 16);
 
     public string Nickname
     {

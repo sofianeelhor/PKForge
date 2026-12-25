@@ -55,23 +55,52 @@ public sealed class DexEntryView : SKCanvasView
 
     private void OnPaint(object? sender, SKPaintSurfaceEventArgs args)
     {
-        var c = args.Surface.Canvas;
-        c.Clear(SKColors.Transparent);
-        if (_species <= 0) return;
-        var unit = Math.Min(args.Info.Width / DesignWidth, args.Info.Height / DesignHeight);
-        c.Scale(unit);
-        var width = args.Info.Width / unit;
-        var height = args.Info.Height / unit;
-
-        PaintLeft(c, height);
-        PaintPanel(c, width, height);
+        args.Surface.Canvas.Clear(SKColors.Transparent);
+        if (_species > 0) Draw(args.Surface.Canvas, args.Info);
     }
 
-    private void PaintLeft(SKCanvas c, float height)
+    private void Draw(SKCanvas c, SKImageInfo info)
+    {
+        var unit = Unit(info);
+        c.Save();
+        c.Scale(unit);
+        var width = info.Width / unit;
+        var height = info.Height / unit;
+
+        PaintLeft(c, info, height);
+        PaintPanel(c, width, height);
+        c.Restore();
+    }
+
+    private static float Unit(SKImageInfo info) => Math.Min(info.Width / DesignWidth, info.Height / DesignHeight);
+    private static float CardTop(float height) => Math.Max(640, height - 390);
+
+    // Drawn elsewhere: the card only, its Pokémon left out.
+    private bool _bare;
+
+    /// <summary>The card of a species being created, on another canvas; its Pokémon is drawn over it (see <see cref="Stand"/>).</summary>
+    internal void PaintCard(SKCanvas c, SKImageInfo info, int species)
+    {
+        if (_species != species) Show(species);
+        _bare = true;
+        Draw(c, info);
+        _bare = false;
+    }
+
+    /// <summary>Where a drawing this large is laid down: its corner, and the screen's pixels to one of its own, whole ones.</summary>
+    internal (float Left, float Top, float Pixel) Stand(SKImageInfo info, SKSizeI art)
+    {
+        var unit = Unit(info);
+        var pixel = Math.Clamp(MathF.Floor(Math.Min(520f / art.Width, 500f / art.Height) * unit), 1, 7);
+        var middle = (118 + CardTop(info.Height / unit)) / 2 + 6;
+        return (MathF.Round(300 * unit - art.Width * pixel / 2), MathF.Round(middle * unit - art.Height * pixel / 2), pixel);
+    }
+
+    private void PaintLeft(SKCanvas c, SKImageInfo info, float height)
     {
         // The name banner, run off the left edge like the summary's.
         using (var frame = new SKPaint { Color = ColorTheme.Current.NameFrame, IsAntialias = true })
-            c.DrawRoundRect(new SKRect(-40, 10, 600, 104), 26, 26, frame);
+            c.DrawRoundRectPx(new SKRect(-40, 10, 600, 104), 26, 26, frame);
         using (var banner = new SKPath())
         {
             banner.MoveTo(-40, 34);
@@ -82,39 +111,36 @@ public sealed class DexEntryView : SKCanvasView
             using var fill = new SKPaint
             {
                 IsAntialias = true,
-                Shader = SKShader.CreateLinearGradient(new SKPoint(0, 34), new SKPoint(0, 118),
+                Shader = PixelArt.LinearGradient(new SKPoint(0, 34), new SKPoint(0, 118),
                     [StoragePaint.BannerTop, StoragePaint.BannerBottom], SKShaderTileMode.Clamp),
             };
-            c.DrawPath(banner, fill);
+            c.DrawPathPx(banner, fill);
             using var rim = new SKPaint { Color = Pksm.Ink, IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = 4 };
-            c.DrawPath(banner, rim);
+            c.DrawPathPx(banner, rim);
         }
         SummaryInk.Draw(c, SummaryInk.Fit(_name, 44, 520), 270, SummaryInk.Center(77, 44), 44, Pksm.Ink, align: SKTextAlign.Center);
 
         // The species card sits on the bottom edge; the Pokémon stands above it.
-        var cardTop = Math.Max(640, height - 390);
-        var middle = (118 + cardTop) / 2 + 6;
+        var cardTop = CardTop(height);
         void Redraw() => MainThread.BeginInvokeOnMainThread(InvalidateSurface);
         var look = new SpriteLook(_species, 0, false);
-        if (_sprites.TryGetShowdownFront(look, Redraw, out var sprite))
+        if (!_bare && _sprites.TryGetShowdownFront(look, Redraw, out var sprite))
         {
             sprite ??= _sprites.GetSprite(look);
             if (sprite is null) _sprites.Warm(look, Redraw);
             else
             {
-                var k = Math.Clamp(MathF.Floor(Math.Min(520f / sprite.Width, 500f / sprite.Height)), 1, 7);
-                var w = sprite.Width * k;
-                var h = sprite.Height * k;
-                using var image = SKImage.FromBitmap(sprite);
-                c.DrawImage(image, new SKRect(300 - w / 2, middle - h / 2, 300 + w / 2, middle + h / 2),
+                var (left, top, pixel) = Stand(info, new(sprite.Width, sprite.Height));
+                var unit = Unit(info);
+                c.DrawImage(SpriteImages.Of(sprite), SKRect.Create(left / unit, top / unit, sprite.Width * pixel / unit, sprite.Height * pixel / unit),
                     new SKSamplingOptions(SKFilterMode.Nearest, SKMipmapMode.None));
             }
         }
 
         var card = new SKRect(24, cardTop, 590, cardTop + 430);
-        using (var fill = new SKPaint { Color = ColorTheme.Current.CardFill, IsAntialias = true }) c.DrawRoundRect(card, 28, 28, fill);
+        using (var fill = new SKPaint { Color = ColorTheme.Current.CardFill, IsAntialias = true }) c.DrawRoundRectPx(card, 28, 28, fill);
         using (var rim = new SKPaint { Color = ColorTheme.Current.LabelInk, IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = 3 })
-            c.DrawRoundRect(SKRect.Inflate(card, -1.5f, -1.5f), 28, 28, rim);
+            c.DrawRoundRectPx(SKRect.Inflate(card, -1.5f, -1.5f), 28, 28, rim);
         using (var tab = new SKPath())
         {
             tab.MoveTo(48, cardTop);
@@ -126,9 +152,9 @@ public sealed class DexEntryView : SKCanvasView
             tab.ArcTo(new SKRect(24, cardTop, 72, cardTop + 48), 180, 90, false);
             tab.Close();
             using var fill = new SKPaint { Color = ColorTheme.Current.SpeciesFill, IsAntialias = true };
-            c.DrawPath(tab, fill);
+            c.DrawPathPx(tab, fill);
             using var rim = new SKPaint { Color = ColorTheme.Current.SpeciesEdge, IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = 3 };
-            c.DrawPath(tab, rim);
+            c.DrawPathPx(tab, rim);
         }
         SummaryInk.Draw(c, $"No. {_species:000}", 52, SummaryInk.Center(cardTop + 39, 42), 42, ColorTheme.Current.SpeciesInk);
         var types = _types.Where(TypeFacts.IsValid).ToList();
@@ -141,7 +167,7 @@ public sealed class DexEntryView : SKCanvasView
         if (DexRegions.Of(_species) is { } region)
         {
             using var band = new SKPaint { Color = ColorTheme.Current.CardRow };
-            c.DrawRect(new SKRect(27, cardTop + 194, 587, cardTop + 286), band);
+            c.DrawRectPx(new SKRect(27, cardTop + 194, 587, cardTop + 286), band);
             SummaryInk.Draw(c, "Region", 60, SummaryInk.Center(cardTop + 240, 40), 40, LabelInk);
             SummaryInk.Draw(c, $"{region.Name} · Gen {region.Roman}", 560, SummaryInk.Center(cardTop + 240, 40), 40, ValueInk, align: SKTextAlign.Right);
         }
@@ -150,9 +176,9 @@ public sealed class DexEntryView : SKCanvasView
     private void PaintPanel(SKCanvas c, float width, float height)
     {
         var panel = new SKRect(LeftWidth, 40, width + 40, height + 40);
-        using (var fill = new SKPaint { Color = PanelFill, IsAntialias = true }) c.DrawRoundRect(panel, 40, 40, fill);
+        using (var fill = new SKPaint { Color = PanelFill, IsAntialias = true }) c.DrawRoundRectPx(panel, 40, 40, fill);
         using (var rim = new SKPaint { Color = Cyan, IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = 4 })
-            c.DrawRoundRect(SKRect.Inflate(panel, -2, -2), 38, 38, rim);
+            c.DrawRoundRectPx(SKRect.Inflate(panel, -2, -2), 38, 38, rim);
         var left = LeftWidth + 20;
         var right = width - 20;
         var y = 70f;
@@ -164,7 +190,7 @@ public sealed class DexEntryView : SKCanvasView
         }
         void Row(string label, string value, SKColor? tone = null)
         {
-            using (var column = new SKPaint { Color = LabelColumn }) c.DrawRect(new SKRect(LeftWidth + 4, y, LeftWidth + 252, y + 70), column);
+            using (var column = new SKPaint { Color = LabelColumn }) c.DrawRectPx(new SKRect(LeftWidth + 4, y, LeftWidth + 252, y + 70), column);
             SummaryInk.Draw(c, label, LeftWidth + 42, SummaryInk.Center(y + 36, 36), 36, LabelInk);
             SummaryInk.Draw(c, SummaryInk.Fit(value, 36, right - (LeftWidth + 282) - 8), LeftWidth + 282, SummaryInk.Center(y + 36, 36), 36, tone ?? ValueInk);
             y += 76;
@@ -180,7 +206,8 @@ public sealed class DexEntryView : SKCanvasView
         }
         if (_card is { } card && y < height - 200)
         {
-            Section("Abilities");
+            // Gen 1 and 2 have none.
+            if (card.Abilities.Count > 0) Section("Abilities");
             foreach (var ability in card.Abilities)
             {
                 if (y > height - 80) break;

@@ -4,9 +4,8 @@ using Xunit;
 namespace PKForge.Domain.Tests;
 
 /// <summary>
-/// A backup copy of Platinum put back on Home was listed under the same
-/// name as the live save, first, and a Bank send landed in it. Live saves come first, and a copy
-/// is named as one before any truncation point.
+/// A backup copy put back on Home has the same name as the live save. Live saves come first, and a
+/// copy is named as one before any truncation point.
 /// </summary>
 public sealed class SaveTargetsTests
 {

@@ -5,9 +5,9 @@ namespace PKForge.Engine;
 /// <summary>
 /// From Gen 5 on a Pokémon stores which ability slot it has (1, 2, or 4 for the hidden one)
 /// next to the ability id, and the games re-read the ability from that slot whenever the
-/// species changes. Writing only the id left the slot behind: a Pokémon given its hidden
-/// ability still said "slot 1", and evolving it handed it the first regular ability
-/// (issue #72). The slot is written together with the id.
+/// species changes. With only the id written, a Pokémon given its hidden ability would still
+/// say "slot 1", and evolving would hand it the first regular ability (issue #72). The slot
+/// is written together with the id.
 /// </summary>
 internal static class AbilitySlotSync
 {

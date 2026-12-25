@@ -112,7 +112,6 @@ internal sealed class GsChroniclesData : ICfruGameData
     // ── Species ──
 
     public int MaxSpeciesId => T.MaxSpecies;
-    public bool IsKnownSpecies(int species) => species > 0 && T.Species.ContainsKey(species);
     public string SpeciesName(int species) => T.Species.TryGetValue(species, out var name) ? name : $"#{species}";
     public int NationalIdOf(int species) => T.NationalBySpecies.TryGetValue(species, out var national) ? national : 0;
     public int SpeciesFromNational(int national) => T.SpeciesByNational.TryGetValue(national, out var species) ? species : 0;
@@ -210,7 +209,7 @@ internal sealed class GsChroniclesData : ICfruGameData
     // ── National-derived traits ──
 
     private int FormOf(int species) =>
-        RomhackForms.Resolve(NationalIdOf(species), SpeciesName(species)) is ({ } form, var traits) && traits == default ? form : 0;
+        CfruForms.Of(CfruHack.GsChronicles, species) is ({ } form, var traits) && traits == default ? form : 0;
 
     public int[] BaseStats(int species) => CfruNationalTraits.BaseStats(NationalIdOf(species), FormOf(species));
     public int[] TypesOf(int species) => CfruNationalTraits.TypesOf(NationalIdOf(species), FormOf(species));

@@ -1,456 +1,211 @@
-using Microsoft.Maui.Controls.Shapes;
 using PKForge.App.Services;
-using PKForge.App.Theme;
 using PKForge.Domain;
-using SkiaSharp;
+using PKForge.Engine;
 
 namespace PKForge.App.Views;
 
 /// <summary>
-/// The floating Pokédex: every species as a sprite tile on a cozy box-style grid,
-/// with live search, type filter gems and generation chips. This is how a Pokémon
-/// is picked anywhere in the app - never a plain list.
+/// Picks a species, anywhere in the app: the regions on the disc, their species in tiles, the one
+/// under the cursor at the right. Y searches a name, X opens the filters: types (a Pokémon has all
+/// the lit ones), category, power and theme.
 /// </summary>
-public sealed class PokedexPicker : IPadHandler
+internal sealed partial class PokedexPicker : DialWindow
 {
-    private static readonly string[] TypeNames =
+    private static readonly string[] Categories =
     [
-        "Normal", "Fighting", "Flying", "Poison", "Ground", "Rock", "Bug", "Ghost", "Steel",
-        "Fire", "Water", "Grass", "Electric", "Psychic", "Ice", "Dragon", "Dark", "Fairy",
+        "Any", "Legendary", "Mythical", "Ultra Beast", "Paradox", "Pseudo-Legendary", "Starter", "Fossil", "Baby", "Regional Form",
+        "Mega-capable", "Gigantamax-capable", "Has Alternate Forms",
     ];
+    private static readonly string[] Powers = ["Any", "400+ BST", "500+ BST", "600+ BST", "Physical Attacker", "Special Attacker", "Fast", "Sturdy"];
+    private static readonly string[] Themes = ["Any", "Dragons", "Aquatic", "Felines", "Canines", "Birds", "Dinosaurs"];
+    private static readonly SpeciesFormFlags Plain = new(false, false, false, false);
 
-    private static readonly (int Gen, int First, int Last)[] GenRanges =
-        [(1, 1, 151), (2, 152, 251), (3, 252, 386), (4, 387, 493), (5, 494, 649), (6, 650, 721), (7, 722, 809), (8, 810, 905), (9, 906, 1025)];
+    private sealed record Entry(int Id, string Name, IReadOnlyList<int> Types, BaseStats Stats, SpeciesFormFlags Forms)
+    {
+        public int Total => Stats.Hp + Stats.Atk + Stats.Def + Stats.SpA + Stats.SpD + Stats.Spe;
+    }
 
-    private sealed record DexEntry(int Id, string Name, string? IconPath, IReadOnlyList<int> Types, int Gen,
-        BaseStats Stats, SpeciesFormFlags Forms);
-
-    private readonly TaskCompletionSource<PickItem?> _result = new(TaskCreationOptions.RunContinuationsAsynchronously);
-    private readonly List<DexEntry> _all;
-    private readonly Grid _host;
-    private readonly Grid _overlay;
-    private readonly GamepadRouter? _router;
-    private readonly DexGridView _grid;
-    private List<DexEntry> _filtered;
-    private string _query = "";
-    private readonly HashSet<int> _typeFilters = [];
-    private int? _genFilter;
-    private int _index;
-    private readonly SecondScreenState? _state;
+    private readonly List<Entry> _all;
+    private readonly List<DexRegions.Region> _regions;
+    private readonly SecondScreenState? _second;
     private readonly SecondScreenClaim? _claim;
-    private readonly List<Border> _typeChips = [];
-    private readonly List<Border> _genChips = [];
-    private string _category = "Any";
-    private string _power = "Any";
-    private string _theme = "Any";
-    private Label _categoryLabel = null!;
-    private Label _powerLabel = null!;
-    private Label _themeLabel = null!;
+    private readonly HashSet<int> _types = [];
+    private List<Entry> _shown = [];
+    private string _query = "";
+    private int _category, _power, _theme;
+    private bool _filtering;
+    private Entry? _picked;
 
-    public static async Task<PickItem?> ShowAsync(Grid host, IGameDataService data, ISaveEngineSession session)
+    /// <param name="session">The save whose species are listed; null for every species there is.</param>
+    /// <param name="current">The species the cursor starts on.</param>
+    public static async Task<PickItem?> ShowAsync(Grid host, IGameDataService data, ISaveEngineSession? session, int? current = null)
     {
-        // Icon preparation and per-species engine metadata are intentionally
-        // decoupled from opening the picker. The first visit must show the UI
-        // immediately even when the bundled icon cache is cold.
-        _ = EnsureIconsAsync(data);
-        var picker = new PokedexPicker(host);
-        _ = picker.InitializeAsync(data, session);
-        return await picker._result.Task;
-    }
-
-    /// <summary>Set once the cold-cache sweep has run in this process: later picker
-    /// opens must not even rescan the cache directory.</summary>
-    private static bool _iconSweepDone;
-
-    /// <summary>First run copies bundled mini sprites to cache without blocking the
-    /// picker. The sweep is deliberately paced (small chunks with pauses): a cold
-    /// install has ~1000 sprites to decode, pixel-scan, and re-encode, and running
-    /// that at full parallelism starves the UI thread and the offline legalizer -
-    /// the fan-screaming first Create flow. Gentle background work instead.</summary>
-    private static async Task EnsureIconsAsync(IGameDataService data)
-    {
-        if (_iconSweepDone) return;
-        var missing = new List<int>();
-        for (var id = 1; id < data.SpeciesNames.Count; id++)
-        {
-            if (data.SpeciesNames[id].Length > 0 && !File.Exists(IconCachePath(id)))
-                missing.Add(id);
-        }
-        if (missing.Count < 30)
-        {
-            _iconSweepDone = true; // negligible: let them fill lazily
-            return;
-        }
-
-        try
-        {
-            foreach (var chunk in missing.Chunk(8))
-            {
-                await Task.WhenAll(chunk.Select(NormalizeIconAsync)).ConfigureAwait(false);
-                await Task.Delay(60).ConfigureAwait(false); // let the UI and the fan breathe
-            }
-        }
-        catch { /* icon preparation is optional; the picker remains usable without it */ }
-        finally
-        {
-            _iconSweepDone = true;
-        }
-    }
-
-    private static async Task NormalizeIconAsync(int id)
-    {
-        try
-        {
-            var target = IconCachePath(id);
-            Stream asset;
-            try
-            {
-                asset = await FileSystem.OpenAppPackageFileAsync($"sprites/b_{id}.png");
-            }
-            catch (FileNotFoundException)
-            {
-                // Gen 9 has no pixel sprites; PKHeX shows official artwork.
-                asset = await FileSystem.OpenAppPackageFileAsync($"artwork/a_{id}.png");
-            }
-            await using (asset)
-            using (var buffer = new MemoryStream())
-            {
-                await asset.CopyToAsync(buffer).ConfigureAwait(false);
-                var bytes = buffer.ToArray();
-                await Task.Run(() => NormalizeIcon(bytes, target)).ConfigureAwait(false);
-            }
-        }
-        catch { /* no bundled sprite for this id */ }
-    }
-
-    private static string IconCachePath(int species) =>
-        System.IO.Path.Combine(FileSystem.CacheDirectory, $"mini-v2-{species}.png");
-
-    /// <summary>
-    /// Crops transparent padding, scales every species to one visual footprint, then
-    /// anchors it to a shared baseline. Evolution families no longer jump in apparent size.
-    /// </summary>
-    private static void NormalizeIcon(byte[] sourceBytes, string target)
-    {
-        using var bitmap = SKBitmap.Decode(sourceBytes);
-        if (bitmap is null) return;
-
-        var left = bitmap.Width;
-        var top = bitmap.Height;
-        var right = -1;
-        var bottom = -1;
-        var pixels = bitmap.GetPixelSpan();
-        var bpp = bitmap.BytesPerPixel;
-        if (pixels.IsEmpty || bpp < 4)
-            return;
-        for (var y = 0; y < bitmap.Height; y++)
-        {
-            var rowStart = y * bitmap.RowBytes;
-            for (var x = 0; x < bitmap.Width; x++)
-            {
-                if (pixels[rowStart + x * bpp + 3] <= 8) continue;
-                left = Math.Min(left, x);
-                top = Math.Min(top, y);
-                right = Math.Max(right, x);
-                bottom = Math.Max(bottom, y);
-            }
-        }
-        if (right < left || bottom < top) return;
-
-        const int canvasWidth = 72;
-        const int canvasHeight = 58;
-        const float visualWidth = 54;
-        const float visualHeight = 44;
-        var sourceRect = new SKRect(left, top, right + 1, bottom + 1);
-        var scale = Math.Min(visualWidth / sourceRect.Width, visualHeight / sourceRect.Height);
-        var width = MathF.Max(1, MathF.Round(sourceRect.Width * scale));
-        var height = MathF.Max(1, MathF.Round(sourceRect.Height * scale));
-        var xOffset = MathF.Round((canvasWidth - width) / 2f);
-        var baseline = canvasHeight - 5f;
-        var destination = new SKRect(xOffset, baseline - height, xOffset + width, baseline);
-
-        using var normalized = new SKBitmap(canvasWidth, canvasHeight, SKColorType.Rgba8888, SKAlphaType.Premul);
-        using (var canvas = new SKCanvas(normalized))
-        {
-            canvas.Clear(SKColors.Transparent);
-            using var sourceImage = SKImage.FromBitmap(bitmap);
-            canvas.DrawImage(sourceImage, sourceRect, destination,
-                new SKSamplingOptions(SKFilterMode.Nearest, SKMipmapMode.None));
-        }
-        using var image = SKImage.FromBitmap(normalized);
-        using var encoded = image.Encode(SKEncodedImageFormat.Png, 100);
-        using var output = File.Create(target);
-        encoded.SaveTo(output);
-    }
-
-    private static List<DexEntry> BuildEntries(IGameDataService data, ISaveEngineSession session)
-    {
-        var entries = new List<DexEntry>(data.SpeciesNames.Count);
-        for (var id = 1; id < data.SpeciesNames.Count; id++)
-        {
-            if (!Services.HaXMode.IsOn && id > session.MaxSpeciesId) break;
-            if (data.SpeciesNames[id].Length == 0) continue;
-            var icon = IconCachePath(id);
-            var genIndex = Array.FindIndex(GenRanges, r => id >= r.First && id <= r.Last);
-            var forms = id < data.FormFlags.Count
-                ? data.FormFlags[id]
-                : new SpeciesFormFlags(false, false, false, false);
-            entries.Add(new DexEntry(id, data.SpeciesNames[id], File.Exists(icon) ? icon : null,
-                session.GetSpeciesTypes(id), genIndex >= 0 ? GenRanges[genIndex].Gen : 9,
-                session.GetBaseStats(id), forms));
-        }
-        return entries;
-    }
-
-    private PokedexPicker(Grid host)
-    {
-        _host = host;
-        _router = IPlatformApplication.Current?.Services.GetService<GamepadRouter>();
-        _state = IPlatformApplication.Current?.Services.GetService<SecondScreenState>();
-        // The lower screen previews the highlighted species until the picker closes.
-        _claim = _state?.Routes.OpenOverlay(SecondScreenOwner.Pokedex);
-
-        _all = [];
-        _filtered = [];
-
-        var search = new Entry
-        {
-            Placeholder = "Search a Pokémon…",
-            FontSize = 14,
-            TextColor = UiTokens.Ink0,
-            PlaceholderColor = UiTokens.Ink1,
-            BackgroundColor = UiTokens.ShellPress,
-            IsSpellCheckEnabled = false,
-            IsTextPredictionEnabled = false,
-        };
-        search.TextChanged += (_, args) => { _query = args.NewTextValue ?? ""; DebounceRefilter(); };
-
-        // The species scroll like the Pokédex screens; a tap picks, the pad aims.
         var sprites = IPlatformApplication.Current!.Services.GetRequiredService<ISpriteService>();
-        _grid = new DexGridView(sprites);
-        _grid.CursorChanged += index =>
-        {
-            _index = index;
-            if (_state is not null && index < _filtered.Count) _state.PreviewSpecies = _filtered[index].Id;
-        };
-        _grid.Tapped += index =>
-        {
-            if (index < _filtered.Count) Close(new PickItem(_filtered[index].Id, _filtered[index].Name, _filtered[index].IconPath));
-        };
-        var content = new Grid
-        {
-            RowSpacing = 8,
-            RowDefinitions = [new(GridLength.Auto), new(GridLength.Auto), new(GridLength.Auto), new(GridLength.Star), new(GridLength.Auto)],
-        };
-        var title = new Label { Text = "Pokédex", TextColor = UiTokens.Ink0, FontFamily = DsChrome.PixelFont, FontSize = UiTokens.TextHeading };
-        content.Add(title);
-        content.Add(search); Grid.SetRow(search, 1);
-        var filters = BuildFilterRows();
-        content.Add(filters); Grid.SetRow(filters, 2);
-        content.Add(_grid); Grid.SetRow(_grid, 3);
-        var hints = Kit.WindowHints(
-            ("A", "Choose", () => OnPadButton(PadButton.A)),
-            ("B", "Cancel", () => Close(null)),
-            ("LR", "Gen", () => OnPadButton(PadButton.R)),
-            ("X", "Types", () => _ = ShowTypeFilterMenuAsync()),
-            ("+", "Filters", () => _ = ShowFilterAxisMenuAsync()),
-            ("Y", "Clear", ClearFilters));
-        content.Add(hints); Grid.SetRow(hints, 4);
-
-        var window = Kit.DevicePanel(content, padding: 12);
-        window.Margin = new Thickness(30, 16);
-        var scrim = new BoxView { Color = UiTokens.Scrim };
-        var scrimTap = new TapGestureRecognizer();
-        scrimTap.Tapped += (_, _) => Close(null);
-        scrim.GestureRecognizers.Add(scrimTap);
-
-        _overlay = new Grid { Children = { scrim, window } };
-        host.Add(_overlay);
-        Grid.SetRowSpan(_overlay, Math.Max(1, host.RowDefinitions.Count));
-        Grid.SetColumnSpan(_overlay, Math.Max(1, host.ColumnDefinitions.Count));
-        Kit.AnimateIn(window);
-
-        Highlight(0);
-        _router?.Push(this);
+        var window = new PokedexPicker(host, sprites, await Task.Run(() => Read(data, session)), current);
+        await window.Completion;
+        return window._picked is { } on ? new PickItem(on.Id, on.Name) : null;
     }
 
-    private async Task InitializeAsync(IGameDataService data, ISaveEngineSession session)
+    private static List<Entry> Read(IGameDataService data, ISaveEngineSession? save)
     {
-        try
+        var read = new List<Entry>(data.SpeciesNames.Count);
+        var games = new Dictionary<int, ISaveEngineSession>();
+        for (var id = 1; id < data.SpeciesNames.Count; id++)
         {
-            var entries = await Task.Run(() => BuildEntries(data, session));
-            await MainThread.InvokeOnMainThreadAsync(() =>
-            {
-                _all.AddRange(entries);
-                Refilter();
-            });
+            if (save is not null && !HaXMode.IsOn && id > save.MaxSpeciesId) break;
+            if (data.SpeciesNames[id].Length == 0 || save is not null && !HaXMode.IsOn && !PokemonForms.Has(save, id)) continue;
+            if ((save ?? PokemonForms.NewestWith(id, games)) is not { } session) continue;
+            read.Add(new(id, data.SpeciesNames[id], session.GetSpeciesTypes(id), session.GetBaseStats(id), id < data.FormFlags.Count ? data.FormFlags[id] : Plain));
         }
-        catch (Exception error)
+        foreach (var game in games.Values) game.Dispose();
+        return read;
+    }
+
+    private PokedexPicker(Grid host, ISpriteService sprites, List<Entry> all, int? current) : base(host, sprites)
+    {
+        _all = all;
+        _regions = [.. DexRegions.All.Where(r => all.Any(e => e.Id >= r.First && e.Id <= r.Last))];
+        _second = IPlatformApplication.Current?.Services.GetService<SecondScreenState>();
+        _claim = _second?.Routes.OpenOverlay(SecondScreenOwner.Pokedex);
+        if (current is { } id && _regions.FindIndex(r => id >= r.First && id <= r.Last) is >= 0 and var region) _page = region + 1;
+        Find(current);
+        Open();
+        Aimed();
+    }
+
+    protected override void Closing()
+    {
+        _claim?.Release();
+        if (_second is not null) _second.PreviewSpecies = null;
+    }
+
+    // The first place holds every region: a filter looks through all of them there.
+    protected override IReadOnlyList<(string Name, string Icon)> Pages => [("All", ByTouch ? "" : "px_all"), .. _regions.Select(r => (r.Name, ""))];
+
+    private int Filters => _types.Count + (_category > 0 ? 1 : 0) + (_power > 0 ? 1 : 0) + (_theme > 0 ? 1 : 0);
+
+    private bool Passes(Entry e) =>
+        _types.All(e.Types.Contains) && MatchesCategory(e, Categories[_category]) && MatchesPower(e, Powers[_power]) && MatchesTheme(e, Themes[_theme])
+        && (_query.Length == 0 || e.Name.Contains(_query, StringComparison.CurrentCultureIgnoreCase) || e.Id.ToString() == _query.TrimStart('#', '0'));
+
+    private void Find(int? on = null)
+    {
+        var region = _page == 0 ? null : _regions[_page - 1];
+        _shown = [.. _all.Where(e => (region is null || (e.Id >= region.First && e.Id <= region.Last)) && Passes(e))];
+        var at = on is { } id ? Math.Max(0, _shown.FindIndex(e => e.Id == id)) : 0;
+        (_row, _cursor, _spot) = (0, $"d{at}", $"d{at}");
+    }
+
+    private Entry? Chosen => At("d") is { } i && i < _shown.Count ? _shown[i] : null;
+
+    protected override void Lay()
+    {
+        if (_filtering) { LayFilters(); return; }
+        Many("d", _shown.Count, ByTouch ? 6 : 8, 44, Foot, ByTouch ? 54 : 44, i =>
         {
-            System.Diagnostics.Debug.WriteLine($"Pokédex initialization: {error}");
+            var e = _shown[i];
+            return (Cell("", EditKind.Tile) with { Look = new SpriteLook(e.Id, 0, false), Value = $"{e.Id:000}" },
+                new Stop(() => { _picked = e; Close(true); return Task.CompletedTask; }, e.Name, "", Verb: "Choose"));
+        });
+        if (_shown.Count == 0) _empty = _query.Length > 0 ? $"No species matches \"{_query}\"." : "No species has all of these.";
+        Do(_query.Length > 0 ? $"\"{_query}\"" : "Search a name", "art_search", SearchAsync, "-", "Search");
+        Do(Filters == 0 ? "Filters" : $"Filters, {Filters} on", "px_filter", () => { _filtering = true; MenuSounds.Play(MenuSound.Open); (_cursor, _spot) = ("", ""); }, "X");
+        if (Filters > 0 || _query.Length > 0) Do("Show them all", "px_clear", Clear, null, "Show all");
+    }
+
+    private void LayFilters()
+    {
+        const float top = 62, tall = 27, gap = 3;
+        Add(new("types", EditKind.Caption, Left, Right, 44, 58) { Label = "Types" });
+        // A finger needs a wider plate, and a word room around it.
+        var across = ByTouch ? 5 : 6;
+        var down = ByTouch ? tall + gap : 0;
+        var wide = (Right - Left + gap) / across;
+        for (var type = 0; type < TypeFacts.Count; type++)
+        {
+            var id = type;
+            var (x, y) = (Left + type % across * wide, top + type / across * (tall + gap));
+            Add(new($"t{type}", EditKind.Type, x, x + wide - gap, y, y + tall) { Type = type, Value = ChipArt.TypeName(type), On = _types.Contains(type) },
+                new(() => { if (!_types.Remove(id)) _types.Add(id); return Task.CompletedTask; }, ChipArt.TypeName(type), _types.Contains(type) ? "lit." : "has it, alone or with another.", Verb: _types.Contains(type) ? "Put out" : "Light"));
         }
+        Choice("category", "px_rarity", "Category", Categories, () => _category, v => _category = v, 164 + down);
+        Choice("power", "px_battle", "Power", Powers, () => _power, v => _power = v, 202 + down);
+        Choice("theme", "px_filter", "Theme", Themes, () => _theme, v => _theme = v, 240 + down);
+        Do("See them", "px_show", () => { _filtering = false; MenuSounds.Closed(this); Find(); }, "X");
+        Do("Clear them", "px_clear", Clear, null, "Clear", off: Filters == 0);
     }
 
-    /// <summary>Toggles one type in the multi-type filter (a mon must match ALL selected types).</summary>
-    private void ToggleType(int type)
-    {
-        if (!_typeFilters.Remove(type))
-            _typeFilters.Add(type);
-        RefreshChipStates();
-        Refilter();
-    }
-
-    private void CycleGen(int direction)
-    {
-        var current = _genFilter ?? 0; // 0 = ALL
-        current = (current + direction + 10) % 10;
-        _genFilter = current == 0 ? null : current;
-        RefreshChipStates();
-        Refilter();
-    }
-
-    private void ClearFilters()
-    {
-        _typeFilters.Clear();
-        _genFilter = null;
-        _category = "Any";
-        _power = "Any";
-        _theme = "Any";
-        RefreshCapsules();
-        RefreshChipStates();
-        Refilter();
-    }
-
-    private void RefreshCapsules()
-    {
-        if (_categoryLabel is null) return;
-        _categoryLabel.Text = $"Category: {_category}";
-        _powerLabel.Text = $"Power: {_power}";
-        _themeLabel.Text = $"Theme: {_theme}";
-    }
-
-    private void RefreshChipStates()
-    {
-        for (var i = 0; i < _typeChips.Count; i++)
-            _typeChips[i].Opacity = _typeFilters.Count == 0 ? 0.55 : (_typeFilters.Contains(i) ? 1.0 : 0.3);
-        for (var i = 0; i < _genChips.Count; i++)
-            _genChips[i].Opacity = _genFilter is null ? 0.55 : (_genFilter == GenRanges[i].Gen ? 1.0 : 0.3);
-    }
-
-    /// <summary>Type gems (multi-select) + roman generation chips + CLEAR; all also pad-reachable.</summary>
-    private View BuildFilterRows()
-    {
-        var typeRow = new HorizontalStackLayout { Spacing = 5 };
-        for (var type = 0; type < TypeNames.Length; type++)
+    /// <summary>A line whose value turns left and right; A lists them all.</summary>
+    private void Choice(string key, string icon, string name, string[] values, Func<int> get, Action<int> set, float y) =>
+        Add(new(key, EditKind.Line, Left, Right, y, y + 34) { Icon = icon, Value = name, End = values[get()], On = get() > 0 }, new(async () =>
         {
-            var captured = type;
-            // The type plate, dimmed until the filter is on.
-            var chip = InfoKit.TypeBadge(type, 62);
-            chip.Opacity = 0.55;
-            chip.InputTransparent = false;
-            var tap = new TapGestureRecognizer();
-            tap.Tapped += (_, _) => ToggleType(captured);
-            chip.GestureRecognizers.Add(tap);
-            _typeChips.Add(chip);
-            typeRow.Children.Add(chip);
+            if (await PadMenu.ShowAsync(_host, name, null, values) is { } picked && Array.IndexOf(values, picked) is >= 0 and var at) set(at);
+        }, name, values[get()] + ".", Change: way => set((get() + way + values.Length) % values.Length)));
+
+    private void Clear()
+    {
+        var on = Chosen?.Id;
+        _types.Clear();
+        (_category, _power, _theme, _query) = (0, 0, 0, "");
+        if (!_filtering) Find(on);
+    }
+
+    private async Task SearchAsync()
+    {
+        if (await TextPopup.ShowLineAsync(_host, "Search", "Part of the name, or a number", _query, confirm: "Search") is not { } typed) return;
+        _query = typed.Trim();
+        // A name is looked for in every region.
+        if (_query.Length > 0) _page = 0;
+        Find();
+    }
+
+    protected override void TurnPage(int page)
+    {
+        _filtering = false;
+        _page = (page + Pages.Count) % Pages.Count;
+        Find();
+        Build();
+        Aimed();
+    }
+
+    protected override void Aimed()
+    {
+        if (_filtering) return;
+        if (_second is not null) _second.PreviewSpecies = Chosen?.Id;
+    }
+
+    protected override EditScene Dress(EditScene scene)
+    {
+        if (_filtering)
+        {
+            var found = _all.Count(Passes);
+            return scene with { Title = "Filters", Emblem = "px_filter", Name = found == 0 ? "None" : $"{found} species", Note = found == 0 ? "No species has all of these." : "" };
         }
-
-        var genRow = new HorizontalStackLayout { Spacing = 5 };
-        foreach (var (gen, _, _) in GenRanges)
+        var on = Chosen;
+        return scene with
         {
-            var captured = gen;
-            var chip = new Border
-            {
-                BackgroundColor = Kit.EraColor(gen),
-                StrokeThickness = 0,
-                Opacity = 0.55,
-                StrokeShape = new RoundRectangle { CornerRadius = 6 },
-                Padding = new Thickness(10, 3),
-                Content = new Label { Text = $"Gen {DexRegions.All[gen - 1].Roman}", TextColor = Colors.White, FontSize = UiTokens.TextSmall, FontAttributes = FontAttributes.Bold },
-            };
-            var tap = new TapGestureRecognizer();
-            tap.Tapped += (_, _) =>
-            {
-                _genFilter = _genFilter == captured ? null : captured;
-                RefreshChipStates();
-                Refilter();
-            };
-            chip.GestureRecognizers.Add(tap);
-            _genChips.Add(chip);
-            genRow.Children.Add(chip);
-        }
-
-        var clear = new Border
-        {
-            BackgroundColor = UiTokens.MenuBlue,
-            StrokeThickness = 0,
-            StrokeShape = new RoundRectangle { CornerRadius = 6 },
-            Padding = new Thickness(10, 3),
-            Content = new Label { Text = "Clear", TextColor = Colors.White, FontSize = UiTokens.TextSmall, FontAttributes = FontAttributes.Bold },
+            Title = _page == 0 ? "Every region" : _regions[_page - 1].Name, Aside = $"{_shown.Count}",
+            Look = on is null ? null : new SpriteLook(on.Id, 0, false), Emblem = "art_dex", Types = on?.Types ?? [], Name = on?.Name ?? "Nobody",
+            Facts = on is null ? [] : [("Number", $"{on.Id:000}"), ("Base stats", $"{on.Total}")],
         };
-        var clearTap = new TapGestureRecognizer();
-        clearTap.Tapped += (_, _) => ClearFilters();
-        clear.GestureRecognizers.Add(clearTap);
-        genRow.Children.Add(clear);
-
-        var extras = new HorizontalStackLayout { Spacing = 5 };
-        extras.Children.Add(FilterCapsule("Category", () => _ = ShowCategoryMenuAsync(), ref _categoryLabel));
-        extras.Children.Add(FilterCapsule("Power", () => _ = ShowPowerMenuAsync(), ref _powerLabel));
-        extras.Children.Add(FilterCapsule("Theme", () => _ = ShowThemeMenuAsync(), ref _themeLabel));
-
-        return new VerticalStackLayout
-        {
-            Spacing = 5,
-            Children =
-            {
-                new ScrollView { Orientation = ScrollOrientation.Horizontal, HorizontalScrollBarVisibility = ScrollBarVisibility.Never, Content = typeRow },
-                genRow,
-                extras,
-            },
-        };
     }
 
-    /// <summary>A live capsule showing the current selection of one filter axis.</summary>
-    private Border FilterCapsule(string caption, Action open, ref Label valueLabel)
+    protected override IEnumerable<(string, string)> LastKeys => _filtering ? [("B", "Back")] : [("LR", "Region"), ("B", "Cancel")];
+
+    public override Task<bool> LeaveAsync()
     {
-        valueLabel = new Label { Text = $"{caption}: Any", TextColor = Colors.White, FontSize = UiTokens.TextSmall, FontAttributes = FontAttributes.Bold };
-        var capsule = new Border
-        {
-            BackgroundColor = UiTokens.MenuBlue,
-            StrokeThickness = 0,
-            StrokeShape = new RoundRectangle { CornerRadius = 6 },
-            Padding = new Thickness(10, 3),
-            Content = valueLabel,
-        };
-        var tap = new TapGestureRecognizer();
-        tap.Tapped += (_, _) => open();
-        capsule.GestureRecognizers.Add(tap);
-        return capsule;
+        if (!_filtering) return base.LeaveAsync();
+        _filtering = false;
+        MenuSounds.Closed(this);
+        Find();
+        Build();
+        Aimed();
+        return Task.FromResult(false);
     }
 
-    /// <summary>A compact logo-deck tile: normalized sprite, strong name plate, cyan focus.</summary>
-    private List<DexEntry> ApplyFilters()
-    {
-        IEnumerable<DexEntry> source = _all;
-        if (_genFilter is { } gen)
-        {
-            var (_, first, last) = GenRanges.First(r => r.Gen == gen);
-            source = source.Where(e => e.Id >= first && e.Id <= last);
-        }
-        if (_typeFilters.Count > 0)
-            source = source.Where(e => _typeFilters.All(t => e.Types.Contains(t)));
-        if (!string.IsNullOrWhiteSpace(_query))
-            source = source.Where(e => e.Name.Contains(_query, StringComparison.OrdinalIgnoreCase));
-        if (_category != "Any")
-            source = source.Where(e => MatchesCategory(e, _category));
-        if (_power != "Any")
-            source = source.Where(e => MatchesPower(e, _power));
-        if (_theme != "Any")
-            source = source.Where(e => MatchesTheme(e, _theme));
-        return source.ToList();
-    }
+    // ── What a filter lets through ─────────────────────────────────────────
 
-    private static bool MatchesCategory(DexEntry e, string category) => category switch
+    private static bool MatchesCategory(Entry e, string category) => category switch
     {
         "Legendary" => SpeciesCategories.Legendary.Contains(e.Id),
         "Mythical" => SpeciesCategories.Mythical.Contains(e.Id),
@@ -467,23 +222,19 @@ public sealed class PokedexPicker : IPadHandler
         _ => true,
     };
 
-    private static bool MatchesPower(DexEntry e, string power)
+    private static bool MatchesPower(Entry e, string power) => power switch
     {
-        var total = e.Stats.Hp + e.Stats.Atk + e.Stats.Def + e.Stats.SpA + e.Stats.SpD + e.Stats.Spe;
-        return power switch
-        {
-            "400+ BST" => total >= 400,
-            "500+ BST" => total >= 500,
-            "600+ BST" => total >= 600,
-            "Physical Attacker" => e.Stats.Atk >= 100 && e.Stats.Atk >= e.Stats.SpA + 15,
-            "Special Attacker" => e.Stats.SpA >= 100 && e.Stats.SpA >= e.Stats.Atk + 15,
-            "Fast" => e.Stats.Spe >= 100,
-            "Sturdy" => e.Stats.Hp + e.Stats.Def + e.Stats.SpD >= 280,
-            _ => true,
-        };
-    }
+        "400+ BST" => e.Total >= 400,
+        "500+ BST" => e.Total >= 500,
+        "600+ BST" => e.Total >= 600,
+        "Physical Attacker" => e.Stats.Atk >= 100 && e.Stats.Atk >= e.Stats.SpA + 15,
+        "Special Attacker" => e.Stats.SpA >= 100 && e.Stats.SpA >= e.Stats.Atk + 15,
+        "Fast" => e.Stats.Spe >= 100,
+        "Sturdy" => e.Stats.Hp + e.Stats.Def + e.Stats.SpD >= 280,
+        _ => true,
+    };
 
-    private static bool MatchesTheme(DexEntry e, string theme) => theme switch
+    private static bool MatchesTheme(Entry e, string theme) => theme switch
     {
         "Dragons" => e.Types.Contains(15) || SpeciesCategories.Themes.DragonExtras.Contains(e.Id),
         "Aquatic" => e.Types.Contains(10) || SpeciesCategories.Themes.AquaticExtras.Contains(e.Id),
@@ -493,143 +244,4 @@ public sealed class PokedexPicker : IPadHandler
         "Dinosaurs" => SpeciesCategories.Themes.Dinosaurs.Contains(e.Id),
         _ => true,
     };
-
-    private CancellationTokenSource? _searchDebounce;
-
-    /// <summary>
-    /// Coalesce rapid keystrokes: rebuilding the 1025-cell grid on every character was the
-    /// "typing in the dex feels laggy" cost. Refilter once typing settles (~180 ms).
-    /// </summary>
-    private void DebounceRefilter()
-    {
-        _searchDebounce?.Cancel();
-        var cts = new CancellationTokenSource();
-        _searchDebounce = cts;
-        Task.Delay(180, cts.Token).ContinueWith(task =>
-        {
-            if (task.IsCanceled) return;
-            MainThread.BeginInvokeOnMainThread(() => { if (!cts.IsCancellationRequested) Refilter(); });
-        }, TaskScheduler.Default);
-    }
-
-    private void Refilter()
-    {
-        _filtered = ApplyFilters();
-        _index = 0;
-        _grid.Show(_filtered.Select(e => e.Id).ToList(), _ => new DexGridView.Look(Seen: true, Caught: false));
-        Highlight(0);
-    }
-
-    public bool OnPadButton(PadButton button)
-    {
-        switch (button)
-        {
-            case PadButton.Left: _grid.Move(-1, 0); return true;
-            case PadButton.Right: _grid.Move(1, 0); return true;
-            case PadButton.Up: _grid.Move(0, -1); return true;
-            case PadButton.Down: _grid.Move(0, 1); return true;
-            case PadButton.A:
-                if (_index >= 0 && _index < _filtered.Count)
-                {
-                    var entry = _filtered[_index];
-                    Close(new PickItem(entry.Id, entry.Name, entry.IconPath));
-                }
-                return true;
-            case PadButton.B: Close(null); return true;
-            case PadButton.L: CycleGen(-1); return true;
-            case PadButton.R: CycleGen(1); return true;
-            case PadButton.X: _ = ShowTypeFilterMenuAsync(); return true;
-            case PadButton.Y: ClearFilters(); return true;
-            case PadButton.Start: _ = ShowFilterAxisMenuAsync(); return true;
-            default: return true; // the dex owns the pad while open
-        }
-    }
-
-    private void Highlight(int index)
-    {
-        if (_filtered.Count == 0)
-        {
-            if (_state is not null) _state.PreviewSpecies = null;
-            return;
-        }
-        _index = Math.Clamp(index, 0, _filtered.Count - 1);
-        _grid.SetCursor(_index);
-        if (_state is not null) _state.PreviewSpecies = _filtered[_index].Id;
-    }
-
-    /// <summary>Pad path for the multi-type filter: a menu of types with check marks; pick to toggle.</summary>
-    private async Task ShowTypeFilterMenuAsync()
-    {
-        var options = Enumerable.Range(0, TypeNames.Length)
-            .Select(t => (_typeFilters.Contains(t) ? "✓ " : "") + TypeNames[t])
-            .Append("Clear all filters")
-            .ToArray();
-        var choice = await PadMenu.ShowAsync(_host, "FILTER BY TYPE (toggle)", "A Pokémon must match every checked type.", options);
-        if (choice is null) return;
-        if (choice == "Clear all filters") { ClearFilters(); return; }
-        var name = choice.StartsWith("✓ ", StringComparison.Ordinal) ? choice[2..] : choice;
-        var type = Array.IndexOf(TypeNames, name);
-        if (type >= 0) ToggleType(type);
-    }
-
-    /// <summary>Pad path into the three deep-filter axes (the capsules are the touch path).</summary>
-    private async Task ShowFilterAxisMenuAsync()
-    {
-        var choice = await PadMenu.ShowAsync(_host, "Filters",
-            null,
-            new PadOption($"Category: {_category}", IconPath: "type", Detail: "Legendary, starter, fossil, baby…"),
-            new PadOption($"Power: {_power}", IconPath: "battle", Detail: "Base stat total, fast, sturdy…"),
-            new PadOption($"Theme: {_theme}", IconPath: "filter", Detail: "Dragons, birds, dinosaurs…"),
-            new PadOption("Clear all filters", IconPath: "clear", Detail: "Type and generation too."));
-        switch (choice)
-        {
-            case "Clear all filters": ClearFilters(); return;
-            case { } picked when picked.StartsWith("Category", StringComparison.Ordinal): await ShowCategoryMenuAsync(); return;
-            case { } picked when picked.StartsWith("Power", StringComparison.Ordinal): await ShowPowerMenuAsync(); return;
-            case { } picked when picked.StartsWith("Theme", StringComparison.Ordinal): await ShowThemeMenuAsync(); return;
-        }
-    }
-
-    private async Task ShowCategoryMenuAsync()
-    {
-        var choice = await PadMenu.ShowAsync(_host, "Category",
-            null,
-            "Any", "Legendary", "Mythical", "Ultra Beast", "Paradox", "Pseudo-Legendary",
-            "Starter", "Fossil", "Baby", "Regional Form", "Mega-capable",
-            "Gigantamax-capable", "Has Alternate Forms");
-        if (choice is null) return;
-        _category = choice;
-        RefreshCapsules();
-        Refilter();
-    }
-
-    private async Task ShowPowerMenuAsync()
-    {
-        var choice = await PadMenu.ShowAsync(_host, "Power", null,
-            "Any", "400+ BST", "500+ BST", "600+ BST", "Physical Attacker",
-            "Special Attacker", "Fast", "Sturdy");
-        if (choice is null) return;
-        _power = choice;
-        RefreshCapsules();
-        Refilter();
-    }
-
-    private async Task ShowThemeMenuAsync()
-    {
-        var choice = await PadMenu.ShowAsync(_host, "Theme", null,
-            "Any", "Dragons", "Aquatic", "Felines", "Canines", "Birds", "Dinosaurs");
-        if (choice is null) return;
-        _theme = choice;
-        RefreshCapsules();
-        Refilter();
-    }
-
-    private void Close(PickItem? result)
-    {
-        _claim?.Release();
-        if (_state is not null) _state.PreviewSpecies = null;
-        if (_router is not null) _router.Remove(this);
-        _host.Remove(_overlay);
-        _result.TrySetResult(result);
-    }
 }

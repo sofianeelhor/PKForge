@@ -26,7 +26,8 @@ public static class GameArtPaint
     public static float FrameAspect(GameArtKind kind) => kind switch
     {
         GameArtKind.Logo => 2f,
-        GameArtKind.Hero => 16f / 9f,
+        // The lower screen's shape, which a banner fills.
+        GameArtKind.Hero => 31f / 27f,
         _ => 62f / 66f,
     };
 
@@ -98,6 +99,14 @@ public static class GameArtPaint
         c.DrawImage(image, target, sampling);
     }
 
+    /// <summary>The image over the whole of <paramref name="r"/>, aspect kept: what goes past it is cut, as on the lower screen.</summary>
+    private static void DrawFilling(SKCanvas c, SKImage image, SKRect r)
+    {
+        var fill = Math.Max(r.Width / image.Width, r.Height / image.Height);
+        var (w, h) = (image.Width * fill, image.Height * fill);
+        c.DrawImage(image, SKRect.Create(r.MidX - w / 2, r.MidY - h / 2, w, h), new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear));
+    }
+
     /// <summary>
     /// The preview screen: a panel with the kind as its header, the art in the frame it will be
     /// shown in (a cartridge in the save's plastic, a logo on the grid, a banner), the game's name
@@ -115,12 +124,22 @@ public static class GameArtPaint
 
         var stage = new SKRect(r.Left + 18 * d, header.Bottom + 12 * d, r.Right - 18 * d, r.Bottom - 54 * d);
         using (var well = new SKPaint { Color = Pksm.PaperShade, IsAntialias = true })
-            c.DrawRoundRect(stage, 6 * d, 6 * d, well);
+            c.DrawRoundRectPx(stage, 6 * d, 6 * d, well);
         PksmPaint.LogoGrid(c, stage, 24 * d, 1.5f * d);
         using (var edge = new SKPaint { Color = Pksm.PaperEdge, IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = 2 * d })
-            c.DrawRoundRect(stage, 6 * d, 6 * d, edge);
+            c.DrawRoundRectPx(stage, 6 * d, 6 * d, edge);
 
-        var frame = FrameIn(SKRect.Inflate(stage, -16 * d, -14 * d), kind);
+        Framed(c, SKRect.Inflate(stage, -16 * d, -14 * d), image, kind, plastic, small, d);
+
+        PksmPaint.CenterText(c, gameName, r.MidX, r.Bottom - 38 * d, small, ColorTheme.Current.Bright, Pksm.LogoVoid, SKTextAlign.Center);
+        PksmPaint.CenterText(c, caption, r.MidX, r.Bottom - 18 * d, small, Pksm.InkSoft, Pksm.LogoVoid, SKTextAlign.Center);
+    }
+
+    /// <summary>The image as the app will show it, in the middle of <paramref name="area"/>: on a cartridge in the
+    /// save's plastic, on the grid, or filling the banner. Without an image, its empty place.</summary>
+    public static void Framed(SKCanvas c, SKRect area, SKImage? image, GameArtKind kind, SKColor plastic, SKFont small, float d)
+    {
+        var frame = FrameIn(area, kind);
         switch (kind)
         {
             case GameArtKind.Cartridge:
@@ -128,29 +147,27 @@ public static class GameArtPaint
                 break;
             default:
                 using (var back = new SKPaint { Color = Pksm.LogoVoid.WithAlpha(kind == GameArtKind.Hero ? (byte)0xFF : (byte)0x00), IsAntialias = true })
-                    c.DrawRect(frame, back);
+                    c.DrawRectPx(frame, back);
                 if (image is not null)
                 {
                     c.Save();
                     c.ClipRect(frame);
-                    DrawFitted(c, image, frame);
+                    if (kind == GameArtKind.Hero) DrawFilling(c, image, frame);
+                    else DrawFitted(c, image, frame);
                     c.Restore();
                 }
                 else Empty(c, frame, small, d);
                 using (var rim = new SKPaint { Color = Pksm.PaperEdgeDeep, Style = SKPaintStyle.Stroke, StrokeWidth = 2 * d })
-                    c.DrawRect(frame, rim);
+                    c.DrawRectPx(frame, rim);
                 break;
         }
-
-        PksmPaint.CenterText(c, gameName, r.MidX, r.Bottom - 38 * d, small, ColorTheme.Current.Bright, Pksm.LogoVoid, SKTextAlign.Center);
-        PksmPaint.CenterText(c, caption, r.MidX, r.Bottom - 18 * d, small, Pksm.InkSoft, Pksm.LogoVoid, SKTextAlign.Center);
     }
 
     public static string KindTitle(GameArtKind kind) => kind switch
     {
-        GameArtKind.Logo => "Title logo",
-        GameArtKind.Hero => "Hero banner",
-        _ => "Cartridge art",
+        GameArtKind.Logo => "Logo",
+        GameArtKind.Hero => "Banner",
+        _ => "Cover",
     };
 
     private static SKRect FrameIn(SKRect area, GameArtKind kind)
@@ -166,15 +183,15 @@ public static class GameArtPaint
     {
         var body = SKRect.Create(frame.MidX - frame.Height * 0.45f, frame.Top, frame.Height * 0.9f, frame.Height);
         var radius = body.Width * 0.09f;
-        using (var p = new SKPaint { Color = plastic, IsAntialias = true }) c.DrawRoundRect(body, radius, radius, p);
+        using (var p = new SKPaint { Color = plastic, IsAntialias = true }) c.DrawRoundRectPx(body, radius, radius, p);
         using (var p = new SKPaint { Color = PksmPaint.Darker(plastic, 0.35f), IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = 2 * d })
-            c.DrawRoundRect(body, radius, radius, p);
+            c.DrawRoundRectPx(body, radius, radius, p);
         var strip = new SKRect(body.Left + 2 * d, body.Top + 2 * d, body.Right - 2 * d, body.Top + body.Height * 0.1f);
-        using (var p = new SKPaint { Color = PksmPaint.Darker(plastic, 0.45f) }) c.DrawRect(strip, p);
+        using (var p = new SKPaint { Color = PksmPaint.Darker(plastic, 0.45f) }) c.DrawRectPx(strip, p);
         var sticker = new SKRect(body.Left + body.Width * 0.09f, strip.Bottom + body.Height * 0.05f, body.Right - body.Width * 0.09f, body.Bottom - body.Height * 0.08f);
-        using (var p = new SKPaint { Color = Pksm.LogoDeck, IsAntialias = true }) c.DrawRoundRect(sticker, 4 * d, 4 * d, p);
+        using (var p = new SKPaint { Color = Pksm.LogoDeck, IsAntialias = true }) c.DrawRoundRectPx(sticker, 4 * d, 4 * d, p);
         using (var p = new SKPaint { Color = Pksm.LogoGrid, IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = 1.5f * d })
-            c.DrawRoundRect(sticker, 4 * d, 4 * d, p);
+            c.DrawRoundRectPx(sticker, 4 * d, 4 * d, p);
         var inside = SKRect.Inflate(sticker, -3 * d, -3 * d);
         if (image is null)
         {
@@ -195,7 +212,7 @@ public static class GameArtPaint
             Color = Pksm.InkSoft.WithAlpha(0x90), Style = SKPaintStyle.Stroke, StrokeWidth = 1.5f * d, IsAntialias = true,
             PathEffect = SKPathEffect.CreateDash([6 * d, 5 * d], 0),
         };
-        c.DrawRect(SKRect.Inflate(r, -4 * d, -4 * d), dash);
+        c.DrawRectPx(SKRect.Inflate(r, -4 * d, -4 * d), dash);
         PksmPaint.CenterText(c, "Default", r.MidX, r.MidY, font, Pksm.InkSoft, Pksm.LogoVoid, SKTextAlign.Center);
     }
 }

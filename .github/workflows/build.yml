@@ -15,11 +15,19 @@ jobs:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
+      - name: Check the tag against the app's version
+        if: github.ref_type == 'tag'
+        run: |
+          version=$(sed -n 's:.*<ApplicationDisplayVersion>\(.*\)</ApplicationDisplayVersion>.*:\1:p' src/PKForge.App/PKForge.App.csproj)
+          if [[ "v$version" != "$GITHUB_REF_NAME" ]]; then
+            echo "The project says $version, the tag says $GITHUB_REF_NAME."
+            exit 1
+          fi
       - uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: 10.0.x
+          dotnet-version: 10.0.403
       - name: Install MAUI Android workload
-        run: dotnet workload install maui-android
+        run: dotnet workload install maui-android --version 10.0.403
       - name: Restore
         run: dotnet restore PKForge.sln
       - name: Test
@@ -58,6 +66,9 @@ jobs:
           fi
           dotnet build src/PKForge.App/PKForge.App.csproj --no-restore \
             --configuration "$configuration" -f net10.0-android "${signing_args[@]}"
+      - name: Remove the signing key
+        if: always() && github.ref_type == 'tag'
+        run: rm -f "${RUNNER_TEMP}/pkforge-release.p12"
       - name: Locate APK
         id: apk
         run: |
@@ -82,7 +93,12 @@ jobs:
         run: cp "${{ steps.apk.outputs.path }}" "PKForge-${GITHUB_REF_NAME}.apk"
       - name: Release
         if: github.ref_type == 'tag'
-        uses: softprops/action-gh-release@v2
-        with:
-          files: PKForge-${{ github.ref_name }}.apk
-          generate_release_notes: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          apk="PKForge-${GITHUB_REF_NAME}.apk"
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" "$apk" --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" "$apk" --generate-notes
+          fi

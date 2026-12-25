@@ -11,7 +11,6 @@ internal interface ICfruGameData
 {
     int MaxSpeciesId { get; }
     int MaxItemId { get; }
-    bool IsKnownSpecies(int species);
     string SpeciesName(int species);
     int SpeciesIdByName(string name);
     int NationalIdOf(int species);
@@ -79,7 +78,6 @@ internal sealed class RadicalRedGameData : ICfruGameData
 
     public int MaxSpeciesId => RadicalRedData.MaxSpeciesId;
     public int MaxItemId => RadicalRedData.MaxItemId;
-    public bool IsKnownSpecies(int species) => RadicalRedData.IsKnownSpecies(species);
     public string SpeciesName(int species) => RadicalRedData.SpeciesName(species);
     public int SpeciesIdByName(string name) => RadicalRedData.SpeciesIdByName(name);
     public int NationalIdOf(int species) => RadicalRedData.NationalIdOf(species);

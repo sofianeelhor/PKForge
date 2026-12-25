@@ -31,7 +31,8 @@ public static class MonFieldService
         var names = FormNames(pk);
         if (names.Length <= 1) return null;
         var table = engine.SaveFile.Personal;
-        var choices = names.Select((name, form) => new FormChoice(form, name.Length > 0 ? name : $"Form {form}",
+        var lumi = Luminescent.LumiData.IsLumi(pk);
+        var choices = names.Select((name, form) => new FormChoice(form, !lumi ? PokemonForms.Label(pk.Species, form, pk.Context) : name.Length > 0 ? name : $"Form {form}",
             table.IsPresentInGame(pk.Species, (byte)form),
             FormInfo.IsBattleOnlyForm(pk.Species, (byte)form, pk.Format))).ToList();
         return new FormFieldInfo(pk.Species, pk.Form, choices);
@@ -83,7 +84,7 @@ public static class MonFieldService
         {
             var max = FormArgumentUtil.GetFormArgumentMax(pk.Species, (byte)form, pk.Context);
             arg.ChangeFormArgument(pk.Species, (byte)form, pk.Context, max);
-            notes.Add($"Form timer set to {max} day(s).");
+            notes.Add($"Form timer set to {Words.Count((int)max, "day")}.");
         }
 
         engine.FollowStatInputs(pk, box);
@@ -282,7 +283,12 @@ public static class MonFieldService
             byNature[n] = Stats(clone);
         }
         return new NatureStatPreview((int)pk.StatAlignment, null,
-            $"Lv.{pk.CurrentLevel} · nature stays {Name(GameInfo.Strings.natures, (int)pk.Nature)}", Stats(pk.Clone()), byNature);
+            $"Lv.{pk.CurrentLevel} · nature stays {Name(GameInfo.Strings.natures, (int)pk.Nature)}", Stats(pk.Clone()), byNature)
+        {
+            Look = SpriteLook.Of(pk.Species, pk.Form, pk.IsShiny, pk.Gender, pk is IFormArgument arg ? arg.FormArgument : 0, pk.Format),
+            Name = pk.Species < GameInfo.Strings.specieslist.Length ? GameInfo.Strings.specieslist[pk.Species] : null,
+            Level = pk.CurrentLevel,
+        };
     }
 
     private static int[] Stats(PKM pk)
@@ -327,7 +333,7 @@ public static class MonFieldService
             _ => Shiny.Always,
         };
         var original = pk.Clone();
-        var changed = kind == ShinyKind.None ? pk.SetUnshiny() : pk.SetShiny(shiny);
+        var changed = kind == ShinyKind.None ? ShinySwitch.TurnOff(pk) : pk.SetShiny(shiny);
         if (!changed) return false;
         if (pk.Format >= 6 && pk.Generation is >= 3 and <= 5) pk.EncryptionConstant = pk.PID;
         pk.RefreshChecksum();
@@ -338,10 +344,11 @@ public static class MonFieldService
             // when it is still this trainer's mon, caught where it was, and still the kind of
             // shiny asked for: an origin that only allows stars may rebuild a requested square
             // as a legal star, which would silently swap the player's choice.
-            var rebuilt = LegalizerService.LegalizeKeepingOrigin(engine.SaveFile, pk, shiny);
+            var rebuilt = LegalizerService.GiveBack(LegalizerService.LegalizeKeepingOrigin(engine.SaveFile, pk, shiny), original);
             if (rebuilt.Species == original.Species && rebuilt.ID32 == original.ID32
                 && rebuilt.MetLocation == original.MetLocation && rebuilt.WasEgg == original.WasEgg
                 && rebuilt.IsShiny == (kind != ShinyKind.None)
+                && LegalizerService.IsAsTrained(rebuilt, original)
                 && (kind == ShinyKind.None || ShinyOf(rebuilt).Kind == ShinyOf(pk).Kind)
                 && new LegalityAnalysis(rebuilt).Valid)
                 pk = rebuilt;
@@ -760,7 +767,7 @@ public static class MonFieldService
     {
         ArgumentNullException.ThrowIfNull(session);
         if (session is not SaveEngineSession engine)
-            throw new NotSupportedException("These fields are only editable on PKHeX-backed saves.");
+            throw new NotSupportedException("This can't be edited in this ROM hack.");
         var pk = engine.GetEntity(box, slot);
         if (pk.Species == 0) throw new InvalidOperationException("Cannot edit an empty slot.");
         return (engine, pk);

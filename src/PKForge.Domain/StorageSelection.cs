@@ -10,9 +10,27 @@ public sealed class StorageMarks
 {
     private readonly HashSet<(int Box, int Slot)> _marked = [];
 
+    // Let's Go shows a team member twice, in the party and in the boxes: one Pokémon, one mark,
+    // kept at the place it was marked at.
+    private Dictionary<(int Box, int Slot), (int Box, int Slot)> _also = [];
+
+    /// <summary>The save's slots changed: who is shown in two places is read again.</summary>
+    public void Know(IReadOnlyList<SlotSummary> slots) =>
+        _also = slots.Where(s => s.Also is not null).ToDictionary(s => (s.Box, s.Slot), s => (s.Also!.Value.Box, s.Also.Value.Slot));
+
     public int Count => _marked.Count;
 
-    public bool Contains(int box, int slot) => _marked.Contains((box, slot));
+    public bool Contains(int box, int slot) => _marked.Contains((box, slot)) || _also.TryGetValue((box, slot), out var also) && _marked.Contains(also);
+
+    /// <summary>Every place a marked Pokémon is shown at.</summary>
+    public IReadOnlyList<(int Box, int Slot)> Shown =>
+        [.. Ordered.SelectMany(m => _also.TryGetValue(m, out var also) ? new[] { m, also } : [m])];
+
+    /// <summary>The box slot a place stands for: its own, or in Let's Go the one behind a place of the party.</summary>
+    public SlotRef Stored((int Box, int Slot) place) =>
+        place.Box < 0 && _also.TryGetValue(place, out var also) ? new(also.Box, also.Slot) : new(place.Box, place.Slot);
+
+    private bool Remove((int Box, int Slot) place) => _marked.Remove(place) || _also.TryGetValue(place, out var also) && _marked.Remove(also);
 
     /// <summary>Every mark in storage order (party first, then box by box).</summary>
     public IReadOnlyList<(int Box, int Slot)> Ordered =>
@@ -24,22 +42,25 @@ public sealed class StorageMarks
     public bool Toggle(IReadOnlyList<SlotSummary> slots, int box, int slot)
     {
         if (!IsOccupied(slots, box, slot)) return false;
-        if (!_marked.Remove((box, slot))) _marked.Add((box, slot));
+        if (!Remove((box, slot))) _marked.Add((box, slot));
         return true;
     }
 
     /// <summary>True when the page has Pokémon and every one of them is marked.</summary>
     public bool IsPageFullyMarked(IReadOnlyList<SlotSummary> slots, int box)
     {
-        var occupied = Occupied(slots).Where(s => s.Box == box).ToList();
-        return occupied.Count > 0 && occupied.All(s => _marked.Contains((s.Box, s.Slot)));
+        var occupied = OnPage(slots, box).ToList();
+        return occupied.Count > 0 && occupied.All(s => Contains(s.Box, s.Slot));
     }
 
     /// <summary>Marks every Pokémon on one page (a box, or the party).</summary>
-    public void MarkPage(IReadOnlyList<SlotSummary> slots, int box) =>
-        Set(Occupied(slots).Where(s => s.Box == box), mark: true);
+    public void MarkPage(IReadOnlyList<SlotSummary> slots, int box) => Set(OnPage(slots, box), mark: true);
 
-    public void UnmarkPage(int box) => _marked.RemoveWhere(m => m.Box == box);
+    public void UnmarkPage(int box) => _marked.RemoveWhere(m => m.Box == box || _also.TryGetValue(m, out var also) && also.Box == box);
+
+    // The party a box of Let's Go holds stays out of what marks the box: it is marked one by one, or on its own page.
+    private static IEnumerable<SlotSummary> OnPage(IReadOnlyList<SlotSummary> slots, int box) =>
+        Occupied(slots).Where(s => s.Box == box && (box < 0 || s.Also is null));
 
     /// <summary>The one-button "select all in this box": marks the page, or clears it when it
     /// is already fully marked. Returns true when the page ended up marked.</summary>
@@ -52,17 +73,17 @@ public sealed class StorageMarks
 
     /// <summary>Marks every boxed Pokémon. The party stays out: it cannot be emptied.</summary>
     public void MarkAllBoxes(IReadOnlyList<SlotSummary> slots) =>
-        Set(Occupied(slots).Where(s => s.Box >= 0), mark: true);
+        Set(Occupied(slots).Where(s => s.Box >= 0 && s.Also is null), mark: true);
 
     /// <summary>Marks every Pokémon in the given boxes (the box manager's hand-off).</summary>
     public void MarkBoxes(IReadOnlyList<SlotSummary> slots, IReadOnlyCollection<int> boxes) =>
-        Set(Occupied(slots).Where(s => s.Box >= 0 && boxes.Contains(s.Box)), mark: true);
+        Set(Occupied(slots).Where(s => s.Box >= 0 && s.Also is null && boxes.Contains(s.Box)), mark: true);
 
     /// <summary>Flips every occupied slot of one page.</summary>
     public void InvertPage(IReadOnlyList<SlotSummary> slots, int box)
     {
-        foreach (var s in Occupied(slots).Where(s => s.Box == box))
-            if (!_marked.Remove((s.Box, s.Slot))) _marked.Add((s.Box, s.Slot));
+        foreach (var s in OnPage(slots, box).ToList())
+            if (!Remove((s.Box, s.Slot))) _marked.Add((s.Box, s.Slot));
     }
 
     /// <summary>Marks the given slots (the held-item finder's "mark all"); empty or unknown
@@ -100,6 +121,24 @@ public sealed class StorageMarks
         }
     }
 
+    /// <summary>The marked ones that stay when <paramref name="leaving"/> go, by the box slot each stands in.</summary>
+    public IReadOnlyList<(SlotRef Stored, bool InParty)> Staying(IReadOnlyCollection<(int Box, int Slot)> leaving)
+    {
+        var gone = leaving.Select(Stored).ToHashSet();
+        return [.. Ordered.Where(m => !gone.Contains(Stored(m))).Select(m => (Stored(m), m.Box < 0))];
+    }
+
+    /// <summary>Marks them again where they stand once every box closed up as one list (Let's Go).</summary>
+    public void Resume(IReadOnlyList<(SlotRef Stored, bool InParty)> staying, ListPacking packing)
+    {
+        _marked.Clear();
+        foreach (var (stored, inParty) in staying)
+        {
+            var now = packing.Of(stored);
+            _marked.Add(inParty && _also.TryGetValue((now.Box, now.Slot), out var place) ? place : (now.Box, now.Slot));
+        }
+    }
+
     /// <summary>Marks (or unmarks) every occupied slot of the rectangle spanned by two slots
     /// of one page - the hold-A / drag gesture.</summary>
     public void SetRectangle(IReadOnlyList<SlotSummary> slots, int box, int from, int to, int columns, bool mark) =>
@@ -107,9 +146,9 @@ public sealed class StorageMarks
 
     private void Set(IEnumerable<SlotSummary> targets, bool mark)
     {
-        foreach (var s in targets)
-            if (mark) _marked.Add((s.Box, s.Slot));
-            else _marked.Remove((s.Box, s.Slot));
+        foreach (var s in targets.ToList())
+            if (!mark) Remove((s.Box, s.Slot));
+            else if (!Contains(s.Box, s.Slot)) _marked.Add((s.Box, s.Slot));
     }
 
     private static bool IsOccupied(IReadOnlyList<SlotSummary> slots, int box, int slot) =>

@@ -1,5 +1,6 @@
 using System.Text;
-using PKForge.App.Theme;
+using PKForge.Domain;
+using SkiaSharp.Views.Maui.Controls;
 using SkiaSharp;
 using ZXing;
 using ZXing.Common;
@@ -10,10 +11,12 @@ namespace PKForge.App.Views;
 /// <summary>Renders text or binary payloads as QR codes in a themed window (Showdown sets, .pk transfers).</summary>
 public static class QrPopup
 {
-    public static Task ShowAsync(Grid host, string title, string payload)
+    /// <summary>A Showdown set as a QR, on the Wonder Card of <paramref name="who"/>.</summary>
+    public static Task ShowAsync(Grid host, QrSubject who, string payload)
     {
-        var matrix = new QRCodeWriter().encode(payload, BarcodeFormat.QR_CODE, 512, 512);
-        return ShowAsync(host, title, matrix);
+        var hints = new Dictionary<EncodeHintType, object> { [EncodeHintType.MARGIN] = 0 };
+        var matrix = new QRCodeWriter().encode(payload, BarcodeFormat.QR_CODE, 1, 1, hints);
+        return ShowAsync(host, who, "Showdown set", matrix);
     }
 
     /// <summary>
@@ -23,66 +26,75 @@ public static class QrPopup
     /// payload (a 344-byte Legends: Arceus entity plus envelope) comfortably inside
     /// one code.
     /// </summary>
-    public static Task ShowBinaryAsync(Grid host, string title, byte[] payload)
+    public static Task ShowBinaryAsync(Grid host, QrSubject who, byte[] payload)
     {
         var latin1 = Encoding.Latin1.GetString(payload);
         var hints = new Dictionary<EncodeHintType, object>
         {
             [EncodeHintType.ERROR_CORRECTION] = ZXing.QrCode.Internal.ErrorCorrectionLevel.M,
             [EncodeHintType.CHARACTER_SET] = "ISO-8859-1",
+            // The card draws its own white margin round the code.
+            [EncodeHintType.MARGIN] = 0,
         };
-        var matrix = new QRCodeWriter().encode(latin1, BarcodeFormat.QR_CODE, 512, 512, hints);
-        return ShowAsync(host, title, matrix);
+        var matrix = new QRCodeWriter().encode(latin1, BarcodeFormat.QR_CODE, 1, 1, hints);
+        return ShowAsync(host, who, ".pk QR", matrix);
     }
 
-    private static Task ShowAsync(Grid host, string title, BitMatrix matrix)
+    /// <summary>The facts a Wonder Card shows: level, nature and ability where the game has them, and the game.</summary>
+    public static QrSubject Subject(EntityDetail d, SKImage? art, int generation, string? game)
+    {
+        var data = IPlatformApplication.Current?.Services.GetService<IGameDataService>();
+        string? Name(IReadOnlyList<string>? names, int id) => names is not null && id > 0 && id < names.Count && names[id].Length > 0 ? names[id] : null;
+        var facts = new List<string> { $"Lv. {d.Level}" };
+        if (generation >= 3)
+        {
+            if (data is not null && d.Nature >= 0 && d.Nature < data.NatureNames.Count) facts.Add(data.NatureNames[d.Nature]);
+            if ((d.AbilityName ?? Name(data?.AbilityNames, d.Ability)) is { } ability) facts.Add(ability);
+        }
+        if (game is { Length: > 0 }) facts.Add(game.StartsWith("Pokémon ", StringComparison.Ordinal) ? game["Pokémon ".Length..] : game);
+        var name = string.IsNullOrWhiteSpace(d.Nickname) ? d.SpeciesName : d.Nickname;
+        return new QrSubject(name, art, facts);
+    }
+
+    private static Task ShowAsync(Grid host, QrSubject who, string kind, BitMatrix matrix)
     {
         var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        // One pixel a module; the card scales it up without smoothing.
+        using var bitmap = new SKBitmap(matrix.Width, matrix.Height);
+        for (var y = 0; y < matrix.Height; y++)
+        for (var x = 0; x < matrix.Width; x++)
+            bitmap.SetPixel(x, y, matrix[x, y] ? SKColors.Black : SKColors.White);
+        var code = SKImage.FromBitmap(bitmap);
 
-        var path = System.IO.Path.Combine(FileSystem.CacheDirectory, "qr-latest.png");
-        using (var bitmap = new SKBitmap(matrix.Width, matrix.Height))
-        {
-            for (var y = 0; y < matrix.Height; y++)
-            for (var x = 0; x < matrix.Width; x++)
-                bitmap.SetPixel(x, y, matrix[x, y] ? SKColors.Black : SKColors.White);
-            using var image = SKImage.FromBitmap(bitmap);
-            using var encoded = image.Encode(SKEncodedImageFormat.Png, 100);
-            using var file = File.Create(path);
-            encoded.SaveTo(file);
-        }
+        if (Services.TouchMode.On) return QrSheet.ShowAsync(host, who, kind, code);
 
+        var canvas = new SKCanvasView { EnableTouchEvents = true };
+        var finger = new FingerTracker();
+        SKRect card = SKRect.Empty;
+        List<(string, SKRect)> keys = [];
         Grid overlay = null!;
         PadOverlay pad = null!;
+        var closed = false;
         void Close()
         {
+            if (closed) return;
+            closed = true;
             host.Remove(overlay);
             pad?.Dispose();
+            code.Dispose();
             done.TrySetResult();
         }
 
-        var close = Kit.Capsule("Close", UiTokens.Ink1);
-        close.HorizontalOptions = LayoutOptions.Center;
-        close.Clicked += (_, _) => Close();
-
-        var content = new VerticalStackLayout
+        canvas.PaintSurface += PaintGuard.Wrap("QrPopup.OnPaint", (_, args) =>
         {
-            Spacing = 10,
-            Children =
-            {
-                Kit.HeaderBar(title),
-                Kit.LcdPanel(new Image
-                {
-                    Source = ImageSource.FromFile(path),
-                    WidthRequest = 240,
-                    HeightRequest = 240,
-                    HorizontalOptions = LayoutOptions.Center,
-                }, padding: 8),
-                close,
-            },
-        };
-
-        var window = Kit.OverlayWindow(host, content, preferredMaxWidth: 300, padding: 16);
-        overlay = Kit.AttachOverlay(host, window, Close);
+            args.Surface.Canvas.Clear(SKColors.Transparent);
+            (card, keys) = QrCard.Paint(args.Surface.Canvas, args.Info, who, kind, code);
+        });
+        canvas.Touch += TouchGuard.Wrap("QrPopup.Touch", (_, args) =>
+        {
+            if (finger.Tap(canvas, args) is { } at && (keys.Any(k => k.Item2.Contains(at)) || !card.Contains(at))) Close();
+        });
+        overlay = Kit.AttachOverlay(host, new Grid { Children = { canvas } });
         pad = new PadOverlay(Close, Close);
         return done.Task;
     }

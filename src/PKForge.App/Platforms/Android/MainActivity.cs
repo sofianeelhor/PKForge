@@ -42,7 +42,7 @@ public sealed class MainActivity : MauiAppCompatActivity
     {
         base.OnCreate(savedInstanceState);
         KeepContentInSafeArea();
-        AppShortcuts.Publish();
+        _ = Task.Run(AppShortcuts.Publish);
         // Rebuilt after Android reclaimed the process: the intent that started it was a link
         // already followed then, not a new tap.
         if (savedInstanceState is not null)
@@ -54,8 +54,8 @@ public sealed class MainActivity : MauiAppCompatActivity
     }
 
     /// <summary>
-    /// A dual-screen handheld can start PKForge on its lower panel, which then took the top
-    /// panel for the second screen: the whole layout upside down. Relaunch once on the main
+    /// A dual-screen handheld can start PKForge on its lower panel, with the top panel taken
+    /// for the second screen: the whole layout upside down. Relaunch once on the main
     /// display; if Android keeps it below, say so (the lower screen stays off, see
     /// <see cref="AndroidSecondaryDisplayHost.LaunchedOnLowerScreen"/>). The main display is
     /// always the default one: Android only lets a Presentation onto the other panels, so
@@ -101,27 +101,45 @@ public sealed class MainActivity : MauiAppCompatActivity
         StopHatRepeat();
         StopKeyRepeat();
         _hatDirection = null;
+        // Another PKForge activity may be in front by now (moved to the main screen): that one stays.
+        if (ReferenceEquals(_front, this)) _front = null;
         SecondaryDisplayHost()?.SuspendForActivityPause();
         // Back on the home screen: the walk, the partner and the egg as PKForge left them.
         HomeWidgets.RefreshAll();
         base.OnPause();
     }
 
+    private static MainActivity? _front;
+
+    /// <summary>True between a resume and the pause that follows it.</summary>
+    internal static bool InFront => _front is not null;
+
     protected override void OnResume()
     {
         base.OnResume();
+        _front = this;
         ClaimFocusIfFree();
         // In front: the one moment Android always lets the Pokéwalker's step service start. It
         // starts for a walk in progress (counting with the app closed on), and stops without one.
         _ = Task.Run(Services.WalkerClosedCounting.Sync);
         OpenFromIntent();
-        SecondaryDisplayHost()?.ResumeAfterActivityPause();
+        SecondaryDisplayHost()?.ResumeSoon();
+    }
+
+    /// <summary>
+    /// In the background and Android is short of memory: letting go of the pictures makes it less likely that it
+    /// closes PKForge behind a running game. Not on every trip to the game, or each return would load them again.
+    /// </summary>
+    public override void OnTrimMemory(TrimMemory level)
+    {
+        base.OnTrimMemory(level);
+        if (level >= TrimMemory.Background) Services.ArtMemory.Trim();
     }
 
     /// <summary>
     /// Pairing or unplugging a controller changes the keyboard and navigation configuration.
-    /// The activity is kept (see ConfigurationChanges): recreating it tore down the MAUI window
-    /// under pages still loading images, and dropped the lower screen. A pad that goes away
+    /// The activity is kept (see ConfigurationChanges): recreating it would tear down the MAUI window
+    /// under pages still loading images, and drop the lower screen. A pad that goes away
     /// mid-hold never sends its key-up, so its repeat stops here.
     /// </summary>
     public override void OnConfigurationChanged(Android.Content.Res.Configuration newConfig)
@@ -224,7 +242,7 @@ public sealed class MainActivity : MauiAppCompatActivity
     /// Notches, punch holes and visible system bars: the window is padded clear of them, so
     /// no page root or painted canvas runs under a camera or a gesture bar. Hidden bars give
     /// no inset (the Thor, fullscreen with no cutout, gets none: nothing moves there); bars
-    /// swiped in for a moment float over the app as before.
+    /// swiped in for a moment float over the app.
     /// </summary>
     private void KeepContentInSafeArea()
     {
@@ -251,11 +269,9 @@ public sealed class MainActivity : MauiAppCompatActivity
         {
             if (view is null || insets is null) return insets!;
             var types = AndroidX.Core.View.WindowInsetsCompat.Type.DisplayCutout() | AndroidX.Core.View.WindowInsetsCompat.Type.SystemBars();
-            // The soft keyboard is an inset too. Consuming everything below used to swallow it,
-            // so the keyboard covered a text popup and its Set button: the
-            // window's bottom padding now grows by the keyboard's height while it is up, and
-            // every centred popup moves above it. A hardware pad (the Thor) shows no keyboard
-            // and gets no IME inset: nothing changes there.
+            // The soft keyboard is an inset too, and everything is consumed below: the window's bottom
+            // padding grows by its height while it is up, so every centred popup stands above it.
+            // A hardware pad (the Thor) shows no keyboard and gets no IME inset: nothing changes there.
             var ime = insets.GetInsets(AndroidX.Core.View.WindowInsetsCompat.Type.Ime());
             if (insets.GetInsets(types) is { } safe)
             {
@@ -288,7 +304,7 @@ public sealed class MainActivity : MauiAppCompatActivity
     /// <summary>
     /// After a touch Android is in touch mode, and the first directional key only takes it
     /// out of it: when no view holds focus, Android hands focus to one and swallows the key
-    /// before <see cref="DispatchKeyEvent"/> ever sees it. So the first press after a tap did
+    /// before <see cref="DispatchKeyEvent"/> ever sees it. So the first press after a tap would do
     /// nothing, on every screen. A one-pixel view that may hold focus in touch mode keeps it
     /// whenever nothing else does; a text field that is tapped still takes it as usual.
     /// </summary>
@@ -313,6 +329,7 @@ public sealed class MainActivity : MauiAppCompatActivity
 
     public override bool DispatchTouchEvent(MotionEvent? e)
     {
+        if (e?.ActionMasked == MotionEventActions.Down) Services.MenuSounds.Pressed(null);
         var handled = base.DispatchTouchEvent(e);
         if (e?.ActionMasked is MotionEventActions.Up or MotionEventActions.Cancel) ClaimFocusIfFree();
         return handled;
@@ -321,8 +338,7 @@ public sealed class MainActivity : MauiAppCompatActivity
     public override bool DispatchKeyEvent(KeyEvent? e)
     {
         // Enter typed into a text field belongs to the field (it finishes the text), not to the
-        // page as A: in the editor's Nickname field it opened "Unsaved changes" and then picked
-        // the Pokémon up. The pad's own A button still acts as A everywhere.
+        // page as A. The pad's own A button still acts as A everywhere.
         if (e is { KeyCode: Keycode.Enter or Keycode.NumpadEnter } && CurrentFocus is Android.Widget.EditText)
             return base.DispatchKeyEvent(e);
         if (e?.Action == KeyEventActions.Down && ResolveButton(e.KeyCode) is { } button)
@@ -333,6 +349,9 @@ public sealed class MainActivity : MauiAppCompatActivity
             if (e.RepeatCount > 0)
                 return IsRepeatable(button);
             var router = IPlatformApplication.Current?.Services.GetService<Services.GamepadRouter>();
+            if (IsSystemBack(e))
+                // Without the tick of a pad's button: the phone gives its own.
+                return router?.DispatchBack() == true || base.DispatchKeyEvent(e);
             // Asked before dispatching: the press itself may open another screen.
             var repeats = IsDirectional(button) || (IsRepeatable(button) && router?.TopPagesWithShoulders == true);
             if (router?.Dispatch(button) == true)
@@ -355,6 +374,18 @@ public sealed class MainActivity : MauiAppCompatActivity
         }
         return base.DispatchKeyEvent(e);
     }
+
+    /// <summary>
+    /// The phone's own Back (its gesture or its bar), in the touch mode only. Many pads send the same
+    /// key for their B, or Android makes it from a B nobody took: that one stays B, which never
+    /// closes PKForge. A firmware can also send a pad's B as if it came from the phone, so outside
+    /// the touch mode every Back is B.
+    /// </summary>
+    private static bool IsSystemBack(KeyEvent e) =>
+        e.KeyCode == Keycode.Back && Services.TouchMode.On && !IsPad(e.Source) && !IsPad(e.Device?.Sources ?? default);
+
+    private static bool IsPad(InputSourceType sources) =>
+        (sources & InputSourceType.Gamepad) == InputSourceType.Gamepad || (sources & InputSourceType.Joystick) == InputSourceType.Joystick;
 
     private Services.PadButton? _keyRepeatButton;
     private Java.Lang.Runnable? _keyRepeatRunnable;
@@ -398,9 +429,8 @@ public sealed class MainActivity : MauiAppCompatActivity
     {
         // D-pad-emulating hats (the Thor's controller) arrive as axis motion, and the
         // device only reports CHANGES: a statically held direction produces no further
-        // events. The repeat therefore needs its own timer, exactly like the native
-        // joystick navigation this replaces: step once on deflection, then keep
-        // stepping after a hold delay at a fixed cadence until release.
+        // events. The repeat therefore needs its own timer: step once on deflection, then
+        // keep stepping after a hold delay at a fixed cadence until release.
         if (e is { Action: MotionEventActions.Move })
         {
             // The analog sticks, for a screen that reads them (the Poképark's camera). The hat
@@ -566,20 +596,13 @@ public sealed class AndroidSecondaryDisplayHost(IServiceProvider services) : ISe
 
         lock (_showGate)
         {
-            if (_presentation is { IsShowing: true })
-            {
-                if (_page is Views.PokeparkJournalPage journalPage)
-                    _ = journalPage.RefreshAsync(cancellationToken);
-                return ValueTask.CompletedTask;
-            }
+            if (_presentation is { IsShowing: true }) return ValueTask.CompletedTask;
 
             // A dismissed presentation (SAF picker, sleep) cannot be reshown;
             // rebuild the page and presentation as one serialized operation.
             _presentation?.Dismiss();
             if (_page is Views.SecondScreenBoxPage boxPage)
                 boxPage.Cleanup();
-            else if (_page is Views.PokeparkJournalPage journalPage)
-                journalPage.Cleanup();
             _presentation = null;
             _page = null;
             if (!Services.SecondScreenMode.Allowed) return ValueTask.CompletedTask;
@@ -623,23 +646,10 @@ public sealed class AndroidSecondaryDisplayHost(IServiceProvider services) : ISe
             {
                 if (_page is Views.SecondScreenBoxPage boxPage)
                     _ = boxPage.RefreshPokeparkJournalAsync(cancellationToken);
-                else if (_page is Views.PokeparkJournalPage journalPage)
-                    _ = journalPage.RefreshAsync(cancellationToken);
                 return ValueTask.CompletedTask;
             }
         }
         return ValueTask.CompletedTask;
-    }
-
-    public ValueTask RefreshPokeparkJournalAsync(CancellationToken cancellationToken = default)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-        lock (_showGate)
-        {
-            if (_presentation is not { IsShowing: true } || _page is not Views.PokeparkJournalPage)
-                return ValueTask.CompletedTask;
-            return ((Views.PokeparkJournalPage)_page).RefreshAsync(cancellationToken);
-        }
     }
 
     public ValueTask DismissAsync(CancellationToken cancellationToken = default)
@@ -660,6 +670,23 @@ public sealed class AndroidSecondaryDisplayHost(IServiceProvider services) : ISe
         Dismiss();
     }
 
+    /// <summary>
+    /// Shows the lower screen once the main one has drawn: building it holds the UI thread, and the
+    /// first frame would wait for it. A pause before that leaves it wanted, for the next resume.
+    /// </summary>
+    internal void ShowSoon()
+    {
+        if (_presentation is { IsShowing: true }) return;
+        _resumeAfterActivityPause = true;
+        ResumeSoon();
+    }
+
+    /// <summary><see cref="ResumeAfterActivityPause"/> a couple of frames later, if PKForge is still in front.</summary>
+    internal void ResumeSoon() => Platform.CurrentActivity?.Window?.DecorView?.PostDelayed(() =>
+    {
+        if (MainActivity.InFront) ResumeAfterActivityPause();
+    }, 32);
+
     internal void ResumeAfterActivityPause()
     {
         if (!_resumeAfterActivityPause)
@@ -675,7 +702,7 @@ public sealed class AndroidSecondaryDisplayHost(IServiceProvider services) : ISe
         _resumeAfterActivityPause = false;
         StopWaitingForDisplay();
         try { _ = ShowAsync(); }
-        catch { /* A removed or unavailable secondary display must not break resume. */ }
+        catch (Exception error) { Services.AppLog.Warn("second", $"The lower screen could not be shown: {error.Message}"); }
     }
 
     private DisplayWaiter? _displayWaiter;
@@ -711,8 +738,6 @@ public sealed class AndroidSecondaryDisplayHost(IServiceProvider services) : ISe
             _presentation = null;
             if (_page is Views.SecondScreenBoxPage boxPage)
                 boxPage.Cleanup();
-            else if (_page is Views.PokeparkJournalPage journalPage)
-                journalPage.Cleanup();
             _page = null;
         }
     }
@@ -734,8 +759,11 @@ public sealed class AndroidSecondaryDisplayHost(IServiceProvider services) : ISe
         false;
 #endif
 
-    private static bool IsDualScreenHandheld() =>
-        EmulatedPanels || DualScreenMakers.Any(m => (Android.OS.Build.Manufacturer ?? "").Contains(m, StringComparison.OrdinalIgnoreCase));
+    private static bool IsDualScreenHandheld() => EmulatedPanels || ByHandheldMaker;
+
+    /// <summary>Made by a maker of handhelds, one screen or two.</summary>
+    internal static bool ByHandheldMaker =>
+        DualScreenMakers.Any(m => (Android.OS.Build.Manufacturer ?? "").Contains(m, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>
     /// A panel the second screen may use: not <paramref name="own"/>, on, public, and not a
@@ -783,7 +811,7 @@ public sealed class AndroidSecondaryDisplayHost(IServiceProvider services) : ISe
             Window?.AddFlags(WindowManagerFlags.Fullscreen);
             Window?.AddFlags(WindowManagerFlags.KeepScreenOn);
             // Touch on the lower screen must not steal key focus from the main window: a focused
-            // Presentation took the pad's B/back itself and dismissed as a dialog, leaving the
+            // Presentation takes the pad's B/back itself and is dismissed like a dialog, leaving the
             // launcher on the lower screen. It still receives touch while unfocusable.
             Window?.AddFlags(WindowManagerFlags.NotFocusable);
 

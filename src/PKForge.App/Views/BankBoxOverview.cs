@@ -1,7 +1,6 @@
 using PKForge.App.Services;
 using PKForge.Chrome;
 using PKForge.Domain;
-using SkiaSharp;
 
 namespace PKForge.App.Views;
 
@@ -10,15 +9,15 @@ namespace PKForge.App.Views;
 public sealed record BankOverviewResult(int Box, string? Group);
 
 /// <summary>
-/// Every Bank box at a glance, painted by <see cref="BankOverviewPaint"/>: mini boxes of
-/// icons under their names, gathered under their groups. The d-pad walks the cards, L/R jump
+/// Every Bank box at a glance: mini boxes of icons on their wallpapers, gathered under their
+/// groups, the one under the cursor open beside them. The d-pad walks the cards, L/R jump
 /// between groups, SELECT (or the banner's chevrons) shows one group alone. Pick a box up and
 /// carry it (Y, or a long press); X switches to swap. Dropping a box among another group's
 /// boxes puts it in that group. Rename, wallpaper, lock, group, insert and delete from the box
 /// menu (X). Every whole-box change is one Bank write through <see cref="BankPage.ApplyBoxRemap"/>,
 /// so names, wallpapers, locks, groups, marks and the living dex region follow their box.
 /// </summary>
-public sealed class BankBoxOverview : BoxOverview
+public sealed partial class BankBoxOverview : BoxOverview
 {
     private const int Slots = IBankService.SlotsPerBox;
 
@@ -34,7 +33,7 @@ public sealed class BankBoxOverview : BoxOverview
         new BankBoxOverview(page, host, bank, sprites, currentBox, group)._result.Task;
 
     private BankBoxOverview(BankPage page, Grid host, IBankService bank, ISpriteService sprites, int currentBox, string? group)
-        : base(host, sprites)
+        : base(host, sprites, fullPage: true)
     {
         _page = page;
         _bank = bank;
@@ -68,7 +67,7 @@ public sealed class BankBoxOverview : BoxOverview
 
     protected override string NameOf(int box) => BankBoxDecor.Label(box);
 
-    protected override string EmptyNote => "Put boxes in it from a box's menu (X), or X here to rename it.";
+    protected override string EmptyNote => "Put boxes in it with their Group, or X here to rename it.";
 
     protected override int Occupied(int box) => _boxes[box].Count(e => e is not null);
 
@@ -85,29 +84,21 @@ public sealed class BankBoxOverview : BoxOverview
 
     protected override BankOverviewCard BuildCard(int box, ref bool complete)
     {
-        var icons = new SKImage?[Slots];
-        var places = new SKRect?[Slots];
-        for (var slot = 0; slot < Slots; slot++)
-            if (_boxes[box][slot] is { } entry) (icons[slot], places[slot]) = IconOf(entry.Info.Look, egg: false, ref complete);
-        var art = BankBoxArt.Art(box, Repaint);
-        complete &= BankBoxArt.IsReady(box);
-        return new BankOverviewCard(box, BankBoxDecor.Label(box), Occupied(box), _bank.LockedBoxes.Contains(box),
-            LivingDexAutopilot.BankStartBox == box, icons, art is { } a ? SpriteImages.Of(a.Art) : null,
-            art?.Average ?? default, BankBoxArt.Tone(box), places);
+        var mons = _boxes[box].OfType<BankEntry>().Select(e => (e.Slot, e.Info.Look));
+        return ChipMinis.Card(Sprites, Repaint, box, mons, _bank.LockedBoxes.Contains(box), ref complete);
     }
 
     // ── Input ──────────────────────────────────────────────────────────────
 
     protected override IReadOnlyList<(string Key, string Label, PadButton Button)> Prompts() =>
     [
-        ("A", "Open", PadButton.A), ("Y", "Pick up", PadButton.Y), ("X", "Box menu", PadButton.X),
-        ("+", "New box", PadButton.Start), ("-", "View", PadButton.Select),
+        ("A", "Open", PadButton.A), ("X", "Actions", PadButton.X),
         ("LR", Runs().Count(r => r.Boxes.Count > 0) > 1 ? "Group" : "Page", PadButton.R), ("B", "Close", PadButton.B),
     ];
 
     protected override void OpenMenu()
     {
-        if (Shown().Contains(Cursor)) _ = BoxMenuAsync();
+        if (Shown().Contains(Cursor)) { _acting = 0; Repaint(); }
         else if (_view is not null) _ = GroupMenuAsync(null);
     }
 
@@ -115,7 +106,12 @@ public sealed class BankBoxOverview : BoxOverview
 
     protected override void OnStart() => _ = AddBoxAsync(_boxes.Length, _view);
 
-    protected override void OnClosed(int? box) => _result.TrySetResult(box is { } b ? new BankOverviewResult(b, _view) : null);
+    protected override void OnClosed(int? box)
+    {
+        _minis?.Dispose();
+        _minis = null;
+        _result.TrySetResult(box is { } b ? new BankOverviewResult(b, _view) : null);
+    }
 
     protected override bool CanCycleView => _groups.Count > 0;
 
@@ -124,7 +120,7 @@ public sealed class BankBoxOverview : BoxOverview
     {
         if (_groups.Count == 0)
         {
-            Status = "No groups yet: make one from a box's menu (X).";
+            Status = "No groups yet: make one with a box's Group.";
             Repaint();
             return;
         }
@@ -161,71 +157,6 @@ public sealed class BankBoxOverview : BoxOverview
         }
         Reload();
         Cursor = moved;
-    }
-
-    private async Task BoxMenuAsync()
-    {
-        var box = Cursor;
-        var count = Occupied(box);
-        var locked = _bank.LockedBoxes.Contains(box);
-        var group = GroupOf(box);
-        var options = new List<PadOption>
-        {
-            new("Open this box", IconPath: "box"),
-            new("Pick it up to move it", IconPath: "move"),
-            new("Rename…", IconPath: "rename"),
-            new("Wallpaper…", IconPath: "fashion"),
-            new(locked ? "Unlock this box" : "Lock this box", IconPath: "padlock",
-                Detail: "Nothing moves in or out."),
-            new("Group…", IconPath: "blocks",
-                Detail: group is null ? "In no group." : $"In {group}."),
-            new("Insert a new box before it", IconPath: "create"),
-            new("Insert a new box after it", IconPath: "create"),
-        };
-        if (_boxes.Length > 1 && !locked) options.Add(new PadOption("Delete this box…", IconPath: "delete"));
-
-        Busy = true;
-        string? choice;
-        try
-        {
-            var where = group is null ? "" : $" In {group}.";
-            choice = await PadMenu.ShowAsync(Host, BankBoxDecor.Label(box),
-                (count == 0 ? "Empty box." : $"{count} / {Slots} Pokémon.") + where, [.. options]);
-        }
-        finally { Busy = false; }
-
-        switch (choice)
-        {
-            case "Open this box":
-                Close(box);
-                return;
-            case "Pick it up to move it":
-                PickUp(box);
-                return;
-            case "Rename…":
-                await RunAsync(() => _page.RenameBoxAsync(box));
-                return;
-            case "Wallpaper…":
-                await RunAsync(() => _page.PickWallpaperAsync(box));
-                return;
-            case "Lock this box" or "Unlock this box":
-                _page.ToggleBoxLock(box);
-                Reload();
-                Repaint();
-                return;
-            case "Group…":
-                await GroupMenuAsync(box);
-                return;
-            case "Insert a new box before it":
-                await AddBoxAsync(box, group);
-                return;
-            case "Insert a new box after it":
-                await AddBoxAsync(box + 1, group);
-                return;
-            case "Delete this box…":
-                await RunAsync(() => _page.DeleteBoxAsync(box));
-                return;
-        }
     }
 
     /// <summary>
@@ -318,7 +249,7 @@ public sealed class BankBoxOverview : BoxOverview
         Busy = true;
         try
         {
-            var name = await TextPopup.ShowLineAsync(Host, title, $"Up to {BankBoxGroups.MaxNameLength} characters, like Shiny or Living dex", current);
+            var name = await TextPopup.ShowLineAsync(Host, title, "Like Shiny or Living dex.", current, maxLength: BankBoxGroups.MaxNameLength);
             name = name is null ? null : BankBoxGroups.Clean(name);
             return string.IsNullOrEmpty(name) ? null : name;
         }

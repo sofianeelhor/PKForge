@@ -11,11 +11,9 @@ internal readonly record struct SlotImage(SlotRef Slot, byte[] Bytes, bool Empty
 /// The structural safety net behind <see cref="ISaveEngine.CheckWriteSafety"/> and
 /// <see cref="ISaveEngine.AssessLayoutRisk"/>.
 ///
-/// Incident it exists for (user report: "raised one of my Pokémon to level 100, made all
-/// my party Pokémon appear to come from eggs, and lost one of my Pokémon boxes"): a CFRU
-/// ROM-hack save (Radical Red / Unbound family) that the structural detectors do not
-/// match falls through to stock PKHeX as vanilla FireRed. PKHeX then reads the CFRU
-/// plaintext party as encrypted retail PK3 - every party mon fails its checksum (shown
+/// What it guards against: a CFRU ROM-hack save (Radical Red / Unbound family) that the
+/// structural detectors do not match falls through to stock PKHeX as vanilla FireRed.
+/// PKHeX then reads the CFRU plaintext party as encrypted retail PK3 - every party mon fails its checksum (shown
 /// as bad eggs), EXP decodes as garbage (level 100) - and any write re-checksums the live
 /// sections over the VANILLA windows (0xF80 instead of CFRU's 0xFF0 etc.), so the game
 /// rejects those sectors (party, misc, PC) and the box data is lost. Measured on the real
@@ -148,19 +146,19 @@ internal static class WriteSafety
         if (UnsupportedKnownHack(bytes) is { } known)
             return new LayoutRisk(LayoutRiskKind.CorruptingLayout, known);
         if (CorruptingLayout(bytes, save) is { } corrupting)
-            return new LayoutRisk(LayoutRiskKind.CorruptingLayout, corrupting);
+            return new LayoutRisk(LayoutRiskKind.CorruptingLayout, "it looks like a ROM hack PKForge doesn't know, and writing would break it.", corrupting);
         if (ForeignSpecies(save) is { } hack)
-            return new LayoutRisk(LayoutRiskKind.SuspectedHack, hack);
+            return new LayoutRisk(LayoutRiskKind.SuspectedHack, hack.Reason, hack.Detail);
         if (RetailWindowMismatch(bytes, save) is { } windows)
-            return new LayoutRisk(LayoutRiskKind.SuspectedHack, windows);
+            return new LayoutRisk(LayoutRiskKind.SuspectedHack, "it looks like a ROM hack.", windows);
         if (ForeignBag(save) is { } bag)
-            return new LayoutRisk(LayoutRiskKind.SuspectedHack, bag);
+            return new LayoutRisk(LayoutRiskKind.SuspectedHack, "its bag looks like a ROM hack's.", bag);
         return null;
     }
 
     /// <summary>
     /// (0) A hack PKForge recognizes by its own structure but has no editor for (see
-    /// <see cref="RecognizedHacks"/>): R.O.W.E., Fire Red Extended, a Heart &amp; Soul build
+    /// <see cref="RecognizedHacks"/>): R.O.W.E., a Heart &amp; Soul build
     /// in another layout… Its layout is certainly not vanilla, so it opens read-only under
     /// its own name, and writing it with the retail layout is refused outright.
     /// </summary>
@@ -302,7 +300,7 @@ internal static class WriteSafety
     /// Emerald Enhanced: 875 for an Alolan Vulpix). PKHeX shows those as species 0, and any
     /// edit re-derives stats from the wrong tables, so the user must knowingly accept it.
     /// </summary>
-    private static string? ForeignSpecies(SAV3 save)
+    private static (string Reason, string Detail)? ForeignSpecies(SAV3 save)
     {
         var foreign = 0;
         var readable = 0;
@@ -316,8 +314,9 @@ internal static class WriteSafety
         }
         return foreign == 0
             ? null
-            : $"{foreign} of {readable} Pokémon carry species ids that do not exist in vanilla {save.Version}, " +
-              "so this is most likely a ROM hack built on its layout.";
+            : ($"{foreign} of its Pokémon {(foreign == 1 ? "doesn't" : "don't")} exist in the original game, so it's probably a ROM hack.",
+              $"{foreign} of {readable} Pokémon carry species ids that do not exist in vanilla {save.Version}, " +
+              "so this is most likely a ROM hack built on its layout.");
     }
 
     private static IEnumerable<G3PKM> Mons(SAV3 save)
@@ -334,7 +333,7 @@ internal static class WriteSafety
 
         // (1) Vanilla PKHeX must reproduce the file exactly. A save whose sector checksums
         // only hold under another layout (CFRU windows, expansion save blocks) is rewritten
-        // by the very first write, which is how the incident destroyed a PC box.
+        // by the very first write, which destroys a PC box.
         using (var session = new SaveEngineSession(bytes))
         {
             if (!session.ValidateUnchangedRoundTrip())
@@ -356,6 +355,8 @@ internal static class WriteSafety
         return null;
     }
 
+    private const string Unchecked = "the new save couldn't be checked.";
+
     public static string? CheckWriteSafety(ReadOnlyMemory<byte> original, ReadOnlyMemory<byte> candidate, WriteScope? scope)
     {
         if (scope is { Unrestricted: true })
@@ -367,16 +368,29 @@ internal static class WriteSafety
             before = Parse(original);
             after = Parse(candidate);
         }
-        catch (InvalidDataException error)
+        catch (InvalidDataException)
         {
-            return $"the save could not be re-read for the safety check ({error.Message}).";
+            return Unchecked; // one of them can't be read again
         }
         if (before is null)
             return null; // nothing to compare against (not an engine-readable baseline)
         if (after is null)
-            return "the new bytes are no longer a readable save.";
+            return Unchecked; // the new bytes are no save
         if (before.Route != after.Route)
-            return $"the write would turn a {before.Route} save into a {after.Route} one.";
+            return Unchecked; // the new bytes read as another game's
+        // Its boxes are one list, which closes up behind every edit: compared by who is in it, not by place.
+        if (before.Stock is SAV7b had && after.Stock is SAV7b has)
+            return LetsGoStorage.Check(had, has, scope);
+        // Each trainer of a Battle Revolution file has their own boxes: the ones compared are of the
+        // trainer the edit was made to, and the other three stay byte for byte.
+        if (before.Stock is SAV4BR hadTrainers && after.Stock is SAV4BR hasTrainers)
+        {
+            var changed = BattleRevolutionTrainers.Changed(hadTrainers, hasTrainers);
+            if (changed.Count > 1)
+                return "more than one trainer of this save would change.";
+            if (changed.Count == 1)
+                hadTrainers.CurrentSlot = hasTrainers.CurrentSlot = changed[0];
+        }
 
         IReadOnlyList<SlotImage> a, b;
         try
@@ -386,10 +400,10 @@ internal static class WriteSafety
         }
         catch (Exception error) when (error is not OutOfMemoryException)
         {
-            return $"the Pokémon slots could not be compared ({error.Message}).";
+            return Unchecked; // the slots can't be read
         }
         if (a.Count != b.Count)
-            return "the number of Pokémon slots changed.";
+            return Unchecked; // there are more slots, or fewer
 
         var partyInScope = scope?.Slots.Any(s => s.Box == -1) == true;
         // The Game Boy games keep a box as a list without gaps: taking a Pokémon out of the
@@ -403,7 +417,7 @@ internal static class WriteSafety
             var old = a[i];
             var now = b[i];
             if (old.Valid && !old.Empty && !now.Valid)
-                return $"{Label(old.Slot)} held a readable Pokémon that the new bytes corrupt.";
+                return $"{Label(old.Slot)} would have been damaged.";
             if (scope is null)
                 continue;
             var changed = old.Empty != now.Empty || (!(old.Empty && now.Empty) && !old.Bytes.AsSpan().SequenceEqual(now.Bytes));
@@ -411,14 +425,14 @@ internal static class WriteSafety
                 continue;
             var allowed = scope.Slots.Contains(old.Slot) || (old.Slot.Box == -1 && partyInScope) || listBoxes.Contains(old.Slot.Box);
             if (!allowed)
-                return $"{Label(old.Slot)} changed although this edit did not target it.";
+                return $"{Label(old.Slot)} would have changed too.";
         }
         foreach (var box in listBoxes)
         {
             var held = b.Where(image => image.Slot.Box == box && !image.Empty).Select(image => Convert.ToHexString(image.Bytes)).ToList();
             foreach (var image in a.Where(image => image.Slot.Box == box && !image.Empty && !scope!.Slots.Contains(image.Slot)))
                 if (!held.Remove(Convert.ToHexString(image.Bytes)))
-                    return $"Box {box + 1} would lose the Pokémon of slot {image.Slot.Slot + 1}, which this edit did not target.";
+                    return $"Box {box + 1} would have lost a Pokémon.";
         }
         return null;
     }

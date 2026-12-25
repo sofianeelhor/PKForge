@@ -12,7 +12,8 @@ namespace PKForge.App.Services;
 /// Merges and writes run one after another on a background queue: never on the UI thread, and
 /// the store writes only when something was added.
 /// </summary>
-public sealed class NationalDexService(NationalDexStore store, IBankService bank)
+/// <param name="bank">Asked for on the queue only: making the Bank reads its whole index.</param>
+public sealed class NationalDexService(NationalDexStore store, Func<IBankService> bank)
 {
     private readonly Lock _gate = new();
     private Task _tail = Task.CompletedTask;
@@ -64,7 +65,7 @@ public sealed class NationalDexService(NationalDexStore store, IBankService bank
 
     private bool MergeBank()
     {
-        var held = bank.GetAll().Where(entry => entry.Info.Species > 0).Select(entry => (entry.Info.Species, entry.Info.Form)).ToList();
+        var held = bank().GetAll().Where(entry => entry.Info.Species > 0).Select(entry => (entry.Info.Species, entry.Info.Form)).ToList();
         return held.Count > 0 && store.Merge(new NationalDexSource(NationalDex.BankId, "Bank", 0), SaveDexDigest.From([], [], held), DateTimeOffset.UtcNow);
     }
 

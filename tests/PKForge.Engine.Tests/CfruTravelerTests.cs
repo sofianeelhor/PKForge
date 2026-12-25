@@ -7,8 +7,8 @@ using Xunit.Abstractions;
 namespace PKForge.Engine.Tests;
 
 /// <summary>
-/// ROM hack Pokémon going to official games. They all went through a PK3, so a Radical Red Heatran
-/// was refused in Platinum because Generation 3 has no Heatran.
+/// ROM hack Pokémon going to official games. Through a PK3 a Radical Red Heatran could not go to
+/// Platinum: Generation 3 has no Heatran.
 /// </summary>
 public sealed class CfruTravelerTests(ITestOutputHelper output)
 {
@@ -104,7 +104,7 @@ public sealed class CfruTravelerTests(ITestOutputHelper output)
         Assert.Null(platinum.ImportSlotWithReport(0, 0, sylveon, out var refusal, Red.Format));
         Assert.Contains("Sylveon (No. 700) does not exist in Generation 4", refusal);
         var told = TransferCompatibility.ExplainRefusal(sylveon, "Sylveon", "Gen4", 4, "Pokémon Platinum", Red.Format);
-        Assert.StartsWith("Sylveon cannot go to Pokémon Platinum. Sylveon (No. 700)", told);
+        Assert.StartsWith("Sylveon can't go to Pokémon Platinum. Sylveon (No. 700)", told);
 
         // Scarlet stores every species number but has no data for a Butterfree.
         using var scarlet = Game(GameVersion.SL);
@@ -120,11 +120,11 @@ public sealed class CfruTravelerTests(ITestOutputHelper output)
         var plain = Record(Red, Red.SpeciesFromNational((int)Species.Kirlia), ball: (int)Ball.Great, moves: [Move.Psychic]);
         var pk = Send(plain, Red.Format, GameVersion.Pt, out var conversion);
         Assert.False(conversion.Backwards);
-        Assert.Equal(252, pk.EV_SPA); // its Sp. Atk and Sp. Def EVs used to be swapped
+        Assert.Equal(252, pk.EV_SPA); // Sp. Atk and Sp. Def do not trade places
         Assert.Equal(16, pk.EV_SPD);
         Assert.False(pk.IsNicknamed);
 
-        // A later move no longer keeps a Generation 3 species out of Generation 3.
+        // A later move does not keep a Generation 3 species out of Generation 3.
         var blaziken = Record(Red, Red.SpeciesFromNational((int)Species.Blaziken), level: 60, moves: [Move.CloseCombat, Move.BlazeKick]);
         var pk3 = Send(blaziken, Red.Format, GameVersion.E, out var down);
         Assert.Equal((ushort)Species.Blaziken, pk3.Species);
@@ -165,7 +165,7 @@ public sealed class CfruTravelerTests(ITestOutputHelper output)
     /// saves: what lands reads back from the written file, and nothing else in the boxes moves.</summary>
     [Theory]
     [InlineData("thor/nds/Pokemon - Platinum Version (Europe).sav")]
-    [InlineData("thor/nds/Pokemon - HeartGold Version (axekin.com).sav")]
+    [InlineData("thor/nds/Pokemon - HeartGold Version (USA).sav")]
     public void WhatLandsInARealSaveReadsBackFromItsFile(string file)
     {
         if (CfruPk3ConversionTests.TestData("thor/retroarch/mGBA/Radical-red-champ.sav") is not { } red || CfruPk3ConversionTests.TestData(file) is not { } bytes) return;

@@ -8,8 +8,8 @@ namespace PKForge.Engine.RechargedYellow;
 /// pokeemerald rebuild of Kanto whose save blocks are repacked.
 ///
 /// Ground truth: the hack's own disassembly as recovered by the
-/// switchglitch/recharged-yellow-save-editor project and a byte probe of the user's
-/// v1.9 save. The flash envelope is retail: 32 sectors of 0x1000, 14 per rotating
+/// switchglitch/recharged-yellow-save-editor project and a byte probe of a v1.9
+/// save. The flash envelope is retail: 32 sectors of 0x1000, 14 per rotating
 /// slot, footer at 0xFF4 (id u16 @0xFF4, checksum u16 @0xFF6, 0x08012025 @0xFF8,
 /// counter u32 @0xFFC). The Pokémon records are stock Gen 3 (80-byte encrypted box
 /// records, 100-byte party records).
@@ -27,8 +27,7 @@ namespace PKForge.Engine.RechargedYellow;
 /// </list>
 ///
 /// The session builds a retail-Emerald-shaped image for PKHeX to edit, then maps
-/// the edited fields back. That is why the reported "PC shows, team does not"
-/// bug is fixed: PKHeX's party offsets are populated in the virtual image.
+/// the edited fields back. That puts the party where PKHeX looks for it.
 /// </summary>
 internal static class RechargedYellowFormat
 {
@@ -103,7 +102,7 @@ internal static class RechargedYellowFormat
         int ObjectEventTemplatesOffset,
         int UnionRoomOffset);
 
-    /// <summary>The user's v1.9 build: 0xFF4 block chunks, flags at 0xF6F.</summary>
+    /// <summary>The v1.9 build: 0xFF4 block chunks, flags at 0xF6F.</summary>
     public static readonly Profile V19 = new(
         "Recharged Yellow 1.9",
         [0xFF4, 0xFF4, 0xFF4, 0xF14],
@@ -192,7 +191,7 @@ internal static class RechargedYellowFormat
         // Past this point the evidence is weak (a partial party, or only SaveBlock2 tail
         // markers on a fresh save). A pokeemerald-expansion save with an empty party passes
         // the v1.9.7 windows too (its unused tails are zero) and carries a nonzero clock
-        // word at SB2+0xF5C, so this branch claimed a real Lazarus save ahead of the
+        // word at SB2+0xF5C, so this branch alone would claim a real Lazarus save ahead of the
         // expansion engine. A save the expansion engine can prove is never Recharged Yellow.
         // The weak branches also need the build's own SaveBlock1 shape: ROM script pointers in
         // the relocated object-event templates (or the Union Room phrase block). The real save

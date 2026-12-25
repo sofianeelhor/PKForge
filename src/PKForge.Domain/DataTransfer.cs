@@ -54,13 +54,13 @@ public static class DataTransfer
     /// <summary>
     /// Preferences that describe this device rather than the player: folder grants and the
     /// scan cache built from them, the PKForge folder's grant (its tree, name and last report),
-    /// the Living Dex destination (a document of this device), music picked from this device's
+    /// the Living Dex destination (a document of this device), touch or buttons, music picked from this device's
     /// storage, the Poképark renderer chosen for this GPU, and the achievements' device id and
     /// bookkeeping (<see cref="AchievementDeviceKey"/>: steps and befriends are counted per device).
     /// They are exported (the grants as names to relink) but never applied on import.
     /// </summary>
     public static bool IsDeviceBound(string key) =>
-        key is WatchedRootsKey or RelinkKey or "music_library" or "pkforge.pokepark.renderer.v1" or "livingdex_destination"
+        key is WatchedRootsKey or RelinkKey or "music_library" or "pkforge.pokepark.renderer.v1" or "livingdex_destination" or "play_style" or "setup_step"
         || key.StartsWith(AchievementDevicePrefix, StringComparison.Ordinal)
         || key.StartsWith("scan_cache", StringComparison.Ordinal)
         || key.StartsWith("pkforge-folder.", StringComparison.Ordinal)
@@ -84,11 +84,15 @@ public static class DataTransfer
         return [.. all.Where(r => r.Kind != EmulatorKind.LinkedFile).DistinctBy(r => (r.Kind, r.DisplayName))];
     }
 
-    /// <summary>A JSON list of roots as preferences keep it; anything unreadable is no roots.</summary>
+    /// <summary>A JSON list of roots as preferences keep it, folders named as the player knows them; anything unreadable is no roots.</summary>
     public static IReadOnlyList<WatchedRoot> ReadRoots(string? json)
     {
         if (string.IsNullOrWhiteSpace(json)) return [];
-        try { return JsonSerializer.Deserialize<List<WatchedRoot>>(json) ?? []; }
+        try
+        {
+            return [.. (JsonSerializer.Deserialize<List<WatchedRoot>>(json) ?? [])
+                .Select(root => root.Kind == EmulatorKind.LinkedFile ? root : root with { DisplayName = PickedFolder.NameOf(root.DisplayName) })];
+        }
         catch (JsonException) { return []; }
     }
 }

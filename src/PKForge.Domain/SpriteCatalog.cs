@@ -10,13 +10,16 @@ namespace PKForge.Domain;
 /// <param name="FormArgument">PKHeX IFormArgument: Alcremie's sweet decoration (0-6).</param>
 /// <param name="Cosplay">Gen 6 Pikachu: forms 1-6 are the ORAS cosplay outfits, not the Gen 7 caps.</param>
 /// <param name="Gigantamax">Draw the Gigantamax look (callers set it only where G-Max art is wanted).</param>
-public readonly record struct SpriteTraits(bool Female = false, int FormArgument = 0, bool Cosplay = false, bool Gigantamax = false);
+/// <param name="Own">The picture of a Pokémon or form only a ROM hack has (<see cref="ShowdownCatalog.HackPicture(string, int)"/>); null for any other.</param>
+public readonly record struct SpriteTraits(bool Female = false, int FormArgument = 0, bool Cosplay = false, bool Gigantamax = false,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? Own = null);
 
 /// <summary>The complete visual key of one Pokémon, shared by every sprite surface.</summary>
 public readonly record struct SpriteLook(int Species, int Form, bool Shiny, SpriteTraits Traits = default)
 {
     /// <summary>Stable cache key: two looks that resolve differently never share one.</summary>
-    public string CacheKey => $"{Species}-{Form}-{(Shiny ? 1 : 0)}-{(Traits.Female ? 1 : 0)}-{Traits.FormArgument}-{(Traits.Cosplay ? 1 : 0)}-{(Traits.Gigantamax ? 1 : 0)}";
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string CacheKey => $"{Species}-{Form}-{(Shiny ? 1 : 0)}-{(Traits.Female ? 1 : 0)}-{Traits.FormArgument}-{(Traits.Cosplay ? 1 : 0)}-{(Traits.Gigantamax ? 1 : 0)}{(Traits.Own is { } own ? "-" + own : "")}";
 
     /// <summary>
     /// Builds a look from raw entity fields the way PKHeX reads them: gender 1 is female;
@@ -137,11 +140,6 @@ public static class SpriteCatalog
     /// <summary>PKHeX resource name → the asset file name ("_6_2s" → "6-2s").</summary>
     private static string FileStem(string resource) => resource[1..].Replace('_', '-');
 
-    /// <summary>
-    /// Every bundled asset to try for a look, best first. Paths are the app's logical asset
-    /// names: "sprites/b_*.png" (pixel, normal + shiny) and "artwork/a_*.png" (PKHeX artwork,
-    /// no shiny variants). The first one that exists wins.
-    /// </summary>
     /// <summary>Luminescent Platinum forms with bundled icons, and whether they have female art.</summary>
     private static readonly Dictionary<(int Species, int Form), bool> LumiForms = new()
     {
@@ -154,9 +152,16 @@ public static class SpriteCatalog
         [(150, 3)] = false,  // Mewtwo Armor MK2
     };
 
+    /// <summary>
+    /// Every bundled asset to try for a look, best first. Paths are the app's logical asset
+    /// names: "sprites/b_*.png" (pixel, normal + shiny) and "artwork/a_*.png" (PKHeX artwork,
+    /// no shiny variants). The first one that exists wins.
+    /// </summary>
     public static IReadOnlyList<SpriteCandidate> BundledCandidates(SpriteLook look)
     {
         var (species, form, shiny, t) = (look.Species, look.Form, look.Shiny, look.Traits);
+        if (ShowdownCatalog.HackFront(look) is { } own)
+            return [new SpriteCandidate(own.Path, look.Shiny && !own.Shiny ? SpriteFidelity.ShinyMissing : SpriteFidelity.Exact)];
         if (species == 0) return [new SpriteCandidate(ShowdownCatalog.UnknownPath, SpriteFidelity.Unknown)];
         form = TotemBaseForm(species, form) ?? form;
         var list = new List<SpriteCandidate>(16);
@@ -230,11 +235,6 @@ public static class SpriteCatalog
     /// <summary>One generated row: the PokeAPI file stem and which variants exist ("-" stem = none).</summary>
     public sealed record RemoteEntry(string? HomeStem, Variants Home, string? ShowdownStem, Variants Showdown);
 
-    /// <summary>A remote file for a look, relative to PokeAPI/sprites "sprites/pokemon/other/&lt;kind&gt;/".</summary>
-    /// <param name="Path">e.g. "shiny/female/10035.png".</param>
-    /// <param name="CacheName">The on-device cache file name, e.g. "10035-f-s.png" (base forms keep the old "6-s.png").</param>
-    public sealed record RemoteSprite(string Path, string CacheName, SpriteFidelity Fidelity);
-
     /// <summary>Table key of a look (see tools/SpriteForms/build.py).</summary>
     public static string TableKey(SpriteLook look)
     {
@@ -243,55 +243,6 @@ public static class SpriteCatalog
         if (species == Pikachu && t.Cosplay && form is >= 1 and <= 6) return $"{species}-{form}c";
         if (species == Alcremie) return $"{species}-{form}-{Math.Clamp(t.FormArgument, 0, 6)}";
         return $"{species}-{form}";
-    }
-
-    /// <summary>HOME render for the exact look, or null when HOME has no art for this form.</summary>
-    public static RemoteSprite? Home(SpriteLook look) =>
-        Remote(look, e => (e.HomeStem, e.Home), "png");
-
-    /// <summary>Showdown animation for the exact look, or null when none exists for this form.</summary>
-    public static RemoteSprite? Showdown(SpriteLook look) =>
-        Remote(look, e => (e.ShowdownStem, e.Showdown), "gif");
-
-    private static RemoteSprite? Remote(SpriteLook look, Func<RemoteEntry, (string? Stem, Variants Flags)> pick, string ext)
-    {
-        if (!Table.Value.TryGetValue(TableKey(look), out var entry)) return null;
-        var (stem, flags) = pick(entry);
-        if (stem is null || !flags.HasFlag(Variants.Normal)) return null;
-
-        // Shiny outranks gender: a shiny is the more visible trait. Missing variants degrade
-        // to the exact form without them - never to another form.
-        var female = look.Traits.Female;
-        var (s, f, fidelity) = (look.Shiny, female) switch
-        {
-            (true, true) when flags.HasFlag(Variants.FemaleShiny) => (true, true, SpriteFidelity.Exact),
-            (true, _) when flags.HasFlag(Variants.Shiny) => (true, false, female && flags.HasFlag(Variants.Female) ? SpriteFidelity.GenderMissing : SpriteFidelity.Exact),
-            (true, true) when flags.HasFlag(Variants.Female) => (false, true, SpriteFidelity.ShinyMissing),
-            (true, _) => (false, false, SpriteFidelity.ShinyMissing),
-            (false, true) when flags.HasFlag(Variants.Female) => (false, true, SpriteFidelity.Exact),
-            _ => (false, false, SpriteFidelity.Exact),
-        };
-        var path = $"{(s ? "shiny/" : "")}{(f ? "female/" : "")}{stem}.{ext}";
-        var cache = $"{stem}{(f ? "-f" : "")}{(s ? "-s" : "")}.{ext}";
-        return new RemoteSprite(path, cache, fidelity);
-    }
-
-    /// <summary>
-    /// Every look the remote table knows, each variant (shiny, female) that exists at least
-    /// once - the full offline pack. Different looks may share a file; dedupe by cache name.
-    /// </summary>
-    public static IEnumerable<SpriteLook> AllRemoteLooks()
-    {
-        foreach (var (key, entry) in Table.Value)
-        {
-            if (ParseKey(key) is not { } look) continue;
-            var female = (entry.Home | entry.Showdown).HasFlag(Variants.Female);
-            foreach (var shiny in new[] { false, true })
-            {
-                yield return look with { Shiny = shiny };
-                if (female) yield return look with { Shiny = shiny, Traits = look.Traits with { Female = true } };
-            }
-        }
     }
 
     /// <summary>Inverse of <see cref="TableKey"/>.</summary>

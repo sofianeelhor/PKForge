@@ -3,14 +3,14 @@ using Xunit;
 
 namespace PKForge.Domain.Tests;
 
-/// <summary>Storage tools listed about twenty tools flat; they are now grouped by what they do, each once.</summary>
+/// <summary>Storage tools are grouped by what they do, each once.</summary>
 public sealed class StorageToolsMenuTests
 {
     [Fact]
     public void Everything_allowed_shows_every_tool_once_in_six_groups()
     {
         var groups = StorageToolsMenu.Build(new StorageToolsCapabilities(BoxTools: true, CreateMon: true, BatchEdit: true, Battle: true));
-        Assert.Equal(["Organise", "Add", "Edit many", "Battle", "Find", "Check & share"], groups.Select(g => g.Title));
+        Assert.Equal(["Organize", "Add", "Edit many", "Battle", "Find", "Check & share"], groups.Select(g => g.Title));
         var tools = groups.SelectMany(g => g.Rows).Select(r => r.Entry).ToList();
         Assert.Equal(tools.Count, tools.Distinct().Count());
         Assert.Equal(Enum.GetValues<StorageTool>().Length, tools.Count);

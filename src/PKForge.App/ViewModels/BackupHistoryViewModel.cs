@@ -25,10 +25,12 @@ public partial class BackupHistoryViewModel : ObservableObject
     private readonly BoxBrowserViewModel _boxBrowser;
     private readonly ISaveEngine _engine;
     private readonly IBankService _bank;
+    private readonly IGameDataService _data;
 
     public BackupHistoryViewModel(IBackupService backups, ISaveSessionService sessions, ISafeSaveWriter writer, BoxBrowserViewModel boxBrowser,
-        ISaveEngine engine, IBankService bank)
+        ISaveEngine engine, IBankService bank, IGameDataService data)
     {
+        _data = data;
         _engine = engine;
         _bank = bank;
         _backups = backups;
@@ -42,14 +44,18 @@ public partial class BackupHistoryViewModel : ObservableObject
     /// <summary>The restore points the current filter lets through, newest first.</summary>
     public ObservableCollection<RestorePointRow> Backups { get; } = [];
 
+    /// <summary>What going back to a point undoes: its own change and every one made since, newest first.</summary>
+    public IReadOnlyList<RestorePointRow> Since(RestorePointRow row)
+    {
+        var at = _all.FindIndex(r => r.Info.BackupId == row.Info.BackupId);
+        return at < 0 ? [row] : _all.GetRange(0, at + 1);
+    }
+
     /// <summary>All, Pinned, then each kind that has at least one point.</summary>
     public IReadOnlyList<RestorePointFilter> Filters { get; private set; } = [];
 
     /// <summary>Position of the active filter in <see cref="Filters"/>.</summary>
     public int FilterIndex { get; private set; }
-
-    /// <summary>Raised when <see cref="Filters"/> or the active one changed, for the strip of chips.</summary>
-    public event Action? FiltersChanged;
 
     /// <summary>Raised with what a restore or a pin just did, to be said as a notice.</summary>
     public event Action<string>? ActionReported;
@@ -59,6 +65,31 @@ public partial class BackupHistoryViewModel : ObservableObject
         Status = outcome;
         ActionReported?.Invoke(outcome);
     }
+
+    /// <summary>What the open save holds now.</summary>
+    public RestoreState? Now() => _sessions.CurrentSession is { } open ? RestoreState.Read(open) : null;
+
+    /// <summary>What the save held at a point; null when it can't be read.</summary>
+    public Task<RestoreState?> ThenAsync(BackupInfo point)
+    {
+        var name = _sessions.Current?.Document.DisplayName ?? point.DisplayName;
+        return Task.Run(async () =>
+        {
+            try
+            {
+                using var session = _engine.OpenSession(await _backups.ReadAsync(point.BackupId), name);
+                return RestoreState.Read(session);
+            }
+            catch (Exception error) when (error is not (OperationCanceledException or OutOfMemoryException)) // a damaged save can fail in any way
+            {
+                AppLog.Warn("restore", $"Restore point {point.BackupId} could not be read: {error.Message}");
+                return null;
+            }
+        });
+    }
+
+    /// <summary>The words for a point's change, and who it was about.</summary>
+    public RestoreTale TaleOf(BackupInfo point) => RestoreTales.Tell(point.ChangeDescription, _data.SpeciesNames);
 
     [ObservableProperty] private string _status = string.Empty;
     [ObservableProperty] private bool _isBusy;
@@ -79,7 +110,7 @@ public partial class BackupHistoryViewModel : ObservableObject
         foreach (var info in await _backups.ListAsync())
         {
             if (open is not null && !info.BelongsTo(open.Document.DocumentId, open.Snapshot)) continue;
-            var title = string.IsNullOrWhiteSpace(info.ChangeDescription) ? "Restore point" : info.ChangeDescription!;
+            var title = RestoreTales.Tell(info.ChangeDescription, _data.SpeciesNames).Text;
             var detail = $"{RestorePoints.When(info.CreatedUtc, now)} · {info.DisplayName ?? info.Format}";
             _all.Add(new RestorePointRow(info, title, detail, RestorePoints.KindOf(info.ChangeDescription)));
         }
@@ -113,7 +144,6 @@ public partial class BackupHistoryViewModel : ObservableObject
         foreach (var row in _all)
             if (filter.PinnedOnly ? row.Pinned : filter.Kind is null || row.Kind == filter.Kind)
                 Backups.Add(row);
-        FiltersChanged?.Invoke();
     }
 
     /// <summary>Shows only one kind of restore point (or all of them again).</summary>
@@ -136,8 +166,9 @@ public partial class BackupHistoryViewModel : ObservableObject
                 ? "Unpinned."
                 : "Pinned.");
         }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException)
         {
+            AppLog.Warn("restore", $"Restore point {row.Info.BackupId} could not be pinned: {error.Message}");
             Report($"Could not pin this restore point. {Domain.ErrorText.Plain(error)}");
         }
     }
@@ -154,7 +185,8 @@ public partial class BackupHistoryViewModel : ObservableObject
         try
         {
             var bytes = await _backups.ReadAsync(backup.BackupId);
-            var then = await Task.Run(() => _engine.Open(bytes).Slots);
+            // Read as the open save is: a Battle Revolution file has several trainers, each with their own boxes.
+            var then = await Task.Run(() => _engine.Open(bytes, session.Document.DisplayName).Slots);
             var bank = _bank.GetAll().Select(entry => entry.Info).ToList();
             return RestoreResurrection.Detect(then, session.Snapshot.Slots, bank);
         }
@@ -185,14 +217,26 @@ public partial class BackupHistoryViewModel : ObservableObject
         {
             IsBusy = true;
             Status = "Restoring…";
-            var bytes = await _backups.ReadAsync(backup.BackupId);
-            // A restore is the recovery path: a deliberate whole-file write, never slot-scoped.
-            var receipt = await _writer.WriteScopedAsync(session.Document.DocumentId, session.Snapshot, bytes,
-                WriteScope.Everything,
-                "Safety copy: the state right before this restore");
-            if (receipt.Changed)
-                _sessions.MarkWritten(session.Document.DocumentId, bytes);
-            await _sessions.OpenAsync(session.Document);
+            // An edit still being written changes what the file holds: the restore undoes it too, it doesn't race it.
+            await _boxBrowser.SettledAsync();
+            if (_sessions.Current is not { } open || open.Document.DocumentId != session.Document.DocumentId)
+            {
+                Report("Not restored: the save was closed.");
+                return;
+            }
+            // Read, checked and written off the UI thread.
+            var receipt = await Task.Run(async () =>
+            {
+                var bytes = await _backups.ReadAsync(backup.BackupId);
+                // A restore is the recovery path: a deliberate whole-file write, never slot-scoped.
+                var written = await _writer.WriteScopedAsync(open.Document.DocumentId, open.Snapshot, bytes,
+                    WriteScope.Everything,
+                    RestorePoints.GoingBackTo(backup));
+                if (written.Changed)
+                    _sessions.MarkWritten(open.Document.DocumentId, bytes);
+                await _sessions.OpenAsync(open.Document);
+                return written;
+            });
             _boxBrowser.RefreshFromCurrentSession();
             await ReloadAsync(keepStatus: true);
             Report(receipt.Changed
@@ -201,6 +245,7 @@ public partial class BackupHistoryViewModel : ObservableObject
         }
         catch (Exception error)
         {
+            AppLog.Error("restore", $"Going back to {backup.BackupId} failed", error);
             Report($"Not restored. {Domain.ErrorText.Plain(error)}");
         }
         finally

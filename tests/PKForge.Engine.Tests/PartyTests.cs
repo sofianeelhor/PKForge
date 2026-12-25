@@ -43,6 +43,32 @@ public sealed class PartyTests
     }
 
     [Fact]
+    public void AFullPartyTradesPlacesWithABox()
+    {
+        using var session = new SaveEngineSession(File.ReadAllBytes(CorpusPath("SM Project 802.main")));
+        var exported = session.ExportSlot(-1, 0);
+        while (session.ReadEntity(-1, 5).IsEmpty)
+            Assert.True(session.ImportSlot(-1, 0, exported.Data));
+        string[] names = ["ONE", "TWO", "THREE", "FOUR", "FIVE", "SIX"];
+        for (var i = 0; i < 6; i++)
+            session.ApplyEdit(-1, i, new EntityEdit(Nickname: names[i]));
+        string[] Order() => [.. Enumerable.Range(0, 6).Select(i => session.ReadEntity(-1, i).Nickname)];
+        var box = session.Snapshot.Slots.First(s => s.Box >= 0 && s.Species is not null);
+        session.ApplyEdit(box.Box, box.Slot, new EntityEdit(Nickname: "BOXED"));
+
+        session.MoveSlot(box.Box, box.Slot, -1, 2);
+        Assert.Equal(["ONE", "TWO", "BOXED", "FOUR", "FIVE", "SIX"], Order());
+        Assert.Equal("THREE", session.ReadEntity(box.Box, box.Slot).Nickname);
+
+        session.MoveSlot(-1, 2, box.Box, box.Slot);
+        Assert.Equal(names, Order());
+        Assert.Equal("BOXED", session.ReadEntity(box.Box, box.Slot).Nickname);
+
+        using var again = new SaveEngineSession(session.Serialize().ToArray());
+        Assert.Equal(names, Enumerable.Range(0, 6).Select(i => again.ReadEntity(-1, i).Nickname));
+    }
+
+    [Fact]
     public void PartyRoundTripsThroughEveryOperation()
     {
         var engine = new SaveEngine();
@@ -60,8 +86,8 @@ public sealed class PartyTests
         session.ApplyEdit(-1, 0, new EntityEdit(Nickname: "PARTYMON"));
         Assert.Equal("PARTYMON", session.ReadEntity(-1, 0).Nickname);
 
-        // The met and potential editors must work on party slots too (they used to hit
-        // the box accessors directly and corrupt or throw).
+        // The met and potential editors must work on party slots too (the box accessors
+        // corrupt or throw on them).
         session.ApplyMetEdit(-1, 0, new MetEdit(MetLevel: 7));
         Assert.Equal(7, session.GetMetInfo(-1, 0).MetLevel);
         var potential = session.GetPotential(-1, 0);

@@ -6,7 +6,7 @@ using PKForge.Engine;
 namespace PKForge.App.Views;
 
 /// <summary>
-/// Lot B surfaces of the box browser, kept out of the main page file: the previewed
+/// The box page's legality tools, kept out of the main page file: the previewed
 /// Showdown team import, the multi-select bulk actions and the legality fix report. Every
 /// write goes through the view model's RunMutationAsync: Hardcore-guarded,
 /// validated, backed up (restore point) and written once.
@@ -15,11 +15,12 @@ public sealed partial class BoxBrowserPage
 {
     // ── Bulk actions (multi-select) ──
 
-    private const string BulkLegalize = "Legalize selection";
+    private const string BulkLegalize = "Legalize the marked";
     private const string BulkShiny = "Make shiny";
     private const string BulkUnshiny = "Remove shiny";
     private const string BulkHandler = "Set me as handler";
-    private const string BulkHeal = "Heal selection";
+    private const string BulkHeal = "Heal the marked";
+    private const string BulkMarks = "Set markings";
     private const string BulkClones = "Delete clones";
 
     /// <summary>The bulk entries for the organizer menu, without the ones Hardcore refuses.</summary>
@@ -36,6 +37,7 @@ public sealed partial class BoxBrowserPage
             stock || ownBatch ? Allowed(SaveAction.BatchEdit, new(BulkUnshiny, IconPath: "shiny")) : null,
             stock && session!.Generation >= 6 ? Allowed(SaveAction.BatchEdit, new(BulkHandler, IconPath: "trainer")) : null,
             session is SaveEngineSession || ownBatch ? Allowed(SaveAction.BatchEdit, new(BulkHeal, IconPath: "heal", Detail: "HP, status and PP.")) : null,
+            MarkingsOf(session).Count > 0 ? Allowed(SaveAction.BatchEdit, new(BulkMarks, IconPath: "palette")) : null,
             Allowed(SaveAction.Release, new(BulkClones, IconPath: "release", Detail: "Keeps one of each.")));
     }
 
@@ -75,12 +77,51 @@ public sealed partial class BoxBrowserPage
                 await RunBulkAsync(BulkHeal, "",
                     null, (s, slots, _) => BulkBoxActions.Heal(s, slots).ToOutcome("Healed"));
                 return true;
+            case BulkMarks:
+                await StampMarkingsAsync();
+                return true;
             case BulkClones:
                 await DeleteClonesAsync();
                 return true;
             default:
                 return false;
         }
+    }
+
+    /// <summary>The markings the first marked Pokémon can carry; none where the format has no markings.</summary>
+    private IReadOnlyList<CosmeticMarking> MarkingsOf(ISaveEngineSession? session)
+    {
+        if (session is null || _viewModel.MarkedSlots.Select(m => ((int Box, int Slot)?)m).FirstOrDefault() is not { } first) return [];
+        try { return session.GetCosmetics(first.Box, first.Slot).Markings; }
+        catch (Exception error) when (error is NotSupportedException or InvalidOperationException or ArgumentException) { return []; }
+    }
+
+    /// <summary>One marking, put on or taken off every marked Pokémon in one write; the others stay as they are.</summary>
+    private async Task StampMarkingsAsync()
+    {
+        if (Denied(SaveAction.BatchEdit)) return;
+        var markings = MarkingsOf(_sessionsFor());
+        var marked = _viewModel.MarkedSlots.ToList();
+        if (markings.Count == 0) return;
+        var choice = await PadMenu.ShowAsync(_hostGrid, BulkMarks, $"On {marked.Count} Pokémon.", [.. markings.Select(m => new PadOption(m.Name))]);
+        var index = markings.ToList().FindIndex(m => m.Name == choice);
+        if (index < 0 || await CosmeticsEditor.PickMarkingValueAsync(_hostGrid, markings[index]) is not { } value) return;
+        await _viewModel.RunMutationAsync(session =>
+            {
+                var changed = 0;
+                foreach (var (box, slot) in marked)
+                {
+                    var values = session.GetCosmetics(box, slot).Markings.Select(m => m.Value).ToArray();
+                    if (index >= values.Length || values[index] == value) continue;
+                    values[index] = value;
+                    session.ApplyCosmeticEdit(box, slot, new CosmeticEdit(Markings: values));
+                    changed++;
+                }
+                return new GenerationOutcome(changed > 0, changed > 0 ? $"{choice} set on {changed} Pokémon." : "They already have it that way.");
+            },
+            Math.Max(0, _viewModel.SelectedSlot), refreshSlot: false, changeDescription: $"{BulkMarks} ({marked.Count} marked)", action: SaveAction.BatchEdit);
+        _viewModel.RefreshAllSlots();
+        _canvas.InvalidateSurface();
     }
 
     private async Task RunBulkAsync(string verb, string explanation, string? overlayTitle,
@@ -98,7 +139,7 @@ public sealed partial class BoxBrowserPage
         {
             var ok = await _viewModel.RunMutationAsync(s => operation(s, marked, (done, total) => overlay?.Report(done, total)),
                 Math.Max(0, _viewModel.SelectedSlot), refreshSlot: false,
-                changeDescription: $"{verb} ({marked.Count} marked)", action: SaveAction.BatchEdit);
+                changeDescription: $"{verb.Replace(" the marked", "", StringComparison.Ordinal)} ({marked.Count} marked)", action: SaveAction.BatchEdit);
             _viewModel.RefreshAllSlots();
             _canvas.InvalidateSurface();
             if (!ok) await PadMenu.ShowAsync(_hostGrid, verb, _viewModel.Status, "OK");
@@ -119,16 +160,16 @@ public sealed partial class BoxBrowserPage
         if (session is null) return;
         var extras = BulkBoxActions.FindCloneExtras(session, _viewModel.MarkedSlots.ToList());
         var locked = docId is null ? [] : extras
-            .Where(e => !Protection.CanRelease(docId, e.Box, e.Slot, session.GetRngInfo(e.Box, e.Slot).Pid)).ToList();
+            .Where(e => !Protection.CanRelease(docId, e.Box, e.Slot, session.GetRngInfo(e.Box, e.Slot).Pid, _viewModel.OneList)).ToList();
         var targets = extras.Except(locked).ToList();
         if (targets.Count == 0)
         {
             _viewModel.Status = extras.Count == 0 ? "No clones among the marked Pokémon." : "Every extra clone is locked against release.";
             return;
         }
-        var lockedNote = locked.Count > 0 ? $" {locked.Count} locked clone(s) stay." : "";
+        var lockedNote = locked.Count switch { 0 => "", 1 => " 1 locked clone stays.", _ => $" {locked.Count} locked clones stay." };
         var confirmed = await PadMenu.ConfirmAsync(_hostGrid, "Delete clones?",
-            $"{targets.Count} duplicate(s) released, one of each kept.{lockedNote} Restore points can undo it.",
+            $"{Words.Count(targets.Count, "duplicate")} released, one of each kept.{lockedNote} Restore points can undo it.",
             "Delete clones");
         if (!confirmed) return;
         await _viewModel.BulkReleaseAsync(targets);
@@ -154,27 +195,18 @@ public sealed partial class BoxBrowserPage
         var legalizer = IPlatformApplication.Current?.Services.GetService<ILegalizerService>();
         if (session is null || legalizer is null) return;
         var text = prepared ?? await TextPopup.ShowAsync(_hostGrid, title,
-            "Leave a blank line between sets.");
+            "Leave a blank line between sets.", confirm: "Use these sets", example: TextPopup.ShowdownExample);
         if (string.IsNullOrWhiteSpace(text)) return;
 
         var hax = HaXMode.IsOn;
-        IReadOnlyList<ShowdownSetPreview> previews;
-        var overlay = LoadingOverlay.Show(_hostGrid, "Reading the sets…");
-        try
+        if (await ReadSetsAsync(title, session, legalizer, text, hax) is not { } previews) return;
+        if (TouchMode.On)
         {
-            previews = await Task.Run(() => ShowdownTeamService.Preview(session, legalizer, text, hax,
-                (done, total) => overlay.Report(done, total), overlay.Cancellation.Token));
-        }
-        catch (OperationCanceledException) { return; }
-        catch (Exception error) when (error is ArgumentException or InvalidOperationException)
-        {
-            _viewModel.Status = Domain.ErrorText.Plain(error);
-            return;
-        }
-        finally { overlay.Close(); }
-        if (previews.Count == 0)
-        {
-            await PadMenu.ShowAsync(_hostGrid, title, "No Showdown set was found in that text.", "OK");
+            // By touch the sets, their places and the box they land in are one page: what it shows is what is asked.
+            var choice = await ImportWindow.ShowAsync(_hostGrid, session, title.StartsWith("Import ", StringComparison.Ordinal) ? title["Import ".Length..] : title, previews, _viewModel.BoxIndex, _viewModel.BoxCount, box => WallOf(session, box),
+                prepared is not null ? null : async () => await TextPopup.ShowAsync(_hostGrid, title, "Leave a blank line between sets.", confirm: "Use these sets", example: TextPopup.ShowdownExample) is { } other && !string.IsNullOrWhiteSpace(other)
+                    ? await ReadSetsAsync(title, session, legalizer, other, hax) : null);
+            if (choice is not null) await PlaceSetsAsync(legalizer, choice.Sets, choice.Targets, hax);
             return;
         }
 
@@ -183,12 +215,12 @@ public sealed partial class BoxBrowserPage
         while (true)
         {
             var count = chosen.Count(c => c);
-            var importLabel = $"Import {count} set(s)…";
+            var importLabel = $"Import {Words.Count(count, "set")}…";
             var options = new List<PadOption>();
             if (count > 0) options.Add(new PadOption(importLabel, Glyph: "●", Accent: UiTokens.Green));
             for (var i = 0; i < previews.Count; i++)
                 options.Add(SetRow(previews[i], chosen[i]));
-            var choice = await PadMenu.ShowAsync(_hostGrid, $"{title} · {previews.Count} set(s)",
+            var choice = await PadMenu.ShowAsync(_hostGrid, $"{title} · {Words.Count(previews.Count, "set")}",
                 Note("A leaves a set out."), options.ToArray());
             if (choice is null) return;
             if (choice == importLabel) break;
@@ -196,7 +228,7 @@ public sealed partial class BoxBrowserPage
             if ((uint)index >= (uint)previews.Count) continue;
             if (stock && !previews[index].Generated)
             {
-                await PadMenu.ShowAsync(_hostGrid, previews[index].Title, $"{previews[index].Verdict}. This set cannot be imported.", "OK");
+                await PadMenu.ShowAsync(_hostGrid, previews[index].Title, $"{previews[index].Verdict}. This set can't be imported.", "OK");
                 continue;
             }
             chosen[index] = !chosen[index];
@@ -212,16 +244,43 @@ public sealed partial class BoxBrowserPage
         }
         var fits = Math.Min(picked.Count, targets.Count);
         var confirmed = await PadMenu.ConfirmAsync(_hostGrid, "Import sets?",
-            $"{fits} Pokémon go into empty slots" + (picked.Count > targets.Count ? $"; {picked.Count - targets.Count} do not fit and are skipped" : "") +
+            $"{fits} Pokémon go into empty slots" + (picked.Count > targets.Count ? $"; {picked.Count - targets.Count} don't fit and are skipped" : "") +
             ".", "Import");
         if (!confirmed) return;
+        await PlaceSetsAsync(legalizer, picked, targets, hax);
+    }
 
-        var place = LoadingOverlay.Show(_hostGrid, "Placing the sets…", "One backed-up write.");
+    /// <summary>The sets in a text, each tried in this game; null when there are none, or the player left.</summary>
+    private async Task<IReadOnlyList<ShowdownSetPreview>?> ReadSetsAsync(string title, ISaveEngineSession session, ILegalizerService legalizer, string text, bool hax)
+    {
+        IReadOnlyList<ShowdownSetPreview> previews;
+        var overlay = LoadingOverlay.Show(_hostGrid, "Reading the sets…");
+        try
+        {
+            previews = await Task.Run(() => ShowdownTeamService.Preview(session, legalizer, text, hax,
+                (done, total) => overlay.Report(done, total), overlay.Cancellation.Token));
+        }
+        catch (OperationCanceledException) { return null; }
+        catch (Exception error) when (error is ArgumentException or InvalidOperationException)
+        {
+            _viewModel.Status = Domain.ErrorText.Plain(error);
+            return null;
+        }
+        finally { overlay.Close(); }
+        if (previews.Count > 0) return previews;
+        await PadMenu.ShowAsync(_hostGrid, title, "No Showdown set was found in that text.", "OK");
+        return null;
+    }
+
+    private async Task PlaceSetsAsync(ILegalizerService legalizer, IReadOnlyList<ShowdownSetPreview> picked, IReadOnlyList<SlotRef> targets, bool hax)
+    {
+        var fits = Math.Min(picked.Count, targets.Count);
+        var place = LoadingOverlay.Show(_hostGrid, "Placing the sets…");
         try
         {
             await _viewModel.RunMutationAsync(s => ShowdownTeamService.Place(s, legalizer, picked, targets, hax),
                 Math.Max(0, _viewModel.SelectedSlot), refreshSlot: false,
-                changeDescription: $"Import {fits} Showdown set(s)", action: SaveAction.CreateMon);
+                changeDescription: $"Import {Words.Count(fits, "Showdown set")}", action: SaveAction.CreateMon);
             _viewModel.RefreshAllSlots(includeEmptyPartySlots: targets.Any(t => t.Box == -1));
             _canvas.InvalidateSurface();
         }
@@ -232,7 +291,7 @@ public sealed partial class BoxBrowserPage
     {
         var accent = !set.Generated ? set.Candidate.IsEmpty && set.Verdict.StartsWith("Checked", StringComparison.Ordinal) ? UiTokens.Blueprint : UiTokens.Bad
             : set.Legal ? UiTokens.Green : UiTokens.Warn;
-        var problems = set.ParseProblems.Count > 0 ? $" · {set.ParseProblems.Count} unread line(s): {set.ParseProblems[0]}" : "";
+        var problems = set.ParseProblems.Count > 0 ? $" · {Words.Count(set.ParseProblems.Count, "unread line")}: {set.ParseProblems[0]}" : "";
         return new PadOption($"{set.Index + 1}. {set.Title}", Glyph: included ? "●" : "○", Accent: accent,
             Detail: (included ? "" : "Left out · ") + set.Verdict + problems);
     }
@@ -253,7 +312,7 @@ public sealed partial class BoxBrowserPage
 
         var here = ShowdownTeamService.EmptySlots(session, box, onlyThisBox: true);
         var onward = ShowdownTeamService.EmptySlots(session, box, onlyThisBox: false);
-        var choice = await PadMenu.ShowAsync(_hostGrid, "Import where?", $"{needed} set(s) to place into empty slots.",
+        var choice = await PadMenu.ShowAsync(_hostGrid, "Import where?", $"{Words.Count(needed, "set")} to place into empty slots.",
             new PadOption($"{ImportThisBox} · {here.Count} empty", IconPath: "box", Detail: $"Box {box + 1:00} only"),
             new PadOption($"{ImportOnward} · {onward.Count} empty", IconPath: "all", Detail: $"From box {box + 1:00} onward"),
             new PadOption(ImportPickBox, IconPath: "move"));

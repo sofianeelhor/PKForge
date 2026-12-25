@@ -14,10 +14,6 @@ internal static class LumiData
     public static bool IsLumi(PKM pk) => pk.Context == EntityContext.Gen8bLumi;
 
     /// <summary>
-    /// Lumi's form names for the species it extends, in form index order; null for every
-    /// other species, which keeps PKHeX's names.
-    /// </summary>
-    /// <summary>
     /// The form list a Lumi species shows: Lumi's names where known, else PKHeX's, padded
     /// with "Form N" up to the forms Lumi's personal table declares (Pikachu has 18 there),
     /// so no Lumi form is ever blank or out of reach.
@@ -27,9 +23,15 @@ internal static class LumiData
         var names = FormNames(species, types, forms) ?? known;
         var count = species <= PersonalTable.BDSPLUMI.MaxSpeciesID ? PersonalTable.BDSPLUMI[species].FormCount : names.Count;
         if (names.Count >= count) return names;
-        return [.. names, .. Enumerable.Range(names.Count, count - names.Count).Select(form => $"Form {form}")];
+        return [.. names, .. Enumerable.Range(names.Count, count - names.Count)
+            // The slots past the usual ones are the Megas and Primals of the older games, where that game has one there.
+            .Select(form => PokemonForms.Name(species, form) is { Length: > 0 } name ? name : $"Form {form}")];
     }
 
+    /// <summary>
+    /// Lumi's form names for the species it extends, in form index order; null for every
+    /// other species, which keeps PKHeX's names.
+    /// </summary>
     public static string[]? FormNames(ushort species, IReadOnlyList<string> types, IReadOnlyList<string> forms)
     {
         string Normal() => types[0];

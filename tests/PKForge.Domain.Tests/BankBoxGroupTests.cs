@@ -118,7 +118,7 @@ public sealed class BankBoxGroupTests : IDisposable
     [Fact]
     public void AnOldIndexWithoutGroupsLoadsAndKeepsEverything()
     {
-        // The 3.1 index shape, written by the old service: no groups field at all.
+        // The index of version 3.1: no groups field at all.
         var old = new FileBankService(_root);
         var entry = old.Add([7], Info(25));
         old.Move(entry.Id, 2, 5);

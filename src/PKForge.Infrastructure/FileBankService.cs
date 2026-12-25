@@ -1,3 +1,5 @@
+using System.Runtime.ExceptionServices;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using PKForge.Domain;
@@ -25,12 +27,18 @@ public sealed class FileBankService : IBankService
     // Set when an index exists on disk but neither it nor its backup could be read: the bank
     // then stays read-only rather than overwrite the real index with an empty fallback.
     private readonly bool _indexUnreadable;
+    // Set until the folder sync has looked for what the backup index misses; kept in the index, so a restart does not forget it.
+    private bool _fromBackup;
+    // Set while index.json is the file that could not be read and its .bak the last good one.
+    private bool _keepBackup;
+    // Content hashes by entry, filled when asked for: an entry's bytes only change through Replace.
+    private readonly Dictionary<Guid, string> _hashes = [];
 
     public FileBankService(string rootDirectory)
     {
         _root = rootDirectory;
         Directory.CreateDirectory(_root);
-        (_entries, _boxCount, _migrationVersion, _locked, _groups, _indexUnreadable) = LoadIndex();
+        (_entries, _boxCount, _migrationVersion, _locked, _groups, _indexUnreadable) = LoadIndex(out _fromBackup, out _keepBackup);
     }
 
     /// <inheritdoc/>
@@ -51,6 +59,38 @@ public sealed class FileBankService : IBankService
         get { lock (_gate) return _boxCount; }
     }
 
+    public bool IndexUnreadable => _indexUnreadable;
+
+    public bool LoadedFromBackup
+    {
+        get { lock (_gate) return _fromBackup; }
+    }
+
+    public void SettleBackup()
+    {
+        lock (_gate)
+        {
+            if (!_fromBackup) return;
+            _fromBackup = false;
+            try { SaveIndex(); }
+            catch
+            {
+                _fromBackup = true;
+                throw;
+            }
+        }
+    }
+
+    /// <summary>How many Pokémon files lie in the Bank's folder without an entry listing them.</summary>
+    public int CountUnlistedFiles()
+    {
+        lock (_gate)
+        {
+            var listed = _entries.Select(e => Path.GetFileName(DataPath(e.Id))).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            return Directory.EnumerateFiles(_root, "*.bin").Count(path => !listed.Contains(Path.GetFileName(path)));
+        }
+    }
+
     public BankEntry Add(byte[] data, BankEntryInfo info)
     {
         lock (_gate)
@@ -60,9 +100,12 @@ public sealed class FileBankService : IBankService
             {
                 var (box, slot) = FirstEmpty();
                 var entry = new BankEntry(Guid.NewGuid(), box, slot, info, DateTimeOffset.UtcNow);
-                File.WriteAllBytes(DataPath(entry.Id), data);
-                _entries.Add(entry);
-                try { SaveIndex(); }
+                try
+                {
+                    WriteNew(entry.Id, data);
+                    _entries.Add(entry);
+                    SaveIndex();
+                }
                 catch
                 {
                     try { File.Delete(DataPath(entry.Id)); }
@@ -90,7 +133,7 @@ public sealed class FileBankService : IBankService
                 if (_locked.Contains(deposit.Box))
                     throw new InvalidOperationException(BankBoxLocks.Refusal(deposit.Box));
                 if (!occupied.Add((deposit.Box, deposit.Slot)))
-                    throw new InvalidOperationException("A deposit's slot is already taken.");
+                    throw new InvalidOperationException("That slot is taken.");
             }
 
             var written = new List<Guid>(deposits.Count);
@@ -114,11 +157,11 @@ public sealed class FileBankService : IBankService
                         }
                         var entry = new BankEntry(Guid.NewGuid(), at.Box, at.Slot, deposit.Info, DateTimeOffset.UtcNow);
                         written.Add(entry.Id);
-                        File.WriteAllBytes(DataPath(entry.Id), deposit.Data);
                         _entries.Add(entry);
                         _boxCount = Math.Max(_boxCount, at.Box + 1);
                         added.Add(entry);
                     }
+                    WriteNew(added, deposits);
                     SaveIndex();
                     return added;
                 });
@@ -140,8 +183,20 @@ public sealed class FileBankService : IBankService
         lock (_gate)
         {
             if (_entries.All(e => e.Id != id))
-                throw new InvalidOperationException("Unknown bank entry.");
+                throw new InvalidOperationException("This Pokémon isn't in the Bank anymore.");
             return File.ReadAllBytes(DataPath(id));
+        }
+    }
+
+    public string DataHash(Guid id)
+    {
+        lock (_gate)
+        {
+            if (_hashes.TryGetValue(id, out var known)) return known;
+            var data = GetData(id);
+            // What a power cut can leave of a file, never a Pokémon.
+            if (data.Length == 0) throw new IOException("This Bank file is empty.");
+            return _hashes[id] = MirrorPlan.Hash(data);
         }
     }
 
@@ -150,7 +205,7 @@ public sealed class FileBankService : IBankService
         lock (_gate)
         {
             var index = _entries.FindIndex(e => e.Id == id);
-            if (index < 0) throw new InvalidOperationException("Unknown bank entry.");
+            if (index < 0) throw new InvalidOperationException("This Pokémon isn't in the Bank anymore.");
             EnsureWritable();
             var occupant = _entries.FindIndex(e => e.Box == box && e.Slot == slot);
             var moving = _entries[index];
@@ -177,11 +232,12 @@ public sealed class FileBankService : IBankService
         lock (_gate)
         {
             var index = _entries.FindIndex(e => e.Id == id);
-            if (index < 0) throw new InvalidOperationException("Unknown bank entry.");
+            if (index < 0) throw new InvalidOperationException("This Pokémon isn't in the Bank anymore.");
             EnsureWritable();
             // The new bytes replace the old ones whole (a crash leaves one or the other), and go
             // back if the index cannot follow, so bytes and facts never disagree.
             var previous = File.ReadAllBytes(DataPath(id));
+            _hashes.Remove(id);
             AtomicFile.Write(DataPath(id), data);
             try
             {
@@ -216,6 +272,7 @@ public sealed class FileBankService : IBankService
                 SaveIndex();
                 return 0;
             });
+            _hashes.Remove(id);
             // Bytes go only once the index no longer lists them.
             try { File.Delete(DataPath(id)); }
             catch { /* index is authoritative; orphan bytes are harmless */ }
@@ -242,6 +299,7 @@ public sealed class FileBankService : IBankService
             });
             foreach (var id in releasing)
             {
+                _hashes.Remove(id);
                 try { File.Delete(DataPath(id)); }
                 catch { /* index is authoritative; orphan bytes are harmless */ }
             }
@@ -456,14 +514,42 @@ public sealed class FileBankService : IBankService
         return (_boxCount - 1, 0);
     }
 
+    /// <summary>Writes a new entry's bytes down to the storage device: the save that held the Pokémon lets
+    /// it go right after. No index lists the file yet, so it needs no temporary.</summary>
+    private void WriteNew(Guid id, byte[] data)
+    {
+        ArgumentNullException.ThrowIfNull(data);
+        using var stream = new FileStream(DataPath(id), FileMode.CreateNew, FileAccess.Write, FileShare.None);
+        stream.Write(data);
+        stream.Flush(flushToDisk: true);
+    }
+
+    /// <summary>The same for a batch, several files at once: the wait is the storage device's.</summary>
+    private void WriteNew(IReadOnlyList<BankEntry> entries, IReadOnlyList<BankDeposit> deposits)
+    {
+        if (entries.Count < 8)
+        {
+            for (var i = 0; i < entries.Count; i++) WriteNew(entries[i].Id, deposits[i].Data);
+            return;
+        }
+        try { Parallel.For(0, entries.Count, new ParallelOptions { MaxDegreeOfParallelism = 6 }, i => WriteNew(entries[i].Id, deposits[i].Data)); }
+        catch (AggregateException failed)
+        {
+            // The callers know a full disk by its own error.
+            ExceptionDispatchInfo.Throw(failed.InnerExceptions[0]);
+        }
+    }
+
     private string DataPath(Guid id) => Path.Combine(_root, id.ToString("N") + ".bin");
     private string IndexPath => Path.Combine(_root, "index.json");
 
     // MigrationVersion, LockedBoxes and BoxGroups are absent from older indexes and read as
     // 0 / null (no locks, no groups); older app versions ignore all three, so none needs a migration.
+    // FromBackup is there only while LoadedFromBackup is true.
     private sealed record IndexFile(int BoxCount, List<BankEntry> Entries, int MigrationVersion = 0,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] List<int>? LockedBoxes = null,
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] List<IndexGroup>? BoxGroups = null);
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] List<IndexGroup>? BoxGroups = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool FromBackup = false);
 
     /// <summary>A group as the index stores it: its name and its boxes (0-based, like entries).</summary>
     private sealed record IndexGroup(string Name, List<int> Boxes);
@@ -490,7 +576,7 @@ public sealed class FileBankService : IBankService
     private void EnsureWritable()
     {
         if (_indexUnreadable)
-            throw new InvalidOperationException("The bank index could not be read, so the bank is read-only to protect it. Check the bank folder's index.json.");
+            throw new InvalidOperationException("The Bank's list couldn't be read, so the Bank is read-only to protect it. Share the logs from Settings.");
     }
 
     private void SaveIndex()
@@ -498,31 +584,35 @@ public sealed class FileBankService : IBankService
         EnsureWritable();
         var json = JsonSerializer.Serialize(new IndexFile(_boxCount, _entries, _migrationVersion,
             _locked.Count == 0 ? null : [.. _locked.Order()],
-            _groups.Count == 0 ? null : [.. _groups.Select(g => new IndexGroup(g.Name, [.. g.Boxes]))]));
+            _groups.Count == 0 ? null : [.. _groups.Select(g => new IndexGroup(g.Name, [.. g.Boxes]))], _fromBackup));
+        // An index that could not be read is set aside instead of replacing the last good backup.
         if (File.Exists(IndexPath))
-            File.Copy(IndexPath, IndexPath + ".bak", overwrite: true);
+            File.Copy(IndexPath, IndexPath + (_keepBackup ? ".damaged" : ".bak"), overwrite: true);
         AtomicFile.WriteText(IndexPath, json, IndexPath + ".tmp");
+        _keepBackup = false;
         // Every caller holds the lock here: the listeners hear of it from the pool, once it is released.
         if (Changed is { } changed) ThreadPool.QueueUserWorkItem(_ => changed());
     }
 
-    private (List<BankEntry>, int, int, HashSet<int>, IReadOnlyList<BankBoxGroup>, bool Unreadable) LoadIndex()
+    private (List<BankEntry>, int, int, HashSet<int>, IReadOnlyList<BankBoxGroup>, bool Unreadable) LoadIndex(out bool fromBackup, out bool keepBackup)
     {
         var anyIndex = false;
+        fromBackup = keepBackup = false;
         foreach (var candidate in new[] { IndexPath, IndexPath + ".bak" })
         {
             try
             {
                 if (!File.Exists(candidate)) continue;
                 anyIndex = true;
-                var loaded = JsonSerializer.Deserialize<IndexFile>(File.ReadAllText(candidate));
-                // Every index this service writes has an entry list: a file without one (another
-                // JSON written over it) is not an empty bank but an unreadable index.
-                if (loaded is { Entries: not null } && loaded.Entries.All(e => e is { Info: not null }))
+                if (Parse(File.ReadAllText(candidate)) is { } loaded)
+                {
+                    keepBackup = candidate != IndexPath;
+                    fromBackup = keepBackup || loaded.FromBackup;
                     return (loaded.Entries, Math.Max(1, loaded.BoxCount), loaded.MigrationVersion,
                         [.. (loaded.LockedBoxes ?? []).Where(box => box >= 0)],
                         BankBoxGroups.Normalize((loaded.BoxGroups ?? []).Where(g => g is not null)
                             .Select(g => new BankBoxGroup(g.Name ?? "", g.Boxes ?? []))), false);
+                }
             }
             catch
             {
@@ -532,5 +622,33 @@ public sealed class FileBankService : IBankService
         // A fresh bank opens with three inviting boxes; an index that exists but cannot be
         // read is never replaced by that empty fallback.
         return ([], 3, 0, [], [], anyIndex);
+    }
+
+    /// <summary>An index file's content, or null when it is not one. Every index this service writes has
+    /// an entry list: a file without one (another JSON written over it) is not an empty bank.</summary>
+    private static IndexFile? Parse(string json) =>
+        JsonSerializer.Deserialize<IndexFile>(json) is { Entries: not null } index && index.Entries.All(e => e is { Info: not null }) ? index : null;
+
+    /// <summary>The index a Bank folder opens with, as it is on disk, and how many entries it lists: the backup
+    /// when index.json can't be read, and index.json as it is when neither can. Null without any.</summary>
+    internal static (byte[] Bytes, int Entries)? ReadIndex(string rootDirectory)
+    {
+        byte[]? unread = null;
+        foreach (var name in new[] { "index.json", "index.json.bak" })
+        {
+            try
+            {
+                var path = Path.Combine(rootDirectory, name);
+                if (!File.Exists(path)) continue;
+                var bytes = File.ReadAllBytes(path);
+                unread ??= bytes;
+                if (Parse(Encoding.UTF8.GetString(bytes).TrimStart('\uFEFF')) is { } index) return (bytes, index.Entries.Count);
+            }
+            catch (Exception error) when (error is JsonException or IOException or UnauthorizedAccessException or NotSupportedException)
+            {
+                // The backup is tried next.
+            }
+        }
+        return unread is null ? null : (unread, 0);
     }
 }

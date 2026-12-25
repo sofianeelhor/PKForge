@@ -71,10 +71,17 @@ public sealed class MonSummaryScreen : IPadPagingHandler
         _view = new MonSummaryView(sprites);
         _view.SetPage(page);
 
-        var previous = Kit.MiniCapsule("‹ L", UiTokens.Ink0);
-        previous.Clicked += (_, _) => Step(-1);
-        var next = Kit.MiniCapsule("R ›", UiTokens.Ink0);
-        next.Clicked += (_, _) => Step(1);
+        var touch = TouchMode.On;
+        var previous = Kit.MiniCapsule(touch ? "‹" : "‹ L", UiTokens.Ink0);
+        previous.Clicked += (_, _) => TouchGuard.Run("MonSummaryScreen.Step", () => Step(-1));
+        var next = Kit.MiniCapsule(touch ? "›" : "R ›", UiTokens.Ink0);
+        next.Clicked += (_, _) => TouchGuard.Run("MonSummaryScreen.Step", () => Step(1));
+        if (touch)
+        {
+            foreach (var arrow in new[] { previous, next }) (arrow.WidthRequest, arrow.HeightRequest) = (64, 44);
+            // Alone, there is nobody to go to.
+            previous.IsVisible = next.IsVisible = Enumerable.Range(0, deck.Count).Count(deck.Occupied) > 1;
+        }
         // The app's own header strip (Kit.HeaderBar), centred title.
         var header = (Border)Kit.HeaderBar("Summary");
         _title = (Label)header.Content!;
@@ -88,11 +95,12 @@ public sealed class MonSummaryScreen : IPadPagingHandler
         Grid.SetColumn(header, 1);
         Grid.SetColumn(next, 2);
 
-        var hints = new List<(string, string, Action?)>
-        {
+        // The fingers have its tabs and the arrows beside the title.
+        List<(string, string, Action?)> hints = touch ? [] :
+        [
             ("◀▶", "Page", () => _view.TurnPage(1)),
             ("LR", "Pokémon", () => OnPadButton(PadButton.R)),
-        };
+        ];
         // Y plays the cry again (the chip under the ball does the same); hidden with cries off.
         if (IPlatformApplication.Current?.Services.GetService<CryService>()?.Enabled == true)
             hints.Add(("Y", "♪ Cry", () => _view.PlayCry()));
@@ -246,6 +254,8 @@ public sealed class MonSummaryScreen : IPadPagingHandler
 
     public bool OnPadButton(PadButton button)
     {
+        // No Pokémon on show, so no page to turn or scroll: no tick.
+        if (_view.Summary is null) _router?.Still();
         switch (button)
         {
             case PadButton.L: Step(-1); return true;
@@ -290,6 +300,8 @@ public static class SummaryLoaders
     // which changes the hash, so a cursor sweeping back over the bank never decodes twice.
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<(Guid, int, int), MonSummary?> BankFull = new();
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<(Guid, int, int), MonSummary?> BankQuick = new();
+    // The page and its lower screen ask for the same Pokémon almost together: the second one waits for the first one's reading.
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<((Guid, int, int) Key, bool Legal), Lazy<MonSummary?>> Running = new();
 
     /// <summary>A bank entry opens in its own throwaway entity session, exactly like the bank editor.</summary>
     public static Task<MonSummary?> FromBank(IBankService bank, ISaveEngine engine, IMonSummaryService summaries,
@@ -301,13 +313,19 @@ public static class SummaryLoaders
         var key = (entry.Id, data.Length, hash.ToHashCode());
         if (BankFull.TryGetValue(key, out var full)) return full;
         if (!analyzeLegality && BankQuick.TryGetValue(key, out var quick)) return quick;
-        MonSummary? built;
-        using (var session = engine.OpenEntitySession(data, entry.Info.Nickname, entry.Info.Format))
-            built = session is null ? null : summaries.Build(session, 0, 0, analyzeLegality);
-        var cache = analyzeLegality ? BankFull : BankQuick;
-        if (cache.Count > 256) cache.Clear();
-        cache[key] = built;
-        return built;
+        var load = Running.GetOrAdd((key, analyzeLegality), _ => new Lazy<MonSummary?>(() =>
+        {
+            MonSummary? built;
+            using (var session = engine.OpenEntitySession(data, entry.Info.Nickname, entry.Info.Format))
+                built = session is null ? null : summaries.Build(session, 0, 0, analyzeLegality);
+            var cache = analyzeLegality ? BankFull : BankQuick;
+            if (cache.Count > 256) cache.Clear();
+            cache[key] = built;
+            return built;
+        }));
+        // One that failed goes too: it is read again when asked for again.
+        try { return load.Value; }
+        finally { Running.TryRemove(new KeyValuePair<((Guid, int, int) Key, bool Legal), Lazy<MonSummary?>>((key, analyzeLegality), load)); }
     });
 
     public static Task<MonSummary?> FromSlot(ISaveEngineSession session, IMonSummaryService summaries,

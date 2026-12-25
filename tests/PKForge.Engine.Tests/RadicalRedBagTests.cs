@@ -10,8 +10,7 @@ namespace PKForge.Engine.Tests;
 /// The Radical Red bag against a real champion save: the five CFRU pockets
 /// (Items 450 / Key 75 / Balls 50 / TM 128 / Berries 75 capacity, 4-byte zero-terminated
 /// slots) start in section 13's parasite tail and spill into the raw sector-30/31
-/// region, quantities XORed with the security key. Every count below was pinned by
-/// the triage script cases/radical-red/10-triage/05_bag_layout.py.
+/// region, quantities XORed with the security key.
 /// </summary>
 public sealed class RadicalRedBagTests
 {

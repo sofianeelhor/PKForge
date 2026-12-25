@@ -148,8 +148,6 @@ internal sealed class EliteReduxMon
         Data[0x1B] = (byte)evs[5];
     }
 
-    public int MetLocation => Data[0x1E];
-
     public bool SpeedDown => (Data[0x32] & 0x20) != 0;
 
     /// <summary>The game's IVs: all 31, Speed 0 under speedDown (app order HP, Atk, Def, SpA, SpD, Spe).</summary>

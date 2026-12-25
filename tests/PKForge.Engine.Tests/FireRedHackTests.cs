@@ -200,7 +200,7 @@ public sealed class FireRedHackTests
         using var session = Open(bytes);
         Assert.True(session.Serialize().Span.SequenceEqual(bytes));
         var chikorita = session.ReadEntity(-1, 0);
-        Assert.Equal(("Chikorita", 152, 5, "Mia"), (chikorita.SpeciesName, chikorita.Species, chikorita.Level, chikorita.OriginalTrainer));
+        Assert.Equal(("Chikorita", 152, 5, session.GetTrainer().Name), (chikorita.SpeciesName, chikorita.Species, chikorita.Level, chikorita.OriginalTrainer));
         Assert.Equal("Oran Berry", session.GetItemNames()[chikorita.HeldItem]);
         Assert.Equal([33, 45, 22, 0], new[] { chikorita.Move1, chikorita.Move2, chikorita.Move3, chikorita.Move4 }); // Tackle, Growl, Vine Whip
         Assert.Equal([21, 10, 12, 10, 13, 10], chikorita.Stats); // FireRed's formula, exactly

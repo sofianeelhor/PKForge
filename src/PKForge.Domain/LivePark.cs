@@ -112,7 +112,6 @@ public static class LivePark
         return roll switch { < 45 => LiveActivity.Walk, < 65 => LiveActivity.LookAround, < 85 => LiveActivity.Idle, _ => LiveActivity.Sit };
     }
 
-    /// <summary>Lays the film out on a scene of <paramref name="width"/> x <paramref name="height"/> scene pixels.</summary>
     /// <summary>The living park before the widget has read anything (see <see cref="ParkWidget.Neutral"/>).</summary>
     public static LiveParkView Neutral(ParkWidgetSize size, int width, int height) =>
         Compose(ParkWidgetSnapshot.Empty, size, width, height, new DateTime(2000, 1, 1, 12, 0, 0)) with
@@ -120,6 +119,7 @@ public static class LivePark
             Phase = ParkDayPhase.Day, Weather = ParkWeather.Sunny, Lines = [ParkWidget.Mark],
         };
 
+    /// <summary>Lays the film out on a scene of <paramref name="width"/> x <paramref name="height"/> scene pixels.</summary>
     public static LiveParkView Compose(ParkWidgetSnapshot snapshot, ParkWidgetSize size, int width, int height, DateTime local)
     {
         width = Math.Max(48, width); height = Math.Max(48, height);

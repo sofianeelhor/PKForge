@@ -10,47 +10,6 @@ internal static class PaintKit
 {
     internal static ColorTheme T => ColorTheme.Current;
 
-    /// <summary>The summary's slanted icon tab strip; <paramref name="active"/> stands out.</summary>
-    internal static List<SKRect> IconTabs(SKCanvas c, SKRect r, IReadOnlyList<SKImage?> icons, int active)
-    {
-        var hits = new List<SKRect>();
-        var n = Math.Max(1, icons.Count);
-        const float slant = 26f;
-        var step = Math.Min(140f, (r.Width - slant - 8f) / n);
-        var left = r.Left + 4f;
-        var top = r.Top + 10f;
-        var bottom = r.Bottom - 4f;
-        using (var strip = Parallelogram(new SKRect(left, top, left + step * n + slant, bottom), slant))
-        {
-            Gradient(c, strip, T.TabTop, T.TabBottom);
-            Outline(c, strip, T.Rim, 4f);
-        }
-        using (var edge = new SKPaint { Color = T.Rim, IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = 4f })
-            for (var i = 1; i < n; i++)
-            {
-                var x = left + i * step;
-                c.DrawLine(x + slant, top, x, bottom, edge);
-            }
-        var ax = left + active * step;
-        using (var lit = Parallelogram(new SKRect(ax - 6f, top - 6f, ax + step + slant + 2f, bottom + 2f), slant))
-        {
-            Gradient(c, lit, T.TabActiveTop, T.TabActiveBottom);
-            Outline(c, lit, Pksm.Ink, 4f);
-        }
-        var sampling = new SKSamplingOptions(SKFilterMode.Nearest, SKMipmapMode.None);
-        using var tint = new SKPaint { ColorFilter = SKColorFilter.CreateBlendMode(T.TabIcon, SKBlendMode.SrcIn) };
-        for (var i = 0; i < icons.Count; i++)
-        {
-            var cx = left + i * step + (step + slant) / 2;
-            var cy = (top + bottom) / 2;
-            hits.Add(new SKRect(left + i * step, r.Top, left + (i + 1) * step + slant / 2, r.Bottom));
-            if (icons[i] is not { } icon) continue;
-            var size = Math.Min(48f, step - 40f);
-            c.DrawImage(icon, Fit(icon, new SKRect(cx - size / 2, cy - size / 2, cx + size / 2, cy + size / 2)), sampling, tint);
-        }
-        return hits;
-    }
-
 
     /// <summary>The cursor: the section chip's slanted plate with its cyan rim.</summary>
     internal static void Chip(SKCanvas c, SKRect r, bool focused)
@@ -69,13 +28,19 @@ internal static class PaintKit
         path.LineTo(cx - direction * s * 0.7f, cy + s);
         path.Close();
         using var paint = new SKPaint { Color = color, IsAntialias = true };
-        c.DrawPath(path, paint);
+        c.DrawPathPx(path, paint);
     }
 
     internal static SKRect Fit(SKImage image, SKRect box, float maxScale = float.MaxValue)
     {
         // Proportions kept, and whole steps either way (×2, ×3 or ÷2, ÷3): every source pixel
         // lands on the same number of screen pixels, so the pixel art stays even and crisp.
+        // An icon stored enlarged (a 16 px drawing saved as 96 px) counts its steps from the drawing.
+        if (PixelFit.Grid(image) > 1)
+        {
+            var size = PixelFit.Size(image, box.Width, box.Height, maxScale);
+            return new SKRect(box.MidX - size.Width / 2, box.MidY - size.Height / 2, box.MidX + size.Width / 2, box.MidY + size.Height / 2);
+        }
         var scale = Math.Min(box.Width / image.Width, box.Height / image.Height);
         // A box made of float sums can be a hair under its real size (79.9999 for 80): that hair
         // must not cost the art a whole step.
@@ -112,15 +77,15 @@ internal static class PaintKit
     internal static void Gradient(SKCanvas c, SKPath path, SKColor top, SKColor bottom)
     {
         var bounds = path.Bounds;
-        using var shader = SKShader.CreateLinearGradient(new SKPoint(0, bounds.Top), new SKPoint(0, bounds.Bottom), [top, bottom], SKShaderTileMode.Clamp);
+        using var shader = PixelArt.LinearGradient(new SKPoint(0, bounds.Top), new SKPoint(0, bounds.Bottom), [top, bottom], SKShaderTileMode.Clamp);
         using var paint = new SKPaint { Shader = shader, IsAntialias = true };
-        c.DrawPath(path, paint);
+        c.DrawPathPx(path, paint);
     }
 
     internal static void Outline(SKCanvas c, SKPath path, SKColor color, float width)
     {
         using var paint = new SKPaint { Color = color, IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = width, StrokeJoin = SKStrokeJoin.Round };
-        c.DrawPath(path, paint);
+        c.DrawPathPx(path, paint);
     }
 
     internal static float Baseline(float mid, SKFont font)

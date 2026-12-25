@@ -5,8 +5,8 @@ namespace PKForge.Engine.Tests;
 
 /// <summary>
 /// Item names are generation-specific: Gen 1 Rare Candy sits at a different index than the
-/// modern list, which misnamed everything and hid real items. The session's item table must
-/// match the open game's context, and the pouch legality must contain game-native items.
+/// modern list. The session's item table must match the open game's context, and the pouch
+/// legality must contain game-native items.
 /// </summary>
 public sealed class ItemTableTests
 {
@@ -37,7 +37,7 @@ public sealed class ItemTableTests
         var engine = new SaveEngine();
         using var session = engine.OpenBlankSession(generation);
         var names = session.GetItemNames();
-        Assert.Contains("Rare Candy", names);   // the reporter's missing item, present in every gen
+        Assert.Contains("Rare Candy", names);   // present in every gen
         // The tables differ per generation: Gen 1 knows none of the modern balls.
         if (generation == 1)
             Assert.DoesNotContain(names, n => n.Contains("Dusk Ball"));

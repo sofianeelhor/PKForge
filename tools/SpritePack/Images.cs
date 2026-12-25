@@ -1,6 +1,6 @@
 using SkiaSharp;
 
-/// <summary>Lossless WebP re-encoding with a pixel check, shared by the sprite pack and the BDSP add-on.</summary>
+/// <summary>Lossless WebP re-encoding with a pixel check.</summary>
 internal static class Images
 {
     /// <summary>

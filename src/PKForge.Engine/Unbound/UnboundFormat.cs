@@ -21,8 +21,6 @@ internal static class UnboundFormat
     public const int SectorCount = FileSize / SectorSize;
     public const int SectionCount = 14;
 
-    public const uint SectorSignature = 0x0112_1999;
-
     public const int PartySection = 1;
     public const int PartyCountOffset = 0x34;
     public const int PartyOffset = 0x38;
@@ -37,7 +35,6 @@ internal static class UnboundFormat
     /// the Radical Red save, same CFRU engine), not after another 4-byte header.</summary>
     public const int StreamBoxArea = 4;
     public const int PcMonSize = 58;
-    public const int BoxSlotCount = 30;
 
     public const int PresetSection = 0;
     public const int PresetOffset = 0xB0;
@@ -125,9 +122,4 @@ internal static class UnboundFormat
         var checksum = Checksum(data.AsSpan(sectorOffset, length), length);
         BinaryPrimitives.WriteUInt16LittleEndian(data.AsSpan(sectorOffset + 0xFF6), checksum);
     }
-
-    /// <summary>Valid mon filter shared by every scanner: species in range, exp sane.</summary>
-    public static bool LooksLikeMon(ReadOnlySpan<byte> raw, int speciesOffset, int expOffset) =>
-        BinaryPrimitives.ReadUInt16LittleEndian(raw[speciesOffset..]) is > 0 and <= 2500
-        && BinaryPrimitives.ReadUInt32LittleEndian(raw[expOffset..]) is > 0 and <= 2_000_000;
 }

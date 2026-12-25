@@ -206,11 +206,12 @@ internal sealed class UnboundEngineSession : ISaveEngineSession
 
         var species = mon.Species;
         var moves = mon.Moves;
+        var look = LookOf(mon);
         return new EntityDetail(
             box, slot, false,
             UnboundData.NationalIdOf(species),
             UnboundData.SpeciesName(species),
-            0,
+            look.Form,
             mon.Nickname,
             mon.Level,
             mon.Nature,
@@ -229,7 +230,9 @@ internal sealed class UnboundEngineSession : ISaveEngineSession
             mon.Friendship,
             mon.PartyStats ?? UnboundData.ComputeStats(mon),
             mon.CurrentHp,
-            MoveNames: HackNames.UnmappedMoves(moves, UnboundData.MoveToNational, UnboundData.MoveName));
+            Traits: look.Traits,
+            MoveNames: HackNames.UnmappedMoves(moves, UnboundData.MoveToNational, UnboundData.MoveName),
+            FormName: CfruForms.WordOf(CfruHack.Unbound, species));
 
         static EntityDetail Empty(int box, int slot) => new(box, slot, true, 0, string.Empty, 0, string.Empty, 0, 0, 0, 0, 0, 0, 0, 0, [0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0], false, 0, string.Empty);
     }
@@ -252,7 +255,7 @@ internal sealed class UnboundEngineSession : ISaveEngineSession
         if (edit.Nickname is { Length: > 0 } nickname && nickname != mon.Nickname)
             mon.Nickname = nickname;
         // Only a CHANGED level rewrites EXP: the editor always sends its level field,
-        // and snapping EXP to the level floor on a no-op save silently erased progress.
+        // and snapping EXP to the level floor on a no-op save would silently erase progress.
         if (edit.Level is { } level && Math.Clamp(level, 1, 100) != mon.Level)
             SetLevel(mon, level);
         if (edit.Nature is { } nature && nature != mon.Nature)
@@ -380,7 +383,7 @@ internal sealed class UnboundEngineSession : ISaveEngineSession
     {
         var set = new ShowdownSet(text);
         if (set.Species == 0)
-            return new GenerationOutcome(false, "Could not read the set (no species).");
+            return new GenerationOutcome(false, "That text can't be read: there's no Pokémon in it.");
         int? nature = set.Nature is Nature.Random ? null : (int)set.Nature;
         return Generate(box, slot, set.Species, set.Level, set.Shiny, nature, null, [.. set.Moves.Select(move => (int)move)], false);
     }
@@ -395,7 +398,7 @@ internal sealed class UnboundEngineSession : ISaveEngineSession
         var species = UnboundData.SpeciesFromNational(nationalSpecies);
         if (species <= 0)
             return new GenerationOutcome(false,
-                $"{(speciesName.Length == 0 ? "That Pokémon" : speciesName)} is not in Unbound's ROM table.");
+                $"{(speciesName.Length == 0 ? "That Pokémon" : speciesName)} isn't in Unbound.");
 
         var scratch = new byte[PcMonSize];
         var mon = new UnboundMon(scratch, 0, party: false);
@@ -439,7 +442,7 @@ internal sealed class UnboundEngineSession : ISaveEngineSession
         }
 
         return new GenerationOutcome(true,
-            $"{UnboundData.SpeciesName(species)} generated for Unbound from the ROM's own tables (no legality data exists for this hack).");
+            "Created, but Unbound has no legality check.");
     }
 
     public bool DuplicateSlot(int fromBox, int fromSlot, int toBox, int toSlot)
@@ -518,7 +521,7 @@ internal sealed class UnboundEngineSession : ISaveEngineSession
         var destinationBytes = new byte[destination.Size];
         destination.Buffer.AsSpan(destination.Offset, destination.Size).CopyTo(destinationBytes);
         // Any non-empty occupant is a Pokémon to keep: LooksValid rejects EXP 0, which a
-        // level-1 Pokémon stores, and treating it as empty overwrote it.
+        // level-1 Pokémon stores, and one taken for empty would be overwritten.
         var occupied = !destination.IsEmpty;
         if (source.Party && occupied && !destination.CanEnterParty)
             throw new InvalidOperationException("The Pokémon in that box slot cannot be read, so it cannot swap into the party.");
@@ -603,7 +606,7 @@ internal sealed class UnboundEngineSession : ISaveEngineSession
             // tail (level, stats, current HP, PP) is computed, never left at zero.
             var boxed = new UnboundMon(new byte[PcMonSize], 0, party: false);
             FromPkm(pkm, ids, boxed);
-            boxed.Buffer[0x25] = 70; // base friendship, as a party import always had
+            boxed.Buffer[0x25] = 70; // base friendship
             Withdraw(boxed.Buffer, new UnboundMon(_data, PartyBase + PartyOffset + PartyCount * PartyMonSize, party: true));
             BinaryPrimitives.WriteUInt32LittleEndian(_data.AsSpan(PartyBase + PartyCountOffset), (uint)(PartyCount + 1));
             CommitParty();
@@ -731,9 +734,25 @@ internal sealed class UnboundEngineSession : ISaveEngineSession
     }
 
     /// <summary>The Bank's facts for an exported mon, read through Unbound's tables.</summary>
-    internal static BankEntryInfo Describe(UnboundMon mon, string sourceName) =>
-        new(UnboundData.NationalIdOf(mon.Species), 0, mon.IsShiny, mon.Nickname, mon.Level, 3, sourceName,
-            CfruEntity.Unbound, HeldItemId(mon), default(SpriteTraits));
+    internal static BankEntryInfo Describe(UnboundMon mon, string sourceName)
+    {
+        var (form, traits) = LookOf(mon);
+        return new(UnboundData.NationalIdOf(mon.Species), form, mon.IsShiny, mon.Nickname, mon.Level, 3, sourceName,
+            CfruEntity.Unbound, HeldItemId(mon), traits);
+    }
+
+    /// <summary>The form behind the species id (its Alolan Raichu has an id of its own), and whose picture it is.</summary>
+    private static (int Form, SpriteTraits Traits) LookOf(UnboundMon mon)
+    {
+        var (form, traits) = CfruForms.LookOf(CfruHack.Unbound, mon.Species);
+        return (form, traits with { Female = traits.Female || UnboundData.GenderOf(mon.Pid, mon.Species) == 1 });
+    }
+
+    private static SlotSummary SlotOf(int box, int slot, UnboundMon mon)
+    {
+        var (form, traits) = LookOf(mon);
+        return new SlotSummary(box, slot, UnboundData.NationalIdOf(mon.Species), mon.Nickname, mon.IsShiny, true, form, mon.IsEgg, HeldItemId(mon), traits);
+    }
 
     /// <summary>The PK3 another game imports: every id bridged to its national twin through
     /// Unbound's tables, none of the CFRU-only fields (only Unbound itself reads the exact
@@ -776,14 +795,14 @@ internal sealed class UnboundEngineSession : ISaveEngineSession
         {
             var mon = TryMon(box, slot);
             slots.Add(mon is { LooksValid: true } valid
-                ? new SlotSummary(box, slot, UnboundData.NationalIdOf(valid.Species), valid.Nickname, valid.IsShiny, true, IsEgg: valid.IsEgg, HeldItem: HeldItemId(valid))
+                ? SlotOf(box, slot, valid)
                 : new SlotSummary(box, slot, null, null, false, true));
         }
         for (var slot = 0; slot < 6; slot++)
         {
             var mon = TryMon(-1, slot);
             slots.Add(mon is { LooksValid: true } valid
-                ? new SlotSummary(-1, slot, UnboundData.NationalIdOf(valid.Species), valid.Nickname, valid.IsShiny, true, IsEgg: valid.IsEgg, HeldItem: HeldItemId(valid))
+                ? SlotOf(-1, slot, valid)
                 : new SlotSummary(-1, slot, null, null, false, true));
         }
         return new SaveSnapshot(SnapshotTag, 3, _originalBytes.ToArray(), slots, displayName);
@@ -826,11 +845,12 @@ internal sealed class UnboundEngineSession : ISaveEngineSession
     public IReadOnlyList<string> GetHeldItemNames() => HeldItemNames.Value;
 
     public IReadOnlyList<string> GetFormChoices(int species) => [""];
-    public IReadOnlyList<int> GetSpeciesTypes(int species) => UnboundData.TypesOf(species);
+    // Asked by national number, like every session: the hack's own species id is another one.
+    public IReadOnlyList<int> GetSpeciesTypes(int species) => UnboundData.SpeciesFromNational(species) is > 0 and var own ? UnboundData.TypesOf(own) : CfruNationalTraits.TypesOf(species, 0);
 
     public BaseStats GetBaseStats(int species)
     {
-        var stats = UnboundData.BaseStats(species);
+        var stats = UnboundData.SpeciesFromNational(species) is > 0 and var own ? UnboundData.BaseStats(own) : CfruNationalTraits.BaseStats(species, 0);
         return new BaseStats(stats[0], stats[1], stats[2], stats[3], stats[4], stats[5]);
     }
 
@@ -879,6 +899,9 @@ internal sealed class UnboundEngineSession : ISaveEngineSession
 
     public TrainingCaps GetTrainingCaps() => new(31, 255);
 
+    public BaseStats GetBaseStatsAt(int box, int slot) =>
+        TryMon(box, slot) is { IsEmpty: false } mon ? BaseStats.Of(UnboundData.BaseStats(mon.Species)) : BaseStats.None;
+
     public bool RerollNatureKeepShiny(int box, int slot, int nature)
     {
         var mon = TryMon(box, slot);
@@ -895,7 +918,6 @@ internal sealed class UnboundEngineSession : ISaveEngineSession
     public void SetDexEntry(int species, bool seen, bool caught) { }
     public bool IsDexSpecies(int species) => species >= 1;
     public DexProgress GetDexProgress() => new(0, 0, 1);
-    public void CompleteDex() => throw NotYet("The Unbound Pokédex editor");
     public IReadOnlyList<NuzlockeCatch> GetNuzlockeReport() => [];
 
     // Unbound's custom maps and encounter tables are not in the pinned Core's
@@ -976,9 +998,9 @@ internal sealed class UnboundEngineSession : ISaveEngineSession
     private const int ItemsPocketCapacity = 100;
     private const int BallPocketCapacity = 50;
     private const int TmPocketCapacity = 128;
-    // 75, as in the CFRU engine (Radical Red's Berries pocket at the same offset): the
-    // 100 slots once assumed reach 0x1E774, and 0x1E710.. holds other state (the real
-    // save stores 0x0002 at 0x1E712), which every berry edit then zeroed.
+    // 75, as in the CFRU engine (Radical Red's Berries pocket at the same offset): 100
+    // slots would reach 0x1E774, and 0x1E710.. holds other state (the real save stores
+    // 0x0002 at 0x1E712), which every berry edit would zero.
     private const int BerryPocketCapacity = 75;
 
     private readonly record struct BagLayout(string Name, int ReadOffset, int[] WriteOffsets, int Capacity);
@@ -1127,8 +1149,6 @@ internal sealed class UnboundEngineSession : ISaveEngineSession
     public TrainerRecordsInfo GetTrainerRecords() => new(false, []);
     public TrainerStats GetTrainerStats() => new(false, 0, 0, 0, false, 0, 0, false, 0, 0);
     public void SetTrainerStats(TrainerStatsEdit edit) => throw NotYet("Unbound trainer statistics");
-    public bool SupportsRTCRepair => false;
-    public void RepairRTC() { }
 
     public MetInfo GetMetInfo(int box, int slot) => throw NotYet("Unbound met/origin editing");
     public void ApplyMetEdit(int box, int slot, MetEdit edit) => throw NotYet("Unbound met/origin editing");
@@ -1219,11 +1239,10 @@ internal sealed class UnboundEngineSession : ISaveEngineSession
     public PokerusInfo GetPokerus(int box, int slot) => new(false, PokerusStatus.Susceptible, 0, 0);
     public void SetPokerus(int box, int slot, PokerusStatus status) { }
     public IReadOnlyList<RibbonEntry> GetRibbons(int box, int slot) => [];
+    public bool KeepsRibbons => false;
     public void SetRibbon(int box, int slot, string id, int value) { }
     public AffixedRibbonInfo GetAffixedRibbon(int box, int slot) => new(false, -1, string.Empty, []);
     public void SetAffixedRibbon(int box, int slot, int ribbonIndex) { }
-    public IReadOnlyDictionary<string, int> GetObtainableRibbonMaxima(int box, int slot) =>
-        new Dictionary<string, int>();
     public int AwardAllObtainableRibbons(int box, int slot) => 0;
     public bool SupportsLegalityAnalysis => false;
 
@@ -1234,5 +1253,5 @@ internal sealed class UnboundEngineSession : ISaveEngineSession
     public void Dispose() => _disposed = true;
 
     private static NotSupportedException NotYet(string what) =>
-        new($"{what} is not available for Pokémon Unbound yet.");
+        HackRefusal.NotYet($"{what} is not available for Pokémon Unbound yet.");
 }

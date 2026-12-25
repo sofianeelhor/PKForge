@@ -23,7 +23,7 @@ internal sealed record QuetzalMon
     public required int Ball { get; init; }
     public int CurrentHp { get; init; }
 
-    // Only the party's record has these.
+    // Only the party's record has these; a PC Pokémon's stats are worked out.
     public uint Pid { get; init; }
     public uint TrainerId { get; init; }
     public string TrainerName { get; init; } = string.Empty;
@@ -32,11 +32,18 @@ internal sealed record QuetzalMon
 
     public int National => QuetzalFormat.LookOf(Species).National;
     public int Form => QuetzalFormat.LookOf(Species).Form;
-    public SpriteTraits Traits => new(Female: Gender == 1);
+    /// <summary>The form as the pictures number it: the cosplay Pikachu have theirs, which only Generation 6 knows
+    /// (<see cref="Form"/> stays 0 for them, the number later games give to its caps).</summary>
+    public int LookForm => CosplayForm is > 0 and var worn ? worn : Form;
+    public SpriteTraits Traits => new(Female: Gender == 1, Cosplay: CosplayForm > 0);
+    private int CosplayForm => National == SpriteCatalog.Pikachu && Form == 0
+        ? Array.IndexOf(Outfits, QuetzalFormat.FormLabel(Species)) + 1 : 0;
+    private static readonly string[] Outfits = ["Rock Star", "Belle", "Pop Star", "Ph D", "Libre", "Cosplay"];
 
     /// <summary>The nickname, or the species' name for the layout that stores none.</summary>
     public string Name => Nickname.Length > 0 ? Nickname : QuetzalFormat.SpeciesName(Species);
-    public int Ability => QuetzalFormat.AbilityAt(National, Form, AbilitySlot);
+    /// <summary>0 when it can't be told: the masked Ogerpon each have their own ability, and nothing says which mask is which.</summary>
+    public int Ability => Species is >= 1364 and <= 1366 ? 0 : QuetzalFormat.AbilityAt(National, Form, AbilitySlot);
 
     public static QuetzalMon FromParty(ReadOnlySpan<byte> record)
     {
@@ -96,6 +103,8 @@ internal sealed record QuetzalMon
             IsShiny = record.IsShiny,
             Ball = record.Ball,
             CurrentHp = record.CurrentHp,
+            // The PC stores no stats: these are what the game works out when it is taken out.
+            Stats = QuetzalFormat.ComputeStats(national, form, record.Level, record.Ivs(), record.Evs(), record.Nature) ?? [0, 0, 0, 0, 0, 0],
         };
     }
 }

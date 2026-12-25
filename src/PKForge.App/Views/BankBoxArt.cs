@@ -14,15 +14,21 @@ public static class BankBoxArt
 {
     private static readonly Dictionary<string, SKBitmap?> Pictures = new(StringComparer.Ordinal);
     private static readonly Dictionary<string, SKColor> Averages = new(StringComparer.Ordinal);
-    private static readonly HashSet<string> Loading = new(StringComparer.Ordinal);
+    // Who asked for a picture that is still loading, each once: a page paints many times in the meantime.
+    private static readonly Dictionary<string, HashSet<Action>> Loading = new(StringComparer.Ordinal);
     private static readonly Lock Gate = new();
 
     // Wallpapers are pixel art: keep them crisp when scaled up.
     private static readonly SKSamplingOptions PixelSampling = new(SKFilterMode.Nearest, SKMipmapMode.None);
 
-    /// <summary>The wallpaper a box shows: its chosen one, or the palette flat of its position.</summary>
+    /// <summary>
+    /// The wallpaper a box shows: its chosen one, else a Black/White wallpaper by its position,
+    /// so every box has a picture of its own as in the games.
+    /// </summary>
     public static BankWallpaper Of(int box) =>
-        BankBoxDecor.Wallpapers.Get(box) ?? BankWallpaper.Color(PaletteIndex(box));
+        BankBoxDecor.Wallpapers.Get(box) ?? BankWallpaper.Art($"box_wp{PositiveModulo(box, 24) + 1:00}bw");
+
+    private static int PositiveModulo(int value, int by) => ((value % by) + by) % by;
 
     /// <summary>The flat color standing for a wallpaper (a picture's average once loaded).</summary>
     public static SKColor Tone(BankWallpaper wallpaper)
@@ -39,8 +45,6 @@ public static class BankBoxArt
         if (Of(box).ArtAsset is not { } asset) return true;
         lock (Gate) return Pictures.ContainsKey(asset);
     }
-
-    public static void Paint(SKCanvas canvas, SKRect rect, int box, Action invalidate) => Paint(canvas, rect, Of(box), invalidate);
 
     /// <summary>A box's wallpaper picture and its average colour; null for a flat colour, or while it loads.</summary>
     public static (SKBitmap Art, SKColor Average)? Art(int box, Action invalidate)
@@ -68,15 +72,17 @@ public static class BankBoxArt
         PksmPaint.Wallpaper(canvas, rect, Tone(wallpaper));
     }
 
-    private static int PaletteIndex(int box) =>
-        ((box % Pksm.BoxWallpapers.Length) + Pksm.BoxWallpapers.Length) % Pksm.BoxWallpapers.Length;
-
     private static SKBitmap? Picture(string asset, Action invalidate)
     {
         lock (Gate)
         {
             if (Pictures.TryGetValue(asset, out var cached)) return cached;
-            if (!Loading.Add(asset)) return null;
+            if (Loading.TryGetValue(asset, out var others))
+            {
+                others.Add(invalidate);
+                return null;
+            }
+            Loading[asset] = [invalidate];
         }
         _ = Task.Run(async () =>
         {
@@ -90,13 +96,15 @@ public static class BankBoxArt
             {
                 // Missing asset: the flat keeps standing in.
             }
+            HashSet<Action>? waiters;
             lock (Gate)
             {
-                Loading.Remove(asset);
+                Loading.Remove(asset, out waiters);
+                bitmap?.SetImmutable();
                 Pictures[asset] = bitmap;
                 if (bitmap is not null) Averages[asset] = Average(bitmap);
             }
-            MainThread.BeginInvokeOnMainThread(invalidate);
+            MainThread.BeginInvokeOnMainThread(() => { foreach (var waiter in waiters ?? []) waiter(); });
         });
         return null;
     }

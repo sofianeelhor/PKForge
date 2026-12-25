@@ -5,11 +5,11 @@ namespace PKForge.App.Views;
 /// <summary>
 /// The bundled NDS12 pixel face for Skia painters. MAUI font aliases never resolve through
 /// SKTypeface.FromFamilyName, and bundled fonts live at assets/NDS12.ttf (no Fonts/ prefix),
-/// so this loads the bytes from the app package once and caches the face.
+/// so this opens the package's own copy on the device once and caches the face.
 /// </summary>
 public static class PixelFont
 {
-    private static readonly object Gate = new();
+    private static readonly object Gate = new(), Reading = new();
     private static SKTypeface? _face;
     private static Task? _loadTask;
 
@@ -26,6 +26,13 @@ public static class PixelFont
         }
     }
 
+    /// <summary>The face, read on the spot when it is not there yet: for a screen that keeps it from its start.</summary>
+    internal static SKTypeface Read()
+    {
+        if (Volatile.Read(ref _face) is null) Load();
+        return Volatile.Read(ref _face)!;
+    }
+
     public static Task WarmAsync()
     {
         lock (Gate)
@@ -34,22 +41,25 @@ public static class PixelFont
 
     private static void Load()
     {
-        SKTypeface face;
-        try
+        lock (Reading)
         {
-            using var stream = FileSystem.OpenAppPackageFileAsync("NDS12.ttf").GetAwaiter().GetResult();
-            using var bytes = new MemoryStream();
-            stream.CopyTo(bytes);
-            var cache = System.IO.Path.Combine(FileSystem.CacheDirectory, "NDS12.ttf");
-            File.WriteAllBytes(cache, bytes.ToArray());
-            face = SKTypeface.FromFile(cache) ?? SKTypeface.Default;
+            if (Volatile.Read(ref _face) is not null) return;
+            SKTypeface face;
+            try
+            {
+                face = Open("NDS12.ttf") ?? SKTypeface.Default;
+            }
+            catch
+            {
+                face = SKTypeface.Default;
+            }
+            Volatile.Write(ref _face, face);
         }
-        catch
-        {
-            face = SKTypeface.Default;
-        }
-        Volatile.Write(ref _face, face);
     }
+
+    /// <summary>A bundled font, or null. Reads storage.</summary>
+    private static SKTypeface? Open(string asset) =>
+        SKTypeface.FromFile(Services.AppPackage.PathOf(asset)) ?? SKTypeface.FromFile(Services.AppPackage.PathOf(asset, again: true));
 
     /// <summary>The bundled M PLUS Rounded face: full Latin + Japanese coverage, the
     /// UI's own rounded style. The fallback for text the pixel face cannot draw.</summary>
@@ -75,12 +85,7 @@ public static class PixelFont
                 try
                 {
                     // MauiFont resources land at the assets root, not in Fonts/.
-                    using var stream = FileSystem.OpenAppPackageFileAsync("MPLUSRounded1c-Regular.ttf").GetAwaiter().GetResult();
-                    using var bytes = new MemoryStream();
-                    stream.CopyTo(bytes);
-                    var cache = System.IO.Path.Combine(FileSystem.CacheDirectory, "MPLUSRounded1c-Regular.ttf");
-                    File.WriteAllBytes(cache, bytes.ToArray());
-                    face = SKTypeface.FromFile(cache) ?? SKTypeface.Default;
+                    face = Open("MPLUSRounded1c-Regular.ttf") ?? SKTypeface.Default;
                 }
                 catch
                 {
@@ -93,15 +98,4 @@ public static class PixelFont
     }
 
     private static Task? _fallbackTask;
-
-    /// <summary>The pixel face at a size, with antialiasing off-ish (it is a pixel font).</summary>
-    public static SKFont At(float size) => new(Face, size) { Edging = SKFontEdging.Antialias, Embolden = true };
-
-    /// <summary>The pixel face when it can draw every glyph of the text, else the system default (CJK nicknames).</summary>
-    public static SKFont For(string text, float size)
-    {
-        var face = Face;
-        var covered = text.All(c => face.GetGlyph(c) != 0);
-        return new SKFont(covered ? face : SKTypeface.Default, size) { Edging = SKFontEdging.Antialias, Embolden = true };
-    }
 }

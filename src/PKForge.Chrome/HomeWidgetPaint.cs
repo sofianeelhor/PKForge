@@ -18,8 +18,6 @@ public static class HomeWidgetPaint
     private static readonly SKColor PanelText = new(0x20, 0x40, 0x50), SubText = new(0x48, 0x70, 0x80);
     private static readonly SKColor TabFill = new(0x28, 0x38, 0x68), TabRim = new(0x58, 0xd0, 0xe8), Ink = new(0x18, 0x20, 0x30);
     private static readonly SKColor Alert = new(0xe8, 0x50, 0x40), AlertInk = new(0xff, 0xf8, 0xe0);
-    /// <summary>The widgets' own background (home_widget_background): what surrounds a layout smaller than its tile.</summary>
-    public static SKColor Ground => Backdrop;
 
     /// <summary>The mark a widget wears before it has read anything: no claim about a walk, a partner or an egg.</summary>
     public const string Mark = "PKForge";

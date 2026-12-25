@@ -25,16 +25,17 @@ public sealed class ProtectionStore
         return doc.LockedBoxes.Contains(box);
     }
 
-    public IReadOnlySet<int> LockedBoxes(string documentId) => Load(documentId).LockedBoxes;
+    public bool LocksAnyMon(string documentId) => Load(documentId).LockedMons.Count > 0;
 
-    public bool IsMonLocked(string documentId, int box, int slot, uint pid) =>
-        Load(documentId).LockedMons.Exists(m => m.Box == box && m.Slot == slot && m.Pid == pid);
+    /// <param name="anywhere">The lock is the Pokémon's wherever it stands: Let's Go moves everyone when one leaves.</param>
+    public bool IsMonLocked(string documentId, int box, int slot, uint pid, bool anywhere = false) =>
+        Load(documentId).LockedMons.Exists(m => m.Pid == pid && (anywhere || (m.Box == box && m.Slot == slot)));
 
     /// <summary>Toggles a mon release-lock; returns the new state.</summary>
-    public bool ToggleMon(string documentId, int box, int slot, uint pid)
+    public bool ToggleMon(string documentId, int box, int slot, uint pid, bool anywhere = false)
     {
         var doc = Load(documentId);
-        var index = doc.LockedMons.FindIndex(m => m.Box == box && m.Slot == slot && m.Pid == pid);
+        var index = doc.LockedMons.FindIndex(m => m.Pid == pid && (anywhere || (m.Box == box && m.Slot == slot)));
         if (index >= 0) doc.LockedMons.RemoveAt(index);
         else doc.LockedMons.Add(new LockedMon(box, slot, pid));
         Save(documentId, doc);
@@ -42,8 +43,8 @@ public sealed class ProtectionStore
     }
 
     /// <summary>A release is allowed when the slot holds no locked mon identity.</summary>
-    public bool CanRelease(string documentId, int box, int slot, uint pid) =>
-        !IsMonLocked(documentId, box, slot, pid);
+    public bool CanRelease(string documentId, int box, int slot, uint pid, bool anywhere = false) =>
+        !IsMonLocked(documentId, box, slot, pid, anywhere);
 
     /// <summary>The Pokémon locked in these boxes (slot and identity), whether or not still there.</summary>
     public IReadOnlyList<(int Box, int Slot, uint Pid)> LockedMonsIn(string documentId, IReadOnlyCollection<int> boxes) =>

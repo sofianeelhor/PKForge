@@ -29,7 +29,7 @@ public sealed record RestoreResurrection(IReadOnlyList<SlotSummary> Reappearing,
         IReadOnlyList<BankEntryInfo> bank)
     {
         var present = new Dictionary<(int, int, bool, string, bool), int>();
-        foreach (var slot in current)
+        foreach (var slot in current.Once())
         {
             if (slot.Species is not { } species) continue;
             var key = (species, slot.Form, slot.IsShiny, slot.Nickname ?? string.Empty, slot.IsEgg);
@@ -37,7 +37,7 @@ public sealed record RestoreResurrection(IReadOnlyList<SlotSummary> Reappearing,
         }
 
         var reappearing = new List<SlotSummary>();
-        foreach (var slot in restorePoint)
+        foreach (var slot in restorePoint.Once())
         {
             if (slot.Species is not { } species) continue;
             var key = (species, slot.Form, slot.IsShiny, slot.Nickname ?? string.Empty, slot.IsEgg);

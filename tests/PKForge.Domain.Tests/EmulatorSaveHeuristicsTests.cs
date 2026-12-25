@@ -68,6 +68,42 @@ public sealed class EmulatorSaveHeuristicsTests
     public void EdenSaveFileNameFilter(string name, bool expected) =>
         Assert.Equal(expected, EmulatorSaveHeuristics.IsEdenSaveFileName(name));
 
+    [Theory]
+    [InlineData("PbrSaveData", true)]
+    [InlineData("PBRSAVEDATA", true)]
+    [InlineData("banner.bin", false)]
+    [InlineData("PbrSaveData.bak", false)]
+    public void DolphinLinksBattleRevolutionsFile(string name, bool expected) =>
+        Assert.Equal(expected, EmulatorSaveHeuristics.IsCandidateFileName(name, EmulatorKind.Dolphin));
+
+    [Fact]
+    public void OnlyBattleRevolutionsFoldersAreOpenedInTheWiisStorage()
+    {
+        const string titles = "primary:dolphin-emu/Wii/title";
+        Assert.False(EmulatorSaveHeuristics.IsOtherWiiTitle(titles, "00010000"));
+        foreach (var disc in "52504245,52504250,5250424a".Split(','))
+            Assert.False(EmulatorSaveHeuristics.IsOtherWiiTitle(titles + "/00010000", disc), disc);
+        // The console's own titles and downloaded games, then Wii Sports.
+        foreach (var kind in "00000001,00010001".Split(','))
+            Assert.True(EmulatorSaveHeuristics.IsOtherWiiTitle(titles, kind), kind);
+        Assert.True(EmulatorSaveHeuristics.IsOtherWiiTitle(titles + "/00010000", "52535045"));
+        // The folder linked can be the storage itself.
+        Assert.True(EmulatorSaveHeuristics.IsOtherWiiTitle("primary:Wii/title", "00000001"));
+    }
+
+    [Theory]
+    [InlineData("primary:dolphin-emu/GC/USA")]
+    [InlineData("primary:dolphin-emu/GC/USA/Card A")]
+    [InlineData("primary:dolphin-emu/Wii")]
+    [InlineData("primary:Saves")]
+    [InlineData("primary:")]
+    [InlineData("")]
+    public void AFolderNamedByDateIsStillOpened(string parent)
+    {
+        foreach (var folder in "20241224,20260101,12345678,52535045".Split(','))
+            Assert.False(EmulatorSaveHeuristics.IsOtherWiiTitle(parent, folder), folder);
+    }
+
     [Fact]
     public void GuessesSwitchGameFromTitleIdSegment()
     {
@@ -86,18 +122,5 @@ public sealed class EmulatorSaveHeuristicsTests
         Assert.True(EmulatorSaveHeuristics.RequiresExtraCare(EmulatorKind.Azahar));
         Assert.False(EmulatorSaveHeuristics.RequiresExtraCare(EmulatorKind.RetroArch));
         Assert.False(EmulatorSaveHeuristics.RequiresExtraCare(EmulatorKind.MelonDS));
-    }
-
-    [Fact]
-    public void NormalizeDeduplicatesAndSortsNewestFirst()
-    {
-        DetectedSave Save(string id, int day) =>
-            new(id, "main", "g", EmulatorKind.Eden, true, new DateTimeOffset(2026, 7, day, 0, 0, 0, TimeSpan.Zero));
-
-        var result = EmulatorSaveHeuristics.Normalize([Save("a", 1), Save("b", 5), Save("a", 9)]);
-
-        Assert.Equal(2, result.Count);
-        Assert.Equal("b", result[0].DocumentId);
-        Assert.Equal("a", result[1].DocumentId);
     }
 }

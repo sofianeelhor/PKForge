@@ -86,7 +86,22 @@ public sealed class FileBackupServiceTests : IDisposable
 
         await File.WriteAllBytesAsync(Path.Combine(_root, receipt.BackupId + ".bin"), [9, 9, 9]);
 
-        await Assert.ThrowsAsync<InvalidDataException>(() => service.ReadAsync(receipt.BackupId).AsTask());
+        var damaged = await Assert.ThrowsAsync<InvalidDataException>(() => service.ReadAsync(receipt.BackupId).AsTask());
+        Assert.Equal("This restore point is damaged, so it can't be used.", ErrorText.Plain(damaged));
+    }
+
+    [Fact]
+    public async Task APointThatIsGoneIsSaidToBe()
+    {
+        var service = new FileBackupService(_root);
+        var first = await service.CreateAsync(Snapshot([1], "save.sav"));
+        var second = await service.CreateAsync(Snapshot([2], "save.sav"));
+        File.Delete(Path.Combine(_root, first.BackupId + ".json"));
+        File.Delete(Path.Combine(_root, second.BackupId + ".bin"));
+
+        Assert.Equal("This restore point is gone.", ErrorText.Plain(await Record.ExceptionAsync(() => service.ReadAsync(first.BackupId).AsTask())));
+        Assert.Equal("This restore point is gone.", ErrorText.Plain(await Record.ExceptionAsync(() => service.SetPinnedAsync(first.BackupId, true).AsTask())));
+        Assert.Equal("This restore point is gone.", ErrorText.Plain(await Record.ExceptionAsync(() => service.ReadAsync(second.BackupId).AsTask())));
     }
 
     [Fact]
@@ -130,6 +145,48 @@ public sealed class FileBackupServiceTests : IDisposable
         Assert.True(legacy.BelongsTo("doc:emerald", open));
         Assert.False((legacy with { Generation = 4 }).BelongsTo("doc:emerald", open));
         Assert.False((legacy with { DisplayName = "platinum.sav" }).BelongsTo("doc:emerald", open));
+    }
+
+    [Fact]
+    public async Task APointThatCantBeDeletedNeverStopsTheNextOne()
+    {
+        var service = new FileBackupService(_root, maxVersions: 1);
+        var first = await service.CreateAsync(Snapshot([1], "save.sav"), documentId: "doc");
+        // A folder in the place of its bytes: no file to delete.
+        File.Delete(Path.Combine(_root, first.BackupId + ".bin"));
+        Directory.CreateDirectory(Path.Combine(_root, first.BackupId + ".bin"));
+
+        await Task.Delay(5);
+        var second = await service.CreateAsync(Snapshot([2], "save.sav"), documentId: "doc");
+
+        Assert.Equal(second.BackupId, Assert.Single(await service.ListAsync()).BackupId);
+        Assert.Equal(new byte[] { 2 }, (await service.ReadAsync(second.BackupId)).ToArray());
+    }
+
+    [Fact]
+    public async Task TheListFollowsWhatHappensInItsFolder()
+    {
+        var service = new FileBackupService(_root);
+        var first = await service.CreateAsync(Snapshot([1], "save.sav"), "Edit", "doc");
+        Assert.Single(await service.ListAsync());
+
+        // Another copy of PKForge, or an import, writes there too.
+        var elsewhere = new FileBackupService(_root);
+        await Task.Delay(5);
+        var second = await elsewhere.CreateAsync(Snapshot([2], "save.sav"), "Edit", "doc");
+        await elsewhere.SetPinnedAsync(first.BackupId, pinned: true);
+        var listed = await service.ListAsync();
+        Assert.Equal([second.BackupId, first.BackupId], listed.Select(info => info.BackupId));
+        Assert.True(listed[1].Pinned);
+
+        await service.SetPinnedAsync(first.BackupId, pinned: false);
+        Assert.False((await service.ListAsync())[1].Pinned);
+        Assert.True((await service.ReadAsync(first.BackupId)).Length == 1);
+
+        File.WriteAllText(Path.Combine(_root, second.BackupId + ".json"), "{ broken");
+        Assert.Equal(first.BackupId, Assert.Single(await service.ListAsync()).BackupId);
+        File.Delete(Path.Combine(_root, first.BackupId + ".json"));
+        Assert.Empty(await service.ListAsync());
     }
 
     public void Dispose()

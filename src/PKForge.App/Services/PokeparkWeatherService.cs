@@ -12,8 +12,8 @@ namespace PKForge.App.Services;
 /// no location) is silent and the park keeps its own sky.
 /// </summary>
 /// <remarks>
-/// Before places were picked, only a city name was kept (<see cref="CityKey"/>): such a setting
-/// keeps working as it did, the first match of the name, until the player picks a place.
+/// A setting written by an older version holds a city name only (<see cref="CityKey"/>): it stands
+/// for the first match of the name, until the player picks a place.
 /// </remarks>
 public sealed class PokeparkWeatherService
 {
@@ -104,7 +104,7 @@ public sealed class PokeparkWeatherService
             else if (Current is { } known) (latitude, longitude) = (known.Latitude, known.Longitude);
             else
             {
-                // An older setting: the name alone, its first match, as before.
+                // An older setting: the name alone, its first match.
                 var found = ParkRealWeather.ParsePlaces(await Http.GetStringAsync(ParkRealWeather.GeocodeUrl(city), cancellationToken));
                 if (found.Count == 0) return null;
                 (latitude, longitude) = (found[0].Latitude, found[0].Longitude);

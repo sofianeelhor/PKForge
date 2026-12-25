@@ -10,7 +10,7 @@ public enum KeyItemEventState
     NotEnabled,
 
     /// <summary>Half-armed: the item is in the bag without the event flags/vars (or vice versa).
-    /// The game ignores it - this is the "I added the ticket but nothing happens" case.</summary>
+    /// The game ignores it.</summary>
     Partial,
 
     /// <summary>Item and every flag/var the real distribution writes are present.</summary>

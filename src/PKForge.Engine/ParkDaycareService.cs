@@ -55,7 +55,7 @@ public static class ParkDaycareService
     /// <summary>Adds the EXP to a save slot, surgically (no dex or record side effects).</summary>
     public static ParkDaycareGrowth GrowSlot(ISaveEngineSession session, int box, int slot, uint exp)
     {
-        if (session is not SaveEngineSession engine) throw new NotSupportedException("The daycare can only write to PKHeX-backed saves.");
+        if (session is not SaveEngineSession engine) throw new NotSupportedException("The daycare can't write to this ROM hack.");
         var pk = engine.GetEntity(box, slot);
         if (pk.Species == 0) throw new InvalidOperationException("That slot is empty now.");
         var growth = Grow(pk, exp);
@@ -138,7 +138,7 @@ public static class ParkDaycareService
         template.Version = version;
         template.Language = trainer.Language;
         var report = "";
-        foreach (var encounter in EncounterMovesetGenerator.GenerateEncounters(template, trainer, ReadOnlyMemory<ushort>.Empty, version).Where(e => e.IsEgg).Take(4))
+        foreach (var encounter in EncounterSearch.Find(template, trainer, ReadOnlyMemory<ushort>.Empty, e => e.IsEgg, 4, version))
         {
             var egg = encounter.ConvertToPKM(trainer, EncounterCriteria.Unrestricted);
             Unhatched(egg);

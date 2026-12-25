@@ -37,4 +37,36 @@ public sealed class SlotPlanningTests
         Assert.Equal(new SlotRef(0, 1), SlotPlanning.FreeSlotsFrom(slots, null).First());
         Assert.DoesNotContain(SlotPlanning.FreeSlotsFrom(slots, null), s => s.Box < 0);
     }
+
+    private static SlotSummary Mon(int box, int slot, int species) => new(box, slot, species, null, false, true);
+
+    [Fact]
+    public void AnEditOfOnePokemonLeavesThePlacesTheSame()
+    {
+        SlotSummary[] before = [Mon(0, 0, 25), Mon(0, 1, 7), Slot(0, 2, null)];
+        SlotSummary[] now = [Mon(0, 0, 25) with { IsShiny = true, HeldItem = 4, Nickname = "Pika" }, Mon(0, 1, 7) with { Nickname = "SQUIRTLE" }, Slot(0, 2, null)];
+        Assert.True(SlotPlanning.SamePlaces(before, now, new SlotRef(0, 0)));
+        // The same change to one nobody edited: somebody else stands there.
+        Assert.False(SlotPlanning.SamePlaces(before, now, new SlotRef(0, 1)));
+    }
+
+    [Fact]
+    public void APlaceTakenFreedOrGivenToAnotherIsNotTheSame()
+    {
+        SlotSummary[] before = [Mon(0, 0, 25), Mon(0, 1, 7), Mon(0, 2, 7), Slot(0, 3, null)];
+        // The first left and the list closed up behind it.
+        Assert.False(SlotPlanning.SamePlaces(before, [Mon(0, 0, 7), Mon(0, 1, 7), Slot(0, 2, null), Slot(0, 3, null)], new SlotRef(0, 0)));
+        // A free slot was filled, even by the edit itself.
+        Assert.False(SlotPlanning.SamePlaces(before, [.. before.Take(3), Mon(0, 3, 1)], new SlotRef(0, 3)));
+        // One was released.
+        Assert.False(SlotPlanning.SamePlaces(before, [.. before.Take(2), Slot(0, 2, null), Slot(0, 3, null)], new SlotRef(0, 2)));
+    }
+
+    [Fact]
+    public void AnEmptyPartyPlaceNeedNotBeListedAndLetsGosPartyRowFollowsItsBox()
+    {
+        SlotSummary[] before = [Mon(0, 0, 25), Mon(-1, 0, 25) with { Also = new SlotRef(0, 0) }, Slot(-1, 1, null)];
+        SlotSummary[] now = [Mon(0, 0, 25) with { IsShiny = true }, Mon(-1, 0, 25) with { IsShiny = true, Also = new SlotRef(0, 0) }];
+        Assert.True(SlotPlanning.SamePlaces(before, now, new SlotRef(0, 0)));
+    }
 }

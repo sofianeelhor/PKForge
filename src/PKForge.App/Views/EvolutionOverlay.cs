@@ -22,8 +22,8 @@ internal static class EvolutionOverlay
     public static Task PlayAsync(Grid host, EvolutionChoice choice, ISpriteService sprites) => StageOverlay.PlayAsync(host, async () =>
     {
         var shiny = choice.Plan.Shiny;
-        var before = await FrontAsync(sprites, SpriteLook.Of(choice.Plan.Species, choice.Plan.Form, shiny));
-        var after = await FrontAsync(sprites, SpriteLook.Of(choice.Option.Species, choice.Option.Form, shiny));
+        var before = await FrontAsync(sprites, choice.Plan.Look(choice.Plan.Species, choice.Plan.Form) with { Shiny = shiny });
+        var after = await FrontAsync(sprites, choice.Plan.Look(choice.Option.Species, choice.Option.Form) with { Shiny = shiny });
         if (before is null || after is null || host.Handler is null) return null;
         StageOverlay.Stop();
         var from = new EvolutionMon(before);

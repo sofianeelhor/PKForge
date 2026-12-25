@@ -3,20 +3,20 @@ using Xunit;
 
 namespace PKForge.Domain.Tests;
 
-/// <summary>Save data listed twelve entries flat, some twice over; it is now grouped by intent, each entry once.</summary>
+/// <summary>Save data is grouped by intent, each entry once.</summary>
 public sealed class SaveDataMenuTests
 {
     [Fact]
-    public void A_plain_save_shows_four_groups_in_order()
+    public void A_plain_save_shows_its_groups_in_order()
     {
         var groups = SaveDataMenu.Build(new SaveDataCapabilities());
-        Assert.Equal(["Trainer", "Items", "World", "File"], groups.Select(g => g.Title));
+        Assert.Equal(["Trainer", "Items", "Gifts", "File"], groups.Select(g => g.Title));
     }
 
     [Fact]
     public void A_rom_hack_engine_without_dex_records_bag_or_gifts_keeps_its_card_and_the_file()
     {
-        // QA 3.2 #1: a hack session opens the hub with only what its own engine backs.
+        // A hack session opens the hub with only what its own engine backs.
         var entries = SaveDataMenu.Build(new SaveDataCapabilities(Pokedex: false, TrainerRecords: false, Bag: false, GiftInbox: false))
             .SelectMany(g => g.Rows).Select(r => r.Entry).ToList();
         Assert.Equal([SaveDataEntry.TrainerCard, SaveDataEntry.RestorePoints, SaveDataEntry.Export, SaveDataEntry.Close], entries);
@@ -85,9 +85,9 @@ public sealed class SaveDataMenuTests
     {
         var plain = SaveDataMenu.Build(new SaveDataCapabilities()).SelectMany(g => g.Rows).Select(r => r.Entry);
         Assert.DoesNotContain(SaveDataEntry.EReader, plain);
-        var world = SaveDataMenu.Build(new SaveDataCapabilities(KeyItemEvents: true, EReader: true)).Single(g => g.Title == "World");
-        Assert.Equal([SaveDataEntry.KeyItemEvents, SaveDataEntry.EReader], world.Rows.Select(r => r.Entry).TakeLast(2));
-        Assert.Equal("enigma-berry", world.Rows.Last().Icon);
+        var gifts = SaveDataMenu.Build(new SaveDataCapabilities(KeyItemEvents: true, EReader: true)).Single(g => g.Title == "Gifts");
+        Assert.Equal([SaveDataEntry.KeyItemEvents, SaveDataEntry.EReader], gifts.Rows.Select(r => r.Entry).TakeLast(2));
+        Assert.Equal("enigma-berry", gifts.Rows.Last().Icon);
     }
 
     [Fact]

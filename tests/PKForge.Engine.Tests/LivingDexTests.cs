@@ -71,8 +71,8 @@ public sealed class LivingDexTests
         Assert.True(empty);
     }
 
-    // GitHub #79: Legends: Arceus and BDSP are generation 8 too, and used to be handed the
-    // Sword/Shield file. Each game family now has its own bundle in its own format.
+    // GitHub #79: Legends: Arceus and BDSP are generation 8 too, but Sword/Shield's file is not
+    // theirs. Each game family has its own bundle in its own format.
     [Theory]
     [InlineData(GameVersion.PLA, typeof(PA8), 242)]
     [InlineData(GameVersion.BD, typeof(PB8), 493)]
@@ -115,7 +115,7 @@ public sealed class LivingDexTests
     }
 
     [Theory]
-    [InlineData(GameVersion.PLA, "dex-g8.bin.gz")]   // the #79 bug: PK8 into a PA8 save
+    [InlineData(GameVersion.PLA, "dex-g8.bin.gz")]   // #79: PK8 into a PA8 save
     [InlineData(GameVersion.BD, "dex-g8.bin.gz")]    // PK8 and PB8 are the same size
     [InlineData(GameVersion.SW, "dex-gen8a.bin.gz")]
     [InlineData(GameVersion.GP, "dex-g7.bin.gz")]    // PK7 and PB7 are the same size

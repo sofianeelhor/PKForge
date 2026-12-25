@@ -24,16 +24,9 @@ public static class LivingDexCatalogBuilder
         return (species, form) => species > 0 && species <= max && personal.IsPresentInGame((ushort)species, (byte)form);
     }
 
-    private static readonly Lazy<GameStrings> Strings = new(() => GameInfo.GetStrings("en"));
 
-    /// <summary>A collectible form's name ("Alola", "Sandy Cloak"...), "" for the base form or when unnamed.</summary>
-    public static string FormName(int species, int form)
-    {
-        if (form == 0 || species <= 0) return "";
-        var strings = Strings.Value;
-        var names = FormConverter.GetFormList((ushort)species, strings.Types, strings.forms, GameInfo.GenderSymbolUnicode, EntityContext.Gen9);
-        return form < names.Length ? names[form] : $"Form {form}";
-    }
+    /// <summary>A collectible form's name ("Alolan", "Sandy Cloak"...), "" for the base form or when unnamed.</summary>
+    public static string FormName(int species, int form) => form == 0 ? "" : PokemonForms.Name(species, form);
 
     private static LivingDexCatalog BuildCore()
     {
@@ -109,6 +102,8 @@ public static class LivingDexSources
         {
             if (slot.Species is null && slot.Box >= 0) free.Add(new SlotRef(slot.Box, slot.Slot));
             if (slot.Species is not > 0) continue; // 0: a ROM hack's Pokémon PKForge cannot name
+            // Let's Go keeps its party in its boxes: a member counts once, as one of the party. Its partner never leaves.
+            if (slot.IsPartner || slot is { Box: >= 0, Also: not null }) continue;
             holdings.Add(new LivingDexHolding(slot.Species.Value, slot.Form, slot.IsShiny, slot.Box, slot.Slot,
                 session.Generation, slot.IsEgg, slot.IsLegal, Nickname: slot.Nickname));
         }
@@ -273,12 +268,12 @@ public sealed class LivingDexExecutor(
             cancellationToken.ThrowIfCancellationRequested();
             var id = touched[i];
             if (!saves.TryGetValue(id, out var save))
-                throw new LivingDexAbortException($"A save in the plan is no longer on the shelf ({id}).");
+                throw new LivingDexAbortException($"A save in the plan is no longer on the shelf.");
             progress?.Report(new LivingDexProgress(LivingDexPhase.Reading, i, touched.Count, $"Reading {save.GameLabel}…", SaveId: id));
             var bytes = (await access.ReadAsync(save.DocumentId, cancellationToken).ConfigureAwait(false)).ToArray();
             if (fingerprints.GetValueOrDefault(id) is { } expected && !string.Equals(expected, LivingDexSources.Fingerprint(bytes), StringComparison.OrdinalIgnoreCase))
                 throw new LivingDexAbortException(
-                    $"{save.GameLabel} changed since the plan was made - is it open in an emulator? Close the game and plan again.");
+                    $"{save.GameLabel} changed since the plan was made. Close it in your emulator and plan again.");
             var session = engine.OpenSession(bytes, save.EngineHint, save.Format);
             var state = new LivingDexStaging.SaveState(save, session, bytes);
             staging.Saves[id] = state;
@@ -318,7 +313,7 @@ public sealed class LivingDexExecutor(
             }
             catch (Exception error) when (error is not OperationCanceledException)
             {
-                staging.Outcomes.Add(Fail(step, error.Message));
+                staging.Outcomes.Add(Fail(step, ErrorText.Plain(error)));
             }
         }
         foreach (var state in staging.Saves.Values)
@@ -355,6 +350,10 @@ public sealed class LivingDexExecutor(
             if (!slotsByKey[step.SourceId!].TryGetValue(at, out var slot) || slot.Species != holding.Species
                 || slot.IsShiny != holding.Shiny || slot.Form != holding.Form || slot.IsEgg)
                 return Fail(step, $"{sourceLabel} no longer has that Pokémon there.");
+            // Let's Go's party always keeps one: said before anything of it lands elsewhere.
+            if (holding.IsParty && source.Session.Storage == StorageShape.OneList
+                && source.PartyReleases.Count + 1 >= source.Snapshot.Slots.Count(s => s.Box == -1 && s.Species is not null))
+                return Fail(step, "Your party needs at least one Pokémon.");
             var export = source.Session.ExportSlot(holding.Box, holding.Slot);
             (bytes, format) = (export.Data, export.Format);
         }
@@ -438,7 +437,9 @@ public sealed class LivingDexExecutor(
         int box, slot;
         if (source is not null)
         {
-            scratch = engine.OpenSession(source.Session.Serialize().ToArray(), source.Save.EngineHint, source.Save.Format);
+            // The save as the plan read it. In a game that keeps its boxes as lists, those written after the
+            // moves before this one have closed up: another Pokémon would stand at its place, and evolve.
+            scratch = engine.OpenSession(source.Original, source.Save.EngineHint, source.Save.Format);
             (box, slot) = (step.Holding!.Box, step.Holding.Slot);
         }
         else
@@ -506,10 +507,20 @@ public sealed class LivingDexExecutor(
                 progress?.Report(new LivingDexProgress(LivingDexPhase.Writing, done, total, $"Writing {state.Save.GameLabel}…", SaveId: state.Save.DocumentId));
                 var current = await access.ReadAsync(state.Save.DocumentId, cancellationToken).ConfigureAwait(false);
                 if (!current.Span.SequenceEqual(state.Original))
-                    throw new LivingDexAbortException($"{state.Save.GameLabel} changed on disk during the run - is it open in an emulator?");
+                    throw new LivingDexAbortException($"{state.Save.GameLabel} changed during the run. Close it in your emulator, then plan again.");
                 var candidate = state.Session.Serialize().ToArray();
-                var receipt = await writer.WriteScopedAsync(state.Save.DocumentId, state.Snapshot, candidate,
-                    new WriteScope([.. state.Scope]), ChangeLine(state), CancellationToken.None).ConfigureAwait(false);
+                SaveWriteReceipt receipt;
+                try
+                {
+                    receipt = await writer.WriteScopedAsync(state.Save.DocumentId, state.Snapshot, candidate,
+                        new WriteScope([.. state.Scope]), ChangeLine(state), CancellationToken.None).ConfigureAwait(false);
+                }
+                catch (SaveWriteInterruptedException)
+                {
+                    // Its file may be cut: it is put back with the others.
+                    written.Add((state, candidate));
+                    throw;
+                }
                 if (receipt.Changed)
                 {
                     written.Add((state, candidate));
@@ -535,10 +546,14 @@ public sealed class LivingDexExecutor(
             var rollbackError = await RollbackAsync(written, bankAdded, bankArranged ? staging.BankArranges : []).ConfigureAwait(false);
             staging.Committed = true;
             var outcomes = staging.Outcomes.Select(o => o.Status == LivingDexStepStatus.Staged
-                ? o with { Status = LivingDexStepStatus.Failed, Message = cancelled ? "Cancelled." : "Undone." } : o).ToList();
+                ? o with { Status = LivingDexStepStatus.Failed, Message = cancelled ? "Canceled." : "Undone." } : o).ToList();
+            // A refused write says of its own save that nothing was written: said once, and of the whole run.
+            var why = ErrorText.Plain(error).Replace(" Nothing was written.", "", StringComparison.Ordinal);
             var summary = cancelled
-                ? rolledBack ? "Cancelled: every save was put back exactly as it was." : "Cancelled before anything was written."
-                : $"Stopped: {error.Message} " + (rolledBack ? "Every save was put back exactly as it was." : "Nothing was written.");
+                ? !rolledBack ? "Canceled before anything was written." : rollbackError is null ? "Canceled: every save was put back exactly as it was." : "Canceled."
+                // A save that was cut has been put back by now, or is the rollback's own problem.
+                : $"Stopped: {(error is SaveWriteInterruptedException ? "A save couldn't be written." : why)}"
+                    + (!rolledBack ? why.Contains("nothing was written", StringComparison.Ordinal) ? "" : " Nothing was written." : rollbackError is null ? " Every save was put back exactly as it was." : "");
             if (rollbackError is not null) summary += $" Rollback problem: {rollbackError} Use Restore points to recover.";
             progress?.Report(new LivingDexProgress(LivingDexPhase.Finished, total, total, summary));
             return new LivingDexRunResult(false, rolledBack, summary, outcomes, backups, plan.CoveredBefore, plan.CoveredBefore, error.Message);
@@ -598,7 +613,7 @@ public sealed class LivingDexExecutor(
             }
             catch (Exception error)
             {
-                problem ??= $"{state.Save.GameLabel}: {error.Message}";
+                problem ??= $"{state.Save.GameLabel}: {ErrorText.Plain(error)}";
             }
         }
         try
@@ -608,7 +623,7 @@ public sealed class LivingDexExecutor(
         }
         catch (Exception error)
         {
-            problem ??= $"Bank: {error.Message}";
+            problem ??= $"Bank: {ErrorText.Plain(error)}";
         }
         return problem;
     }

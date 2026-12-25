@@ -83,8 +83,6 @@ public interface IPokemonHistoryStore
 
     void Save(PokemonHistoryRecord record);
 
-    IReadOnlyList<PokemonHistoryRecord> All();
-
     /// <summary>Finds, changes and saves a record as one step, so a record merged in meanwhile (a
     /// folder sync) is not overwritten by a copy read before it.</summary>
     PokemonHistoryRecord Update(IEnumerable<string> souls, Func<PokemonHistoryRecord?, PokemonHistoryRecord> change)

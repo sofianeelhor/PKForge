@@ -245,7 +245,8 @@ internal class CfruEngineSession : ISaveEngineSession
             mon.PartyStats ?? Game.ComputeStats(mon),
             mon.CurrentHp,
             Traits: look.Traits,
-            MoveNames: HackNames.UnmappedMoves(moves, Game.MoveToNational, Game.MoveName));
+            MoveNames: HackNames.UnmappedMoves(moves, Game.MoveToNational, Game.MoveName),
+            FormName: CfruForms.WordOf(HackOf(mon), species));
 
         static EntityDetail Empty(int box, int slot) => new(box, slot, true, 0, string.Empty, 0, string.Empty, 0, 0, 0, 0, 0, 0, 0, 0, [0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0], false, 0, string.Empty);
     }
@@ -271,7 +272,7 @@ internal class CfruEngineSession : ISaveEngineSession
         if (edit.Nickname is { Length: > 0 } nickname && nickname != mon.Nickname)
             mon.Nickname = nickname;
         // Only a CHANGED level rewrites EXP: the editor always sends its level field,
-        // and snapping EXP to the level floor on a no-op save silently erased progress.
+        // and snapping EXP to the level floor on a no-op save would silently erase progress.
         if (edit.Level is { } level && Math.Clamp(level, 1, 100) != mon.Level)
             SetLevel(mon, level);
         if (edit.Nature is { } nature && nature != mon.Nature)
@@ -463,7 +464,7 @@ internal class CfruEngineSession : ISaveEngineSession
         var destinationBytes = new byte[destination.Size];
         destination.Buffer.AsSpan(destination.Offset, destination.Size).CopyTo(destinationBytes);
         // Any non-empty occupant is a Pokémon to keep: LooksValid rejects EXP 0, which a
-        // level-1 Pokémon stores, and treating it as empty overwrote it.
+        // level-1 Pokémon stores, and one taken for empty would be overwritten.
         var occupied = !destination.IsEmpty;
         if (source.Party && occupied && !destination.CanEnterParty)
             throw new InvalidOperationException("The Pokémon in that box slot cannot be read, so it cannot swap into the party.");
@@ -750,7 +751,7 @@ internal class CfruEngineSession : ISaveEngineSession
     {
         var set = new ShowdownSet(text);
         if (set.Species == 0)
-            return new GenerationOutcome(false, "Could not read the set (no species).");
+            return new GenerationOutcome(false, "That text can't be read: there's no Pokémon in it.");
         var strings = GameInfo.GetStrings("en");
         var speciesName = set.Species < strings.specieslist.Length ? strings.specieslist[set.Species] : string.Empty;
         Span<string> moves = [.. set.Moves.Select(move => move > 0 && move < strings.movelist.Length ? strings.movelist[move] : string.Empty)];
@@ -764,7 +765,7 @@ internal class CfruEngineSession : ISaveEngineSession
         var species = Game.SpeciesIdByName(speciesName);
         if (species <= 0)
             return new GenerationOutcome(false,
-                $"{(speciesName.Length == 0 ? "That Pokémon" : speciesName)} is not in {_profile.GameName}'s species table.");
+                $"{(speciesName.Length == 0 ? "That Pokémon" : speciesName)} isn't in {_profile.GameName}.");
 
         var scratch = new byte[PcMonSize];
         var mon = new RadicalRedMon(scratch, 0, false, Game);
@@ -812,10 +813,10 @@ internal class CfruEngineSession : ISaveEngineSession
 
         var dropped = moveNames.Count(name => name.Length > 0 && Game.MoveIdByName(name) == 0);
         var note = dropped > 0
-            ? $" ({dropped} move(s) skipped: not in {_profile.GameName}'s verified move table)"
+            ? $" {Words.Count(dropped, "move")} left out: the game doesn't have {(dropped == 1 ? "it" : "them")}."
             : string.Empty;
         return new GenerationOutcome(true,
-            $"{Game.SpeciesName(species)} generated for {_profile.GameName} from the ROM's tables (no legality data exists for this hack).{note}");
+            $"Created, but {_profile.GameName} has no legality check.{note}");
     }
 
     // ── Trainer / boxes / dex ──
@@ -899,12 +900,14 @@ internal class CfruEngineSession : ISaveEngineSession
     private static int HeldItemId(RadicalRedMon mon) =>
         mon.HeldItem == 0 ? 0 : mon.Data.ItemToNational(mon.HeldItem) is > 0 and var national ? national : -1;
 
+    private static CfruHack HackOf(RadicalRedMon mon) => mon.Data is GsChronicles.GsChroniclesData ? CfruHack.GsChronicles : CfruHack.RadicalRed;
+
     /// <summary>Species, form and sprite traits of a mon, the form recovered from the hack's species name.</summary>
     private static (int National, int Form, SpriteTraits Traits) LookOf(RadicalRedMon mon)
     {
         var national = mon.Data.NationalIdOf(mon.Species);
-        var (form, traits) = RomhackForms.Resolve(national, mon.Data.SpeciesName(mon.Species));
-        return (national, form, traits with { Female = mon.Data.GenderOf(mon.Pid, mon.Species) == 1 });
+        var (form, traits) = CfruForms.LookOf(HackOf(mon), mon.Species);
+        return (national, form, traits with { Female = traits.Female || mon.Data.GenderOf(mon.Pid, mon.Species) == 1 });
     }
 
     private SlotSummary SlotOf(int box, int slot, RadicalRedMon mon)
@@ -970,11 +973,12 @@ internal class CfruEngineSession : ISaveEngineSession
     public IReadOnlyList<string> GetHeldItemNames() => _heldItemNames ??= HackNames.NationalItems(Game.ItemFromNational);
 
     public IReadOnlyList<string> GetFormChoices(int species) => [""];
-    public IReadOnlyList<int> GetSpeciesTypes(int species) => Game.TypesOf(species);
+    // Asked by national number, like every session: the hack's own species id is another one.
+    public IReadOnlyList<int> GetSpeciesTypes(int species) => Game.SpeciesFromNational(species) is > 0 and var own ? Game.TypesOf(own) : CfruNationalTraits.TypesOf(species, 0);
 
     public BaseStats GetBaseStats(int species)
     {
-        var stats = Game.BaseStats(species);
+        var stats = Game.SpeciesFromNational(species) is > 0 and var own ? Game.BaseStats(own) : CfruNationalTraits.BaseStats(species, 0);
         return new BaseStats(stats[0], stats[1], stats[2], stats[3], stats[4], stats[5]);
     }
 
@@ -1022,6 +1026,9 @@ internal class CfruEngineSession : ISaveEngineSession
     }
 
     public TrainingCaps GetTrainingCaps() => new(31, 255);
+
+    public BaseStats GetBaseStatsAt(int box, int slot) =>
+        TryMon(box, slot) is { IsEmpty: false } mon ? BaseStats.Of(Game.BaseStats(mon.Species)) : BaseStats.None;
 
     public bool RerollNatureKeepShiny(int box, int slot, int nature)
     {
@@ -1195,8 +1202,6 @@ internal class CfruEngineSession : ISaveEngineSession
     public TrainerRecordsInfo GetTrainerRecords() => new(false, []);
     public TrainerStats GetTrainerStats() => new(false, 0, 0, 0, false, 0, 0, false, 0, 0);
     public void SetTrainerStats(TrainerStatsEdit edit) => throw NotYet("Trainer statistics");
-    public bool SupportsRTCRepair => false;
-    public void RepairRTC() { }
 
     public MetInfo GetMetInfo(int box, int slot) => throw NotYet("Met/origin editing");
     public void ApplyMetEdit(int box, int slot, MetEdit edit) => throw NotYet("Met/origin editing");
@@ -1293,11 +1298,10 @@ internal class CfruEngineSession : ISaveEngineSession
     public PokerusInfo GetPokerus(int box, int slot) => new(false, PokerusStatus.Susceptible, 0, 0);
     public void SetPokerus(int box, int slot, PokerusStatus status) { }
     public IReadOnlyList<RibbonEntry> GetRibbons(int box, int slot) => [];
+    public bool KeepsRibbons => false;
     public void SetRibbon(int box, int slot, string id, int value) { }
     public AffixedRibbonInfo GetAffixedRibbon(int box, int slot) => new(false, -1, string.Empty, []);
     public void SetAffixedRibbon(int box, int slot, int ribbonIndex) { }
-    public IReadOnlyDictionary<string, int> GetObtainableRibbonMaxima(int box, int slot) =>
-        new Dictionary<string, int>();
     public int AwardAllObtainableRibbons(int box, int slot) => 0;
     public bool SupportsLegalityAnalysis => false;
 
@@ -1308,7 +1312,7 @@ internal class CfruEngineSession : ISaveEngineSession
     public void Dispose() => _disposed = true;
 
     private NotSupportedException NotYet(string what) =>
-        new($"{what} is not available for Pokémon {_profile.GameName} yet.");
+        HackRefusal.NotYet($"{what} is not available for Pokémon {_profile.GameName} yet.");
 
     // ── Raw box region I/O ──
     // CFRU loads sector 30 and sector 31 to RAM addresses 0xFF0 apart, so the RAM

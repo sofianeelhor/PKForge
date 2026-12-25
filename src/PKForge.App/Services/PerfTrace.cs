@@ -21,6 +21,15 @@ public static class PerfTrace
     [Conditional("DEBUG"), Conditional("DIAGNOSTIC")]
     public static void Park(string line) => Console.WriteLine("PKF-PARK " + line);
 
+    /// <summary>A menu sound that played: "PKF-SOUND …" in logcat.</summary>
+    [Conditional("DEBUG"), Conditional("DIAGNOSTIC")]
+    public static void Sound(MenuSound sound, float rate, int stream) =>
+        Console.WriteLine($"PKF-SOUND {sound}{(rate == 1 ? "" : $" x{rate:0.00}")} stream={stream}");
+
+    /// <summary>One of PKForge's tracks came in, at this sample of what was given: "PKF-MUSIC …" in logcat.</summary>
+    [Conditional("DEBUG"), Conditional("DIAGNOSTIC")]
+    public static void Music(string track, long frame) => Console.WriteLine($"PKF-MUSIC {track} comes in at {frame}");
+
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, long> Marks = new(StringComparer.Ordinal);
 
     /// <summary>Starts a named span that a later <see cref="Since"/> (often on another screen) closes.</summary>

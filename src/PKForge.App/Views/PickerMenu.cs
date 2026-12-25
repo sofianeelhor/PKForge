@@ -21,6 +21,8 @@ public sealed record PickItem(int Id, string Name, string? IconPath = null, stri
     public bool Muted { get; init; }
     /// <summary>Search also matches this text (a move's type, an ability's slot).</summary>
     public string? Keywords { get; init; }
+    /// <summary>Stats it raises (▲, red) and lowers (▼, blue), drawn before <see cref="Detail"/> (a nature's).</summary>
+    public IReadOnlyList<(bool Up, string Stat)>? Marks { get; init; }
 }
 
 /// <summary>
@@ -30,20 +32,24 @@ public sealed record PickItem(int Id, string Name, string? IconPath = null, stri
 public sealed record PickerFilter(string OnLabel, string OffLabel, Func<PickItem, bool> Keep, bool StartOn = true);
 
 /// <summary>
-/// A live panel under a picker's list that follows the highlighted row (the nature
-/// picker's stat preview). With a panel, a tap highlights instead of picking so touch
-/// users see the preview too (every picker now works that way: a tap aims, a second tap picks).
+/// A live card beside a picker's list that follows the highlighted row (the move's card, the
+/// nature's stat hexagon): a view laid over the space the picker leaves, or, with
+/// <see cref="Paint"/>, a card the picker paints there itself (it gets the redraw to call when a
+/// sprite arrives). A tap aims a row and a second tap picks, so touch users see the card too.
 /// </summary>
-public sealed record PickerPreview(View Panel, Action<PickItem?> OnHighlight);
+public sealed record PickerPreview(View? Panel, Action<PickItem?> OnHighlight)
+{
+    public Action<SKCanvas, SKRect, Action>? Paint { get; init; }
+}
 
 /// <summary>
 /// The searchable choice window for big lists (held items, moves, abilities, balls…), painted
-/// in the DA by <see cref="PickerPaint"/>. Touch: tap the search plate to type (the list
+/// in the pop-ups' language by <see cref="PickerCard"/>. Touch: tap the search plate to type (the list
 /// follows each key), tap a row to aim it and tap it again to pick, drag to scroll. Pad: the
 /// d-pad moves the chip, L/R page, A picks, Y flips the filter, X cuts to a type, Select
 /// searches, B cancels. Owns the gamepad while open.
 /// </summary>
-public sealed class PickerMenu : IPadHandler
+public sealed partial class PickerMenu : IPadHandler
 {
     // Decoded row art by file path, shared by every picker: a list of 2000 items decodes each
     // sprite once, and only when its row first scrolls into view.
@@ -64,6 +70,7 @@ public sealed class PickerMenu : IPadHandler
     private readonly PickerPreview? _livePreview;
     private readonly PickerFilter? _filter;
     private readonly bool _detailRows;
+    private readonly bool _icons;
     private readonly Dictionary<PickItem, PickerLine> _lines = [];
     private bool _filterOn;
     // Lists of moves can be cut to one type (X): every type present in the list is offered.
@@ -79,12 +86,9 @@ public sealed class PickerMenu : IPadHandler
     private bool _busy; // a search prompt or the type menu is open over the picker
     private bool _closed;
     private PickerHits? _hits;
-    private SKPoint? _pressedAt;
-    private float _pressedOffset;
-    private bool _dragged;
+    private readonly FingerTracker _finger;
+    private bool _stopped; // the finger came down on the list still moving
     private float _velocity; // design pixels per millisecond, for the fling
-    private long _lastMove;
-    private float _lastY;
     private VsyncLoop? _fling;
 
     public static Task<PickItem?> ShowAsync(Grid host, string title, IReadOnlyList<PickItem> items, int? currentId = null,
@@ -97,6 +101,8 @@ public sealed class PickerMenu : IPadHandler
         _host = host;
         _all = items;
         _title = Kit.Tidy(title);
+        // The page for the fingers shows who it is about itself.
+        if (_touch) livePreview = null;
         _livePreview = livePreview;
         _filter = filter;
         // The current value always stays reachable: a filter that would hide it starts off.
@@ -104,22 +110,26 @@ public sealed class PickerMenu : IPadHandler
             && (currentId is not { } cur || items.FirstOrDefault(x => x.Id == cur) is not { } held || filter.Keep(held));
         _hasTypes = items.Count(x => x.TypeId is not null) > 1;
         _detailRows = items.Any(x => x.Detail is not null);
+        _icons = items.Any(x => !string.IsNullOrEmpty(x.IconPath));
         _filtered = Filter("");
         _router = IPlatformApplication.Current?.Services.GetService<GamepadRouter>();
 
+        _currentId = currentId;
         if (currentId is { } id)
         {
             var current = _filtered.FindIndex(x => x.Id == id);
             if (current >= 0) _index = current;
         }
 
+        _finger = new(Invalidate);
+        if (_touch) _board = new(_canvas, Invalidate) { Busy = () => _busy || _closed };
         _canvas.PaintSurface += PaintGuard.Wrap("PickerMenu.OnPaint", OnPaint);
-        _canvas.Touch += OnTouch;
+        _canvas.Touch += TouchGuard.Wrap("PickerMenu.OnTouch", OnTouch);
         _overlay = Kit.AttachOverlay(host, _canvas);
-        if (livePreview is not null)
+        if (livePreview?.Panel is not null)
         {
             // The live card rides over the frame the painter leaves for it (placed on paint).
-            livePreview.Panel.HorizontalOptions = LayoutOptions.Start;
+            livePreview.Panel!.HorizontalOptions = LayoutOptions.Start;
             livePreview.Panel.VerticalOptions = LayoutOptions.Start;
             livePreview.Panel.IsVisible = false;
             _overlay.Add(livePreview.Panel);
@@ -152,7 +162,7 @@ public sealed class PickerMenu : IPadHandler
             item.TypeId is { } t ? TypeFacts.Name(t) : null,
             item.TypeId is { } tc ? InfoKit.TypeColor(tc).ToSKColor() : null,
             item.Category is { } k ? (int)k : null,
-            item.Tag, item.TagColor?.ToSKColor(), item.Muted, item.TypeId);
+            item.Tag, item.TagColor?.ToSKColor(), item.Muted, item.TypeId) { Marks = item.Marks };
         _lines[item] = line;
         return line;
     }
@@ -186,25 +196,19 @@ public sealed class PickerMenu : IPadHandler
     {
         var chips = new List<PickerChip>();
         if (_hasTypes)
-            chips.Add(new PickerChip(_typeFilter is { } t ? $"✓ {TypeFacts.Name(t)}" : "Type: All", _typeFilter is not null,
+            chips.Add(new PickerChip(_typeFilter is { } t ? TypeFacts.Name(t) : "All types", _typeFilter is not null,
                 _typeFilter is { } tc ? InfoKit.TypeColor(tc).ToSKColor() : null));
-        if (_filter is not null)
-            chips.Add(new PickerChip(_filterOn ? $"✓ {_filter.OnLabel}" : _filter.OffLabel, _filterOn));
-        var keys = new List<(string, string)> { ("A", "Pick") };
+        if (_filter is not null) chips.Add(new PickerChip(_filter.OnLabel, _filterOn));
+        var keys = new List<(string, string)> { ("A", "Choose") };
         if (_hasTypes) keys.Add(("X", "Type"));
-        if (_filter is not null) keys.Add(("Y", "Filter"));
-        keys.Add(("L/R", "Page"));
-        keys.Add(("B", "Cancel"));
-        return new PickerScene(_title, _query, _filtered.Count, LineOf, _index, _offset, chips, StatusText(), keys,
-            _detailRows, _livePreview is not null, (c, r, k) => InfoKit.CategoryIcon.DrawCategory(c, r, (MoveCategory)k),
-            TypePlates.Paint);
-    }
-
-    private string StatusText()
-    {
-        var current = Current;
-        if (current is null) return _filtered.Count == 0 ? "A picks: (nothing matches)" : "";
-        return _armed ? $"A or tap again picks: {current.Name}" : $"A picks: {current.Name}";
+        if (_filter is not null) keys.Add(("Y", _filter.OnLabel));
+        keys.Add(("-", "Search"));
+        keys.Add(("LR", "Page"));
+        keys.Add(("B", "Back"));
+        Action<SKCanvas, SKRect>? paint = _livePreview?.Paint is { } own ? (c, r) => own(c, r, Invalidate) : null;
+        return new PickerScene(_title, _query, _filtered.Count, LineOf, _index, _offset, chips, keys,
+            _detailRows, _icons, _livePreview is not null, (c, r, k) => PickerCard.CategoryPlate(c, r, (MoveCategory)k),
+            TypePlates.Paint, paint);
     }
 
     private PickItem? Current => _index >= 0 && _index < _filtered.Count ? _filtered[_index] : null;
@@ -212,8 +216,8 @@ public sealed class PickerMenu : IPadHandler
     private void OnPaint(object? sender, SKPaintSurfaceEventArgs args)
     {
         args.Surface.Canvas.Clear(SKColors.Transparent);
-        var face = BoxBrowserPage.PixelTypeface();
-        _hits = PickerPaint.Paint(args.Surface.Canvas, args.Info, Scene(), face);
+        if (_board is { } board) { board.Paint(args.Surface.Canvas, args.Info, PaintTouch); return; }
+        _hits = Paint(args.Surface.Canvas, args.Info);
         // The first paint learns the list's height: centre the current value, keep the chip in view.
         var before = _offset;
         if (_centerPending)
@@ -224,9 +228,48 @@ public sealed class PickerMenu : IPadHandler
         else if (_keepPending) KeepInView();
         _keepPending = false;
         _offset = Math.Clamp(_offset, 0f, _hits.MaxOffset);
-        if (MathF.Abs(before - _offset) > 0.01f) _hits = PickerPaint.Paint(ClearAndGet(args), args.Info, Scene(), face);
+        if (MathF.Abs(before - _offset) > 0.01f) _hits = Paint(ClearAndGet(args), args.Info);
+        Light(args.Surface.Canvas, args.Info, _hits);
         PlacePreview(args.Info);
     }
+
+    /// <summary>What a finger presses lights at once.</summary>
+    private void Light(SKCanvas c, SKImageInfo info, PickerHits hits)
+    {
+        if (_busy || _finger.Pressed is not { } at) return;
+        SKRect Under(IEnumerable<SKRect> places) => places.FirstOrDefault(r => r.Contains(at));
+        var key = Under(hits.Keys.Select(k => k.Rect));
+        var row = key.IsEmpty && !_stopped && hits.List.Contains(at) ? Under(hits.Rows.Select(r => r.Rect)) : SKRect.Empty;
+        var chip = key.IsEmpty && row.IsEmpty ? Under(hits.Chips) : SKRect.Empty;
+        var lit = !key.IsEmpty ? key : !row.IsEmpty ? row : chip;
+        if (lit.IsEmpty) return;
+        c.Save();
+        if (!row.IsEmpty) c.ClipRect(hits.List);
+        if (!SaveDial.Over(_host))
+        {
+            using var over = new SKPaint { Color = SKColors.White.WithAlpha(0x30) };
+            c.DrawRectPx(lit, over);
+            c.Restore();
+            return;
+        }
+        var page = new ChipPage(info);
+        page.Enter(c);
+        var ((left, top), (right, bottom)) = (Art(lit.Left, lit.Top), Art(lit.Right, lit.Bottom));
+        var (bend, foot) = (Dial.E((top + bottom) / 2), new Dial(page).Foot);
+        var shape = !key.IsEmpty ? DialArt.Lean(left + 1, right - 1, foot + 3, foot + 27, 0)
+            : !row.IsEmpty ? Dial.Arc(left - bend, right - bend - (hits.MaxOffset > 0 ? 8 : 0), top, bottom - 3, 3, 3, 3, 3)
+            : DialArt.Lean(left, right - 4, top + 4, bottom - 4, 3);
+        var t = DialTone.Current;
+        var light = (t.Light ? t.GlossTop : SKColors.White).WithAlpha(0x46);
+        new ChipArt(c, page).Plate(shape, new DialPlate(light, light, t.Rim, 1.5f));
+        c.Restore();
+
+        (float X, float Y) Art(float x, float y) => page.ToArt(new(x, y)) is var p ? (p.X, p.Y) : default;
+    }
+
+    // Over the save page the list opens on the page itself, beside the disc.
+    private PickerHits Paint(SKCanvas canvas, SKImageInfo info) =>
+        SaveDial.Over(_host) ? SaveDial.PaintPick(canvas, info, Scene()) : PickerCard.Paint(canvas, info, Scene());
 
     private static SKCanvas ClearAndGet(SKPaintSurfaceEventArgs args)
     {
@@ -245,7 +288,7 @@ public sealed class PickerMenu : IPadHandler
     /// <summary>Lays the live card over the frame the painter left for it, in device-independent units.</summary>
     private void PlacePreview(SKImageInfo info)
     {
-        if (_livePreview is null || _hits is not { } hits || hits.Side.IsEmpty || _canvas.Width <= 0) return;
+        if (_livePreview?.Panel is null || _hits is not { } hits || hits.Side.IsEmpty || _canvas.Width <= 0) return;
         var scale = (float)(info.Width / _canvas.Width);
         var side = hits.Side;
         var panel = _livePreview.Panel;
@@ -265,44 +308,23 @@ public sealed class PickerMenu : IPadHandler
 
     private void OnTouch(object? sender, SKTouchEventArgs args)
     {
-        args.Handled = true;
-        if (_hits is not { } hits || _busy) return;
-        var at = args.Location;
-        switch (args.ActionType)
+        if (_board is { } board) { board.Touch(args); return; }
+        var result = _finger.Handle(_canvas, args);
+        if (_hits is not { } hits || _busy || _closed) { _finger.Drop(); return; }
+        if (args.ActionType == SKTouchAction.Pressed && _finger.Pressed == args.Location)
         {
-            case SKTouchAction.Pressed:
-                StopFling();
-                _pressedAt = at;
-                _pressedOffset = _offset;
-                _dragged = false;
-                _velocity = 0;
-                _lastY = at.Y;
-                _lastMove = Environment.TickCount64;
-                return;
-            case SKTouchAction.Moved when _pressedAt is { } start && hits.List.Contains(start):
-            {
-                var dy = (start.Y - at.Y) / hits.Unit;
-                if (!_dragged && MathF.Abs(dy) < hits.RowHeight / 4f) return;
-                _dragged = true;
-                _offset = Math.Clamp(_pressedOffset + dy, 0f, hits.MaxOffset);
-                var now = Environment.TickCount64;
-                var dt = Math.Max(1, now - _lastMove);
-                _velocity = 0.6f * _velocity + 0.4f * ((_lastY - at.Y) / hits.Unit / dt);
-                _lastY = at.Y;
-                _lastMove = now;
-                Invalidate();
-                return;
-            }
-            case SKTouchAction.Released:
-                var tapped = !_dragged;
-                _pressedAt = null;
-                if (tapped) OnTap(hits, at);
-                else if (Environment.TickCount64 - _lastMove < 80 && MathF.Abs(_velocity) > 0.3f) StartFling();
-                return;
-            case SKTouchAction.Cancelled:
-                _pressedAt = null;
-                return;
+            // A finger that stops the list only stops it: it would take the row that happened to pass under it.
+            _stopped = _fling is { IsRunning: true } && hits.List.Contains(args.Location);
+            StopFling();
+            return;
         }
+        if (result == FingerResult.Tap && !_stopped) OnTap(hits, _finger.Start);
+        if (result is FingerResult.None or FingerResult.Tap or FingerResult.Cancelled || !hits.List.Contains(_finger.Start)) return;
+        _offset = Math.Clamp(_offset - _finger.Delta.Y / hits.Unit, 0f, hits.MaxOffset);
+        Invalidate();
+        if (result == FingerResult.Drag) return;
+        _velocity = -_finger.Speed.Y / hits.Unit;
+        if (MathF.Abs(_velocity) > 0.3f) StartFling();
     }
 
     private void StartFling()
@@ -333,7 +355,9 @@ public sealed class PickerMenu : IPadHandler
                 case "A": PickHighlighted(); break;
                 case "X": _ = ChooseTypeAsync(); break;
                 case "Y": ToggleFilter(); break;
-                case "L/R": Page(1); break;
+                case "-": _ = SearchAsync(); break;
+                // It has two places, L's the one on the left.
+                case "LR": Page(hits.Keys.Any(k => k.Key == key && k.Rect.Left > rect.Left) ? -1 : 1); break;
                 default: Close(null); break;
             }
             return;
@@ -351,7 +375,7 @@ public sealed class PickerMenu : IPadHandler
         foreach (var (index, rect) in hits.Rows)
         {
             if (!rect.Contains(at) || !hits.List.Contains(at)) continue;
-            // A tap aims the row (the status line and live card follow); a second tap on it picks.
+            // A tap aims the row (the live card follows); a second tap on it picks.
             if (index == _index && _armed) { PickHighlighted(); return; }
             _index = index;
             _armed = true;
@@ -365,7 +389,11 @@ public sealed class PickerMenu : IPadHandler
 
     public bool OnPadButton(PadButton button)
     {
-        if (_busy) return true;
+        if (_busy) { _router?.Still(); return true; }
+        // A button takes over from the finger.
+        _finger.Drop();
+        _board?.Drop();
+        _byPad = true;
         switch (button)
         {
             case PadButton.Up: Move(-1); return true;
@@ -387,9 +415,11 @@ public sealed class PickerMenu : IPadHandler
 
     private void Move(int delta)
     {
+        var to = Math.Clamp(_index + delta, 0, Math.Max(0, _filtered.Count - 1));
+        if (to == _index) _router?.Still();
         if (_filtered.Count == 0) return;
         StopFling();
-        _index = Math.Clamp(_index + delta, 0, _filtered.Count - 1);
+        _index = to;
         _armed = false;
         _keepPending = true;
         UpdatePreview();
@@ -449,7 +479,7 @@ public sealed class PickerMenu : IPadHandler
         _filtered = Filter(_query);
         _index = keepId is { } id ? Math.Max(0, _filtered.FindIndex(x => x.Id == id)) : 0;
         _armed = false;
-        if (keepId is null) _offset = 0;
+        if (keepId is null) { _offset = 0; _list?.Set(0); }
         else _centerPending = true;
         UpdatePreview();
     }
@@ -470,6 +500,8 @@ public sealed class PickerMenu : IPadHandler
         if (_closed) return;
         _closed = true;
         StopFling();
+        _board?.Free();
+        _list?.Free();
         _router?.Remove(this);
         _host.Remove(_overlay);
         _result.TrySetResult(result);

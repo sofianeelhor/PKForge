@@ -55,7 +55,8 @@ public static class DexModeSources
         if (session is SaveEngineSession engine)
         {
             var save = engine.SaveFile;
-            for (var slot = 0; slot < save.PartyCount; slot++) Add(save.GetPartySlotAtIndex(slot), -1, slot);
+            // Let's Go's party is in its boxes: read there, once.
+            for (var slot = 0; save.HasParty && slot < save.PartyCount; slot++) Add(save.GetPartySlotAtIndex(slot), -1, slot);
             for (var box = 0; box < save.BoxCount; box++)
                 for (var slot = 0; slot < save.BoxSlotCount; slot++)
                     Add(save.GetBoxSlotAtIndex(box, slot), box, slot);

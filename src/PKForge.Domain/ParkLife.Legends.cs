@@ -613,7 +613,7 @@ public sealed partial class ParkLife
         return true;
     }
 
-    // The beasts lie down in a ring; Ho-Oh comes down among them in a burst of colour and they rise.
+    // The beasts lie down in a ring; Ho-Oh comes down among them in a burst of color and they rise.
     private bool PlanBurnedTower(ParkActor hoOh, long now)
     {
         var beasts = ParkLegends.Beasts.Select(s => Present(s, hoOh)).OfType<ParkActor>().Where(b => Free(b)).ToArray();
@@ -643,8 +643,8 @@ public sealed partial class ParkLife
         var names = Names(beasts);
         script.Then(hoOh, new Spark(ParkEffectKind.Rainbow), new Ascend(1500), new Act(ParkPose.Idle, 1200), new Descend(HomeLanding(hoOh), 1500),
             new Journal(beasts.Length == 1
-                ? $"{names} lay down as if in the ashes of the Burned Tower. {h} came down beside it in a burst of colour, and it rose again."
-                : $"{names} lay down as if in the ashes of the Burned Tower. {h} came down among them in a burst of colour, and they rose again, as they did long ago.",
+                ? $"{names} lay down as if in the ashes of the Burned Tower. {h} came down beside it in a burst of color, and it rose again."
+                : $"{names} lay down as if in the ashes of the Burned Tower. {h} came down among them in a burst of color, and they rose again, as they did long ago.",
                 beasts[0].Resident.Id, ParkSocialEventKind.Bond));
         var legend = ParkLegend.BurnedTower;
         var fanfare = Fanfare(legend, $"{h} came down among {names}!");

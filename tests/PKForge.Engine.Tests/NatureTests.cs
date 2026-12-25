@@ -7,7 +7,7 @@ namespace PKForge.Engine.Tests;
 
 /// <summary>
 /// Gen 3 natures derive from the PID: setting Nature must re-roll the personality bits,
-/// or the edit silently reverts on read. Reported on Emerald (1.2.0).
+/// or the edit silently reverts on read.
 /// </summary>
 public sealed class NatureTests
 {

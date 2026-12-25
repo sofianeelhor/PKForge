@@ -78,9 +78,9 @@ public sealed class AwardsEditingTests
     }
 
     /// <summary>
-    /// The 3.2.0 crash: removing ribbons from an Emerald Pokémon PKForge generated. Gen 3's
-    /// "memory" counts are totals of its contest and battle ribbons (get-only in PK3): they are
-    /// marked read-only, refused with a message instead of half-written, and "remove all" skips them.
+    /// Removing ribbons from an Emerald Pokémon PKForge generated. Gen 3's "memory" counts are
+    /// totals of its contest and battle ribbons (get-only in PK3): they are marked read-only,
+    /// refused with a message instead of half-written, and "remove all" skips them.
     /// </summary>
     [Fact]
     public void GeneratedEmeraldPokemonRefusesItsDerivedRibbonTotalsAndRemovesTheRest()

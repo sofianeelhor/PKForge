@@ -5,8 +5,8 @@ using SkiaSharp;
 
 namespace PKForge.App.Views;
 
-/// <summary>The park on screen: the map, its life (<see cref="ParkLife"/>) and the camera. The same
-/// scene paints the page and the widget frames.</summary>
+/// <summary>The park on screen: the map, its life (<see cref="ParkLife"/>) and the camera. No name, caption
+/// or banner here: the page draws its own interface over it.</summary>
 public sealed class PokeparkScene(ISpriteService sprites, PokeparkSpriteService walking)
 {
     private readonly System.Runtime.CompilerServices.ConditionalWeakTable<SKBitmap, FrameBounds> _visibleBounds = new();
@@ -16,7 +16,6 @@ public sealed class PokeparkScene(ISpriteService sprites, PokeparkSpriteService 
     private static ParkMap Map => ParkMap.Park;
     private readonly ParkLife _life = new(ParkMap.Park, []);
     private ParkCamera _camera = new(1, 0, 0);
-    private float _drawWidth = 1, _drawHeight = 1;
     private long? _cameraTime;
 
     /// <summary>The park's life, for the page: needs, moments, commands.</summary>
@@ -30,8 +29,25 @@ public sealed class PokeparkScene(ISpriteService sprites, PokeparkSpriteService 
     /// <summary>Hide and seek with the pad: the place the player is about to look.</summary>
     public ParkPoint? SeekCursor { get; set; }
 
-    /// <summary>Screen pixels hidden at the bottom by the card: the camera keeps the selected Pokémon above them.</summary>
-    public float CoveredBottom { get; set; }
+    /// <summary>How dark the park goes behind the interface, 0 to 1. Those in <see cref="Lit"/> stay in the light.</summary>
+    public float Dim { get; set; }
+
+    /// <summary>The Pokémon outlined in white: the one aimed at, or everyone a choice is about.</summary>
+    public IReadOnlySet<string> Lit { get; set; } = new HashSet<string>();
+
+    /// <summary>How a Pokémon shows for a moment: another species, or its shape gone white (evolving).</summary>
+    public Func<ParkActor, (int Species, int Form, float White)?>? Guise { get; set; }
+
+    /// <summary>Where the one followed stands in the view, from its middle, in views (0.25: a quarter to the right).</summary>
+    public SKPoint Shift { get; set; }
+
+    /// <summary>The camera of the last frame.</summary>
+    public ParkCamera Camera => _camera;
+
+    private IReadOnlyDictionary<string, SKRect> _boxes = new Dictionary<string, SKRect>();
+
+    /// <summary>What a Pokémon covers of the map in the last frame, in art pixels; null when it is not drawn.</summary>
+    public SKRect? BoxOf(string id) => _boxes.TryGetValue(id, out var box) ? box : null;
 
     /// <summary>The page's camera: touch and the pad move it, drawing reads it.</summary>
     public ParkViewport Viewport { get; } = new(ParkMap.Park.Width, ParkMap.Park.Height);
@@ -50,14 +66,15 @@ public sealed class PokeparkScene(ISpriteService sprites, PokeparkSpriteService 
     /// <summary>A resident's nature, when its save or the Bank can tell (set by the page).</summary>
     public Func<ParkPokemon, int?>? NatureOf { get; set; }
 
-    public int SelectedIndex { get; set; } = -1;
+    /// <summary>The one the camera follows: a resident, or a visitor.</summary>
+    public string? FollowId { get; set; }
+
     /// <summary>Where the camera is: the place around the selected Pokémon, or the middle of the view.</summary>
     public ParkRegion Region
     {
         get
         {
-            var selectedId = SelectedIndex >= 0 && SelectedIndex < Residents.Count ? Residents[SelectedIndex].Id : null;
-            if (Viewport.Following && selectedId is not null && _life[selectedId] is { } actor) return Map.RegionAt(actor.X, actor.Y);
+            if (Viewport.Following && FollowId is not null && _life[FollowId] is { } actor) return Map.RegionAt(actor.X, actor.Y);
             return Map.RegionAt(Viewport.CenterX, Viewport.CenterY);
         }
     }
@@ -89,18 +106,14 @@ public sealed class PokeparkScene(ISpriteService sprites, PokeparkSpriteService 
         return new(actor.X, actor.Y, actor.IsWalking, actor.Facing, actor.Mood, actor.Activity);
     }
 
-    public int HitTest(float normalizedX, float normalizedY, long time)
+    /// <summary>A screen shows the whole map (the lower one, or the map by touch): its picture is made with the art, not while painting.</summary>
+    public bool PrepareWhole { get; set; }
+
+    /// <summary>Lets go of the art while the park is not on screen; the next <see cref="LoadArtAsync"/> reads it
+    /// again. Not disposed: a frame being painted still holds it.</summary>
+    public void ReleaseArt()
     {
-        if (normalizedX is < 0 or > 1 || normalizedY is < 0 or > 1) return -1;
-        var point = _camera.ToMap(normalizedX * _drawWidth, normalizedY * _drawHeight);
-        var closest = -1; var distance = 20f * 20;
-        for (var i = 0; i < Residents.Count; i++)
-        {
-            if (_life[Residents[i].Id] is not { } actor || actor.Indoors || actor.Hidden || actor.InShadow || actor.Submerged) continue;
-            var d = MathF.Pow(actor.X - point.X, 2) + MathF.Pow(actor.Y - actor.Altitude - 10 - point.Y, 2);
-            if (d < distance) { distance = d; closest = i; }
-        }
-        return closest;
+        lock (_artGate) (_art, _artLoad) = (null, null);
     }
 
     /// <summary>Loads the park's art once; a failed load is tried again on the next call.</summary>
@@ -120,9 +133,21 @@ public sealed class PokeparkScene(ISpriteService sprites, PokeparkSpriteService 
                         ParkNavigator.For(Map, way);
                 });
                 var art = await PokeparkMapArt.LoadAsync(Map).ConfigureAwait(false);
-                await Task.Run(() => art.LitBy(ParkSky.LightColor(_life.Phase, DateTime.Now, _life.Weather))).ConfigureAwait(false);
+                // In the light the first frame will ask for: another one would have it all tinted again while painting.
+                var light = await Task.Run(() =>
+                {
+                    var color = LightAhead();
+                    art.LitBy(color);
+                    if (PrepareWhole) art.Whole(color);
+                    return color;
+                }).ConfigureAwait(false);
                 await routes.ConfigureAwait(false);
-                lock (_artGate) _art = art;
+                lock (_artGate)
+                {
+                    // The lower screen may paint before the top one has worked out the light.
+                    if (_cameraTime is null) _lightNow = light;
+                    _art = art;
+                }
             }, LazyThreadSafetyMode.ExecutionAndPublication);
         }
         try { await load.Value.ConfigureAwait(false); }
@@ -134,23 +159,19 @@ public sealed class PokeparkScene(ISpriteService sprites, PokeparkSpriteService 
     }
 
     private static readonly SKColor Background = SKColor.Parse("#233a39");
-    private readonly ParkLowRes _lowRes = new(), _lowResAmbient = new();
+    private readonly ParkLowRes _lowRes = new();
 
     /// <summary>Shows what a frame costs, top right (Options, Performance).</summary>
     public bool ShowPerformance { get; set; }
     private double _drawMs, _lifeMs, _frameGap;
     private long _lastFrame = -1;
 
-    public void Draw(SKCanvas c, int width, int height, long time, bool labels = true, bool ambient = false)
+    public void Draw(SKCanvas c, int width, int height, long time)
     {
         var started = System.Diagnostics.Stopwatch.GetTimestamp();
-        if (!ambient)
-        {
-            if (_lastFrame >= 0) _frameGap += (time - _lastFrame - _frameGap) * .05;
-            _lastFrame = time;
-        }
-        DrawFrame(c, width, height, time, labels, ambient);
-        if (ambient) return;
+        if (_lastFrame >= 0) _frameGap += (time - _lastFrame - _frameGap) * .05;
+        _lastFrame = time;
+        DrawFrame(c, width, height, time);
         var spent = System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
         _drawMs += (spent - _drawMs) * .05;
         TracePerformance(time, spent, width, height);
@@ -189,50 +210,163 @@ public sealed class PokeparkScene(ISpriteService sprites, PokeparkSpriteService 
         _traceSince = time; _traceFrames = 0; _traceSum = _traceMax = _traceLifeMax = 0;
     }
 
-    private void DrawFrame(SKCanvas c, int width, int height, long time, bool labels, bool ambient)
+    /// <summary>The park as a live map: the whole of it is one picture, and only who is in it moves. Straight on the
+    /// screen's canvas, so it costs next to nothing beside the park itself, which waits for it.</summary>
+    public void DrawMap(SKCanvas c, int width, int height, ParkCamera from, long time)
+    {
+        c.Clear(Background);
+        ParkArt? art;
+        lock (_artGate) art = _art;
+        if (art is null) return;
+        var map = Map;
+        c.Save();
+        from.Apply(c, map);
+        var visible = SKRect.Intersect(from.Visible(width, height), SKRect.Create(0, 0, map.Width, map.Height));
+        using var p = new SKPaint { IsAntialias = false, Color = SKColors.White };
+        c.DrawImage(art.Whole(_lightNow), visible, visible, SKSamplingOptions.Default, p);
+        using var light = _lightNow == SKColors.White ? null : SKColorFilter.CreateBlendMode(_lightNow, SKBlendMode.Modulate);
+        if (ParkSky.Window(c, p, map, _life.Phase) is { } window) window.Item2();
+        if (ParkSky.Campfire(c, p, _life.Campfire, _life.Now, time) is { } fire) fire.Item2();
+        if (_life.Chronicle.Dam > 0 && _life.DamSpot is { } dam) ParkProps.DrawDam(c, p, dam.X + 12, dam.Y + 10, _life.Chronicle.Dam);
+        var near = SKRect.Inflate(visible, 40, 60);
+        var actors = _life.Actors.Where(a => !a.Indoors && !a.Hidden && !a.InShadow && !a.Submerged && near.Contains(a.X, a.Y))
+            .OrderBy(a => a.InFlight ? float.MaxValue : a.Y).ToArray();
+        var heads = new float[actors.Length];
+        for (var k = 0; k < actors.Length; k++) heads[k] = DrawOnMap(c, p, actors[k], light, time);
+        DrawGlows(c, actors, DateTime.Now);
+        DrawBall(c, p, time);
+        foreach (var effect in _life.Effects) ParkEffects.Draw(c, p, effect, time);
+        for (var k = 0; k < actors.Length; k++)
+            if (actors[k].Emote != ParkEmote.None && time - actors[k].EmoteSince < 2600) ParkEmotes.Draw(c, p, actors[k].Emote, actors[k].X + 5, heads[k] - 1, time - actors[k].EmoteSince);
+            else if (actors[k].Pose == ParkPose.Sleep) ParkEmotes.Draw(c, p, ParkEmote.Sleep, actors[k].X + 4, heads[k], time - actors[k].PoseSince);
+        if (_life.Weather is ParkWeather.Sunny or ParkWeather.Cloudy) ParkSky.Fireflies(c, p, map, _life.Phase, time);
+        ParkSky.Rain(c, p, map, _life.Weather, time);
+        c.Restore();
+    }
+
+    // Its still sprite, while its animation is not loaded or once it was let go of: both are asked for again.
+    private SKBitmap? StandIn(ParkPokemon mon, int species, int form, bool shiny)
+    {
+        walking.Warm(species, form, shiny, static () => { });
+        if (sprites.GetSprite(mon.Species, mon.Form, mon.Shiny) is { } still) return still;
+        sprites.Warm(mon.Species, mon.Form, mon.Shiny, static () => { });
+        return null;
+    }
+
+    // One of them on the map: its shadow and its frame, from pictures the graphics chip keeps.
+    private float DrawOnMap(SKCanvas c, SKPaint p, ParkActor actor, SKColorFilter? light, long time)
+    {
+        var mon = _residents.FirstOrDefault(r => r.Id == actor.Resident.Id) ?? Visitor(actor);
+        var opacity = actor.Camouflaged ? .1f : actor.OpacityAt(_life.Now);
+        if (mon is null || opacity < .02f) return actor.Y - 12;
+        var swimming = !actor.InFlight && !actor.Riding && actor.Altitude == 0 && _life.IsSwimming(actor);
+        if (!swimming)
+        {
+            var size = (walking.GetShadowSize(mon.Species, mon.Form, mon.Shiny) ?? 1) * (1 - Math.Clamp(actor.Altitude / 60f, 0, .5f));
+            p.Color = new SKColor(0, 0, 0, (byte)(60 * opacity));
+            c.DrawOval(actor.X, actor.Y, 4 + size * 2, 1.5f + size * .5f, p);
+        }
+        var (species, form, shiny) = actor.Disguise is { } copy ? (copy, 0, false) : (mon.Species, mon.Form, mon.Shiny);
+        var lift = MathF.Round(actor.Altitude) - (swimming ? 4 : 0);
+        SKBitmap? bitmap;
+        SKRect source, dest;
+        float head;
+        if (walking.GetFrame(species, form, shiny, actor.Pose, actor.Facing, time - actor.PoseSince) is { } frame)
+        {
+            var scale = walking.GetScale(species, form, shiny);
+            (bitmap, source) = (frame.Bitmap, frame.Source);
+            float middleX = actor.X - frame.Feet.X * scale, middleY = actor.Y - lift - frame.Feet.Y * scale;
+            float w = MathF.Round(source.Width * scale), h = MathF.Round(source.Height * scale);
+            dest = SKRect.Create(MathF.Round(middleX - w / 2), MathF.Round(middleY - h / 2), w, h);
+            head = middleY + frame.Bounds.Top * scale;
+        }
+        else if ((bitmap = StandIn(mon, species, form, shiny)) is not null)
+        {
+            source = VisibleBounds(bitmap, new SKRect(0, 0, bitmap.Width, bitmap.Height));
+            var scale = Math.Min(.5f, 32 / source.Height);
+            dest = SKRect.Create(MathF.Round(actor.X - source.Width * scale / 2), MathF.Round(actor.Y - lift - source.Height * scale), source.Width * scale, source.Height * scale);
+            head = dest.Top;
+        }
+        else return actor.Y - 12;
+        p.Color = SKColors.White.WithAlpha((byte)(255 * opacity));
+        p.ColorFilter = light;
+        if (swimming)
+        {
+            c.Save();
+            c.ClipRect(new SKRect(dest.Left, dest.Top, dest.Right, actor.Y - 4));
+        }
+        c.DrawImage(SpriteImages.Of(bitmap), source, dest, SKSamplingOptions.Default, p);
+        if (swimming) { c.Restore(); p.ColorFilter = null; DrawRipples(c, p, actor.X, actor.Y - 4, time); }
+        p.ColorFilter = null;
+        return head;
+    }
+
+    private SKColor _lightNow = SKColors.White;
+
+    /// <summary>The park goes on without being drawn, while a page covers it whole: its life, its light and its camera.</summary>
+    public void Pass(int width, int height, long time)
+    {
+        _lightNow = ParkSky.LightColor(_life.Phase, GoOn(time), _life.Weather);
+        Viewport.Resize(width, height);
+        Viewport.Step(_cameraTime is { } last ? time - last : 0);
+        (_cameraTime, _camera) = (time, ParkCamera.Of(Viewport));
+    }
+
+    // The hour the light is of. A forced time of day stands at the middle of that part of the day.
+    private DateTime Hour()
+    {
+        var now = DateTime.Now;
+        return PhaseOverride is { } forced
+            ? now.Date.AddHours(forced switch { ParkDayPhase.Morning => 7.5, ParkDayPhase.Evening => 19.5, ParkDayPhase.Night => 23, _ => 13 }) : now;
+    }
+
+    private ParkWeather WeatherAt(DateTime hour) => ParkRealWeather.SkyFor(WeatherOverride, RealWeather, DateTimeOffset.Now, ParkCare.WeatherAt(hour));
+
+    private SKColor LightAhead()
+    {
+        var now = Hour();
+        return ParkSky.LightColor(ParkCare.PhaseAt(now), now, WeatherAt(now));
+    }
+
+    // The clock, the sky and the park's life at this moment; returns the hour the light is of.
+    private DateTime GoOn(long time)
+    {
+        var now = Hour();
+        _life.Phase = ParkCare.PhaseAt(now);
+        _life.Weather = WeatherAt(now);
+        _life.Today = DateOnly.FromDateTime(now);
+        var lifeStart = System.Diagnostics.Stopwatch.GetTimestamp();
+        _life.Advance(time);
+        _lastLifeMs = System.Diagnostics.Stopwatch.GetElapsedTime(lifeStart).TotalMilliseconds;
+        _lifeMs += (_lastLifeMs - _lifeMs) * .05;
+        return now;
+    }
+
+    private void DrawFrame(SKCanvas c, int width, int height, long time)
     {
         c.Clear(Background);
         var map = Map;
         ParkArt? art;
         lock (_artGate) art = _art;
-        var now = DateTime.Now;
-        // A forced time of day stands at the middle of that part of the day.
-        if (PhaseOverride is { } forced)
-            now = now.Date.AddHours(forced switch { ParkDayPhase.Morning => 7.5, ParkDayPhase.Evening => 19.5, ParkDayPhase.Night => 23, _ => 13 });
-        _life.Phase = ParkCare.PhaseAt(now);
-        _life.Weather = ParkRealWeather.SkyFor(WeatherOverride, RealWeather, DateTimeOffset.Now, ParkCare.WeatherAt(now));
-        _life.Today = DateOnly.FromDateTime(now);
-        if (!ambient)
-        {
-            var lifeStart = System.Diagnostics.Stopwatch.GetTimestamp();
-            _life.Advance(time);
-            _lastLifeMs = System.Diagnostics.Stopwatch.GetElapsedTime(lifeStart).TotalMilliseconds;
-            _lifeMs += (_lastLifeMs - _lifeMs) * .05;
-        }
+        var now = GoOn(time);
         var actors = _life.Actors.Where(a => !a.Indoors && !a.Hidden && !a.InShadow && !a.Submerged).ToArray();
-        var selectedId = SelectedIndex >= 0 && SelectedIndex < Residents.Count ? Residents[SelectedIndex].Id : null;
-        var camera = ParkCamera.Fit(map, width, height, new SKPoint(map.Width / 2f, map.Height / 2f));
-        if (labels)
-        {
-            // The first frame jumps to the selected resident; later frames glide.
-            var elapsed = _cameraTime is { } last ? time - last : 1000;
-            _cameraTime = time;
-            Viewport.Resize(width, height);
-            Viewport.Step(elapsed);
-            if (_life.Game is { Kind: ParkGameKind.HideAndSeek or ParkGameKind.Race, Stage: not ParkGameStage.Over }) { }
-            else if (actors.FirstOrDefault(a => a.Resident.Id == selectedId) is { } selected)
-                Viewport.Track(selected.X, selected.Y - selected.Altitude - 12 + CoveredBottom / 2 / Viewport.Scale, elapsed);
-            _camera = camera = ParkCamera.Of(Viewport);
-            _drawWidth = width; _drawHeight = height;
-        }
+        // The first frame jumps to the one followed; later frames glide.
+        var elapsed = _cameraTime is { } last ? time - last : 1000;
+        _cameraTime = time;
+        Viewport.Resize(width, height);
+        Viewport.Step(elapsed);
+        var watchesTheGame = _life.Game is { Kind: ParkGameKind.HideAndSeek or ParkGameKind.Race, Stage: not ParkGameStage.Over };
+        if (!watchesTheGame && actors.FirstOrDefault(a => a.Resident.Id == FollowId) is { } followed)
+            Viewport.Track(followed.X - Shift.X * width / Viewport.Scale, followed.Y - followed.Altitude - 12 - Shift.Y * height / Viewport.Scale, elapsed);
+        var camera = _camera = ParkCamera.Of(Viewport);
         // The world at its own resolution, scaled up once (see ParkLowRes).
         var screen = c;
-        var lowRes = ambient ? _lowResAmbient : _lowRes;
-        c = lowRes.Begin(camera, map.Width, map.Height, width, height, Background);
+        c = _lowRes.Begin(camera, map.Width, map.Height, width, height, Background);
         using var p = new SKPaint { IsAntialias = false, Color = SKColors.White };
         // The day's light: the map's art is kept tinted (redrawn only when the light changes), the
         // sprites are tinted as they are drawn.
         var lightColor = ParkSky.LightColor(_life.Phase, now, _life.Weather);
+        _lightNow = lightColor;
         using var light = lightColor == SKColors.White ? null : SKColorFilter.CreateBlendMode(lightColor, SKBlendMode.Modulate);
         using var mapPaint = new SKPaint { IsAntialias = false, Color = SKColors.White };
         var visible = camera.Visible(width, height);
@@ -240,13 +374,15 @@ public sealed class PokeparkScene(ISpriteService sprites, PokeparkSpriteService 
         if (lit is { } lit0) ParkPaint.Ground(c, lit0.Ground, visible, mapPaint);
         p.ColorFilter = light;
         var heads = new float[actors.Length];
+        var boxes = new Dictionary<string, SKRect>(actors.Length);
+        var chosen = Lit;
         // A flyer in the air leaves its shadow on the ground, in depth order, and is drawn over everything.
         var layers = actors.Select((actor, k) => (actor.InFlight ? float.MaxValue : actor.Y,
-            (Action)(() => heads[k] = DrawResident(c, p, actor, time, labels && actor.Resident.Id == selectedId, ambient)))).ToList();
+            (Action)(() => heads[k] = DrawResident(c, p, actor, time, chosen.Contains(actor.Resident.Id) ? (byte)255 : (byte)0, boxes)))).ToList();
         foreach (var diver in _life.Actors.Where(a => a.Submerged))
             layers.Add((diver.Y, () => DrawUnderwater(c, p, diver, time)));
         foreach (var flyer in actors.Where(a => a.InFlight))
-            layers.Add((flyer.Y, () => DrawFlightShadow(c, p, flyer, labels && flyer.Resident.Id == selectedId)));
+            layers.Add((flyer.Y, () => DrawFlightShadow(c, p, flyer)));
         if (ParkSky.Window(c, p, map, _life.Phase) is { } window) layers.Add(window);
         if (ParkSky.Campfire(c, p, _life.Campfire, _life.Now, time) is { } fire) layers.Add(fire);
         if (_life.Chronicle.Dam > 0 && _life.DamSpot is { } dam)
@@ -256,25 +392,29 @@ public sealed class PokeparkScene(ISpriteService sprites, PokeparkSpriteService 
         DrawBall(c, p, time);
         p.ColorFilter = null;
         foreach (var effect in _life.Effects) ParkEffects.Draw(c, p, effect, time);
-        if (SeekCursor is { } look && _life.Game is { Kind: ParkGameKind.HideAndSeek })
-        {
-            // A small pointer over the place the pad will look.
-            var bob = MathF.Round(MathF.Sin(time / 180f) * 1.5f);
-            p.Color = new SKColor(0x2b, 0x2d, 0x42);
-            c.DrawRect(look.X - 3, look.Y - 22 + bob, 7, 3, p); c.DrawRect(look.X - 2, look.Y - 19 + bob, 5, 2, p); c.DrawRect(look.X - 1, look.Y - 17 + bob, 3, 2, p);
-            p.Color = new SKColor(0xf4, 0xf6, 0xff);
-            c.DrawRect(look.X - 2, look.Y - 21 + bob, 5, 1, p); c.DrawRect(look.X - 1, look.Y - 19 + bob, 3, 1, p);
-        }
         if (_life.Weather is ParkWeather.Sunny or ParkWeather.Cloudy) ParkSky.Fireflies(c, p, map, _life.Phase, time);
         ParkSky.Rain(c, p, map, _life.Weather, time);
+        if (Dim > .01f)
+        {
+            using var shade = new SKPaint { BlendMode = SKBlendMode.Multiply, Color = new SKColor((byte)(255 - 122 * Math.Min(1, Dim)), (byte)(255 - 115 * Math.Min(1, Dim)), (byte)(255 - 82 * Math.Min(1, Dim))) };
+            c.DrawRect(visible, shade);
+        }
+        if (chosen.Count > 0)
+        {
+            // In the light over the dimmed park; with the park as usual, only its outline shows through what hides it.
+            p.ColorFilter = light;
+            foreach (var actor in actors.Where(a => chosen.Contains(a.Resident.Id)).OrderBy(a => a.Y))
+                DrawResident(c, p, actor, time, Dim > .3f ? (byte)255 : (byte)150, null, body: Dim > .3f);
+            p.ColorFilter = null;
+        }
+        _boxes = boxes;
 
-        // Emotes and the name tag float above everything.
-        ParkActor? named = null;
+        // Emotes float above everything.
         for (var k = 0; k < actors.Length; k++)
         {
             var actor = actors[k];
             // A fresh emote shows even on a sleeper (a pat makes it smile); otherwise sleepers show Zs.
-            var fresh = !ambient && actor.Emote != ParkEmote.None && time - actor.EmoteSince < 2600;
+            var fresh = actor.Emote != ParkEmote.None && time - actor.EmoteSince < 2600;
             if (actor.Pose == ParkPose.Sleep && !fresh)
             {
                 // Zs, and now and then a dream: of food when hungry, of you when it loves you.
@@ -287,32 +427,25 @@ public sealed class PokeparkScene(ISpriteService sprites, PokeparkSpriteService 
             }
             else if (fresh)
                 ParkEmotes.Draw(c, p, actor.Emote, actor.X + 5, heads[k] - 1, time - actor.EmoteSince);
-            if (labels && actor.Resident.Id == selectedId) named = actor;
         }
         // A legend shakes the ground and flashes the screen, in whole pixels and steps, only with
         // Animations on Full and only when it happens in view.
-        var legendary = !ambient && MotionSetting.Decorative;
+        var legendary = MotionSetting.Decorative;
         var (shakeX, shakeY) = legendary ? ParkEffects.Shake(_life.Effects, time, visible) : (0, 0);
         screen.Save();
         screen.Translate(shakeX * camera.Scale, shakeY * camera.Scale);
-        lowRes.End(screen, camera);
+        _lowRes.End(screen, camera);
         screen.Restore();
         if (legendary && ParkEffects.ScreenFlash(_life.Effects, time, visible) is { Alpha: > 0 } legendFlash)
         {
             p.Color = legendFlash;
             screen.DrawRect(0, 0, width, height, p);
         }
-        // The name tag is text: drawn at the screen's own resolution, over the scaled-up world.
-        if (named is not null && !Screensaver)
-            DrawLabel(screen, p, named.Resident.Name, (named.X - camera.Left) * camera.Scale, (named.Y - named.Altitude - camera.Top) * camera.Scale, width, height);
-        if (labels && ShowCaptions && !Screensaver) DrawCaptions(screen, actors, heads, camera, width, height, selectedId);
-        c = screen;
-        if (!ambient && !Screensaver) DrawGameBanner(c, p, width, time);
         // A zap, or the storm's lightning, flashes the whole screen for an instant.
-        if (!ambient && Math.Max(ParkEffects.Flash(_life.Effects, time), ParkSky.Lightning(_life.Weather, time)) is > 0 and var flash)
+        if (Math.Max(ParkEffects.Flash(_life.Effects, time), ParkSky.Lightning(_life.Weather, time)) is > 0 and var flash)
         {
             p.Color = new SKColor(255, 250, 220, (byte)(150 * flash));
-            c.DrawRect(0, 0, width, height, p);
+            screen.DrawRect(0, 0, width, height, p);
         }
     }
 
@@ -350,29 +483,28 @@ public sealed class PokeparkScene(ISpriteService sprites, PokeparkSpriteService 
             ParkWater.Deep(c, p, frame.Bitmap, frame.Source, middle, new SKPoint(actor.X, actor.Y), time);
             return;
         }
+        if (mon is not null) walking.Warm(mon.Species, mon.Form, mon.Shiny, static () => { });
         p.Color = new SKColor(14, 34, 82, 70);
         c.DrawOval(actor.X, actor.Y - 2, 20, 7, p);
     }
 
     // The ground under a flyer: its shadow, smaller and fainter the higher it flies.
-    private void DrawFlightShadow(SKCanvas c, SKPaint p, ParkActor actor, bool selected)
+    private void DrawFlightShadow(SKCanvas c, SKPaint p, ParkActor actor)
     {
         // Up out of sight (a legend gone up into the sky): no shadow either.
         if (actor.OpacityAt(_life.Now) < .02f) return;
         var mon = _residents.FirstOrDefault(r => r.Id == actor.Resident.Id) ?? Visitor(actor);
         var size = mon is null ? 1 : walking.GetShadowSize(mon.Species, mon.Form, mon.Shiny) ?? 1;
         var shrink = 1 - Math.Clamp(actor.Altitude / 60f, 0, .5f);
-        if (selected)
-        {
-            p.Color = new SKColor(255, 245, 188, 150);
-            c.DrawOval(actor.X, actor.Y, 8 * shrink, 3 * shrink, p);
-        }
         p.Color = new SKColor(0, 0, 0, (byte)(60 * shrink));
         c.DrawOval(actor.X, actor.Y, (4 + size * 2) * shrink, (1.5f + size * .5f) * shrink, p);
     }
 
     /// <returns>The top of the drawn sprite, for the emote above its head.</returns>
-    private float DrawResident(SKCanvas c, SKPaint p, ParkActor actor, long time, bool selected, bool ambient)
+    /// <param name="outline">How much of a white line runs round it (0: none).</param>
+    /// <param name="boxes">Where to write what it covers; none when it is only drawn again.</param>
+    /// <param name="body">False: the line alone.</param>
+    private float DrawResident(SKCanvas c, SKPaint p, ParkActor actor, long time, byte outline = 0, Dictionary<string, SKRect>? boxes = null, bool body = true)
     {
         var mon = _residents.FirstOrDefault(r => r.Id == actor.Resident.Id) ?? Visitor(actor);
         if (mon is null) return actor.Y;
@@ -382,21 +514,19 @@ public sealed class PokeparkScene(ISpriteService sprites, PokeparkSpriteService 
         // Faded out (a Ghost unseen, a teleport) or blended in (Kecleon): barely there.
         var opacity = actor.Camouflaged ? .1f : actor.OpacityAt(_life.Now);
         if (opacity < .02f) return actor.Y - 12;
-        if (selected && !actor.InFlight)
-        {
-            p.Color = new SKColor(255, 245, 188, 180);
-            c.DrawOval(actor.X, actor.Y, 8, 3, p);
-        }
         // No shadow on the ground for one lying up on top of another (Snorlax's belly).
-        if (!swimming && !actor.InFlight && actor.Altitude == 0)
+        var again = boxes is null && outline > 0;
+        if (!swimming && !again && !actor.InFlight && actor.Altitude == 0)
         {
             var size = walking.GetShadowSize(mon.Species, mon.Form, mon.Shiny) ?? 1;
             p.Color = new SKColor(0, 0, 0, (byte)(60 * opacity));
             c.DrawOval(actor.X, actor.Y, 4 + size * 2, 1.5f + size * .5f, p);
         }
-        var elapsed = ambient ? time : time - actor.PoseSince;
+        var elapsed = time - actor.PoseSince;
         // Ditto in disguise wears the other species' sprite, tinted its own purple.
         var (species, form, shiny) = actor.Disguise is { } copy ? (copy, 0, false) : (mon.Species, mon.Form, mon.Shiny);
+        var guise = Guise?.Invoke(actor);
+        if (guise is { } seen) { (species, form) = (seen.Species, seen.Form); walking.Warm(species, form, shiny, static () => { }); }
         if (actor.Disguise is not null) walking.Warm(species, 0, false, static () => { });
         var frame = walking.GetFrame(species, form, shiny, actor.Pose, actor.Facing, elapsed);
         var light = p.ColorFilter;
@@ -409,8 +539,37 @@ public sealed class PokeparkScene(ISpriteService sprites, PokeparkSpriteService 
         var waterline = actor.Y - 4;
         void Sprite(SKBitmap bitmap, SKRect source, SKRect dest)
         {
+            boxes?.TryAdd(actor.Resident.Id, dest);
+            if (outline > 0 && !swimming)
+            {
+                // Without its body the line alone shows: the shape is taken out of it before it goes on the park.
+                if (!body)
+                {
+                    using var faint = new SKPaint { Color = SKColors.White.WithAlpha((byte)(outline * opacity)) };
+                    c.SaveLayer(SKRect.Inflate(dest, 2, 2), faint);
+                }
+                using var white = new SKPaint { IsAntialias = false, Color = SKColors.White.WithAlpha((byte)(body ? outline * opacity : 255)) };
+                using var line = SKColorFilter.CreateBlendMode(SKColors.White, SKBlendMode.SrcIn);
+                white.ColorFilter = line;
+                foreach (var (dx, dy) in new (int, int)[] { (-1, 0), (1, 0), (0, -1), (0, 1) })
+                    c.DrawBitmap(bitmap, source, SKRect.Create(dest.Left + dx, dest.Top + dy, dest.Width, dest.Height), white);
+                if (!body)
+                {
+                    using var hole = new SKPaint { IsAntialias = false, BlendMode = SKBlendMode.DstOut };
+                    c.DrawBitmap(bitmap, source, dest, hole);
+                    c.Restore();
+                }
+            }
+            if (!body) return;
             if (swimming) ParkWater.Swimmer(c, p, bitmap, source, dest, waterline);
             else c.DrawBitmap(bitmap, source, dest, p);
+            if (guise is { White: > 0 } flash)
+            {
+                using var over = new SKPaint { IsAntialias = false, Color = SKColors.White.WithAlpha((byte)(255 * Math.Min(1, flash.White))) };
+                using var flat = SKColorFilter.CreateBlendMode(SKColors.White, SKBlendMode.SrcIn);
+                over.ColorFilter = flat;
+                c.DrawBitmap(bitmap, source, dest, over);
+            }
         }
         if (frame is not null)
         {
@@ -422,13 +581,15 @@ public sealed class PokeparkScene(ISpriteService sprites, PokeparkSpriteService 
             float w = MathF.Round(source.Width * scale), h = MathF.Round(source.Height * scale);
             Sprite(frame.Bitmap, source, SKRect.Create(MathF.Round(middleX - w / 2), MathF.Round(middleY - h / 2), w, h));
             head = middleY + frame.Bounds.Top * scale;
+            // The frame has air round the Pokémon: what it covers is the Pokémon itself.
+            if (boxes is not null) boxes[actor.Resident.Id] = new SKRect(middleX + frame.Bounds.Left * scale, head, middleX + frame.Bounds.Right * scale, middleY + frame.Bounds.Bottom * scale);
         }
-        else if (sprites.GetSprite(mon.Species, mon.Form, mon.Shiny) is { } bitmap)
+        else if (StandIn(mon, species, form, shiny) is { } bitmap)
         {
             var source = VisibleBounds(bitmap, new SKRect(0, 0, bitmap.Width, bitmap.Height));
             var scale = Math.Min(.5f, 32 / source.Height);
             var w = source.Width * scale; var h = source.Height * scale;
-            var bob = actor.IsWalking && !ambient ? MathF.Round((float)Math.Sin(time / 140d)) : 0;
+            var bob = actor.IsWalking ? MathF.Round((float)Math.Sin(time / 140d)) : 0;
             var bottom = actor.Y - lift + (swimming ? 4 : 0);
             Sprite(bitmap, source, SKRect.Create(MathF.Round(actor.X - w / 2), MathF.Round(bottom - h + bob), w, h));
             head = bottom - h;
@@ -440,7 +601,7 @@ public sealed class PokeparkScene(ISpriteService sprites, PokeparkSpriteService 
             head = actor.Y - 13;
         }
         // Jigglypuff's marker: a moustache scribbled across the face.
-        if (actor.DoodledUntil > _life.Now && !ambient)
+        if (actor.DoodledUntil > _life.Now)
         {
             var light0 = p.ColorFilter;
             p.ColorFilter = null;
@@ -453,73 +614,20 @@ public sealed class PokeparkScene(ISpriteService sprites, PokeparkSpriteService 
         }
         if (swimming) DrawRipples(c, p, actor.X, waterline, time);
         p.ColorFilter = light;
-        if (!ambient && actor.Prop != ParkProp.None) ParkProps.Draw(c, p, actor.Prop, actor.X, actor.Y, actor.Facing, time - actor.PoseSince, actor.BerryFlavor);
+        if (actor.Prop != ParkProp.None) ParkProps.Draw(c, p, actor.Prop, actor.X, actor.Y, actor.Facing, time - actor.PoseSince, actor.BerryFlavor);
         return head;
     }
 
-    // A short notice at the top of the view (a goal done), a few seconds each, one after the other.
-    private readonly Queue<string> _notices = new();
-    private long _noticeSince = -1;
+    /// <summary>Who says the notices (a goal done).</summary>
+    public Action<string>? Notified { get; set; }
 
-    public void Notify(string text) { lock (_notices) _notices.Enqueue(text); }
-
-    private string? Notice(long time)
-    {
-        lock (_notices)
-        {
-            if (_notices.Count == 0) return null;
-            if (_noticeSince < 0) _noticeSince = time;
-            if (time - _noticeSince < 4000) return _notices.Peek();
-            _notices.Dequeue();
-            _noticeSince = _notices.Count > 0 ? time : -1;
-            return _notices.Count > 0 ? _notices.Peek() : null;
-        }
-    }
-
-    // What the game asks of the player, at the top of the view: what to do, time left, progress.
-    private void DrawGameBanner(SKCanvas c, SKPaint p, int width, long time)
-    {
-        if (_life.Game is not { Stage: not ParkGameStage.Over } game || _life[game.HostId] is not { } host)
-        {
-            if (Notice(time) is { } notice) DrawBanner(c, p, width, notice, null);
-            return;
-        }
-        var name = host.Resident.Name;
-        var seconds = Math.Max(0, (game.Deadline - _life.Now) / 1000);
-        var text = (game.Kind, game.Stage) switch
-        {
-            (ParkGameKind.HideAndSeek, ParkGameStage.Starting) => $"Eyes closed… counting to ten while {name} hides",
-            (ParkGameKind.HideAndSeek, _) => $"Find {name}! Tap where it hides  ·  {seconds / 60}:{seconds % 60:D2}  ·  {game.Tries} tries",
-            (ParkGameKind.Race, ParkGameStage.Starting) => "The racers line up…",
-            (ParkGameKind.Race, ParkGameStage.Countdown) => $"{3 - (_life.Now - game.StageSince) / 1000}…",
-            (ParkGameKind.Race, _) => _life.Now - game.StageSince < 900 ? "GO!" : $"Tap {name} to cheer it on!  ·  {game.Finished.Count}/{game.Players.Count} at the flag",
-            (ParkGameKind.Brush, _) => $"Brush {name} with your finger  ·  {(int)(game.Progress * 100)}%",
-            (ParkGameKind.Spar, ParkGameStage.Countdown) => $"{name} takes its stance…",
-            (ParkGameKind.Spar, _) => game.Striking ? "BLOCK!" : $"Round {Math.Min(game.Round + 1, ParkLife.SparRounds)}/{ParkLife.SparRounds}  ·  {game.Blocked} blocked  ·  tap or A as it strikes",
-            _ => $"{name} is digging…"
-        };
-        DrawBanner(c, p, width, text, game.Kind == ParkGameKind.Brush ? game.Progress : null);
-    }
-
-    private static void DrawBanner(SKCanvas c, SKPaint p, int width, string text, float? progress)
-    {
-        var unit = width / 1920f;
-        using var font = PixelFont.For(text, 40 * unit);
-        var w = font.MeasureFallback(text, p) + 60 * unit;
-        var rect = SKRect.Create((width - w) / 2, 24 * unit, w, 64 * unit);
-        p.Color = new SKColor(0x10, 0x16, 0x30, 220);
-        c.DrawRoundRect(rect, 18 * unit, 18 * unit, p);
-        if (progress is { } done)
-        {
-            p.Color = new SKColor(0x6c, 0xd0, 0x7a, 180);
-            c.DrawRoundRect(SKRect.Create(rect.Left, rect.Bottom - 8 * unit, rect.Width * done, 8 * unit), 4 * unit, 4 * unit, p);
-        }
-        p.Color = new SKColor(0xf4, 0xf6, 0xff);
-        c.DrawTextFallback(text, rect.MidX, rect.MidY + 14 * unit, SKTextAlign.Center, font, p);
-    }
+    public void Notify(string text) => Notified?.Invoke(text);
 
     // Wild visitors have no roster entry: one is made up for drawing, and their sprites load on first sight.
     private readonly Dictionary<string, ParkPokemon> _visitors = new();
+    /// <summary>How anyone in the park looks: a resident, or a visitor.</summary>
+    public ParkPokemon? LookOf(string id) => _residents.FirstOrDefault(r => r.Id == id) ?? (_life[id] is { } actor ? Visitor(actor) : null);
+
     private ParkPokemon? Visitor(ParkActor actor)
     {
         if (!ParkLife.IsVisitor(actor.Resident.Id)) return null;
@@ -533,15 +641,6 @@ public sealed class PokeparkScene(ISpriteService sprites, PokeparkSpriteService 
             sprites.Warm(look.Species, look.Form, look.Shiny, static () => { });
         }
         return look;
-    }
-
-    /// <summary>A wild visitor under a tap, if any.</summary>
-    public string? VisitorAt(float normalizedX, float normalizedY)
-    {
-        var point = _camera.ToMap(normalizedX * _drawWidth, normalizedY * _drawHeight);
-        return _life.Actors.Where(a => ParkLife.IsVisitor(a.Resident.Id))
-            .Where(a => MathF.Pow(a.X - point.X, 2) + MathF.Pow(a.Y - 10 - point.Y, 2) < 20f * 20)
-            .Select(a => a.Resident.Id).FirstOrDefault();
     }
 
     // The thrown ball: an arc through the air, then on the ground, then carried in front of its Pokémon.
@@ -562,13 +661,6 @@ public sealed class PokeparkScene(ISpriteService sprites, PokeparkSpriteService 
         ParkProps.DrawBall(c, p, x, y, height);
     }
 
-    /// <summary>A point on the screen (0–1 of the view) in art pixels.</summary>
-    public ParkPoint ScreenToMap(float normalizedX, float normalizedY)
-    {
-        var point = _camera.ToMap(normalizedX * _drawWidth, normalizedY * _drawHeight);
-        return new(point.X, point.Y);
-    }
-
     // Two light rings spread from the swimmer, one after the other.
     private static void DrawRipples(SKCanvas c, SKPaint p, float x, float y, long time)
     {
@@ -584,50 +676,6 @@ public sealed class PokeparkScene(ISpriteService sprites, PokeparkSpriteService 
 
     /// <summary>A word over a Pokémon that has just done something (Options, Captions).</summary>
     public bool ShowCaptions { get; set; } = true;
-
-    /// <summary>The park as a screensaver: no captions, no banners, only the park.</summary>
-    public bool Screensaver { get; set; }
-
-    private const long CaptionFor = 4000;
-
-    // What a Pokémon just did, in a few words over its head for four seconds: the one you follow
-    // first, then the newest, four at most (a group doing the same thing, once), nudged up so they
-    // never cover each other. Not for one that cannot be seen (a ghost faded out, Kecleon blended in).
-    private void DrawCaptions(SKCanvas c, ParkActor[] actors, float[] heads, ParkCamera camera, int screenWidth, int screenHeight, string? selectedId)
-    {
-        var now = _life.Now;
-        var shown = Enumerable.Range(0, actors.Length)
-            .Where(k => actors[k].Caption is not null && now - actors[k].CaptionSince is >= 0 and < CaptionFor &&
-                !actors[k].Camouflaged && actors[k].OpacityAt(now) > .5f)
-            .Select(k => (Actor: actors[k], Head: heads[k], X: (actors[k].X - camera.Left) * camera.Scale, Y: (heads[k] - camera.Top) * camera.Scale))
-            .Where(a => a.X > -40 && a.X < screenWidth + 40 && a.Y > 0 && a.Y < screenHeight + 40)
-            .OrderByDescending(a => a.Actor.Resident.Id == selectedId).ThenByDescending(a => a.Actor.CaptionSince)
-            .DistinctBy(a => a.Actor.Caption).Take(4).ToArray();
-        ParkCaptionsPaint.Draw(c, shown.Select(a => new ParkCaptionsPaint.Caption(a.Actor.Caption!, a.X, a.Y - 24 * camera.Scale,
-            ParkCaptionsPaint.Alpha(now - a.Actor.CaptionSince, CaptionFor))), screenWidth, PixelFont.For);
-    }
-
-    // The name under the Pokémon you follow, in screen pixels (the same size at any zoom): white
-    // on a translucent black pill, like the park's other labels.
-    private static void DrawLabel(SKCanvas c, SKPaint p, string text, float x, float y, int screenWidth, int screenHeight)
-    {
-        var name = text.Length > 15 ? text[..14] + "…" : text;
-        var size = MathF.Max(13, screenWidth / 88f);
-        using var font = PixelFont.For(name, size);
-        var width = font.MeasureFallback(name, p) + size;
-        var height = size * 1.35f;
-        var labelX = Math.Clamp(x, width / 2, screenWidth - width / 2);
-        var top = Math.Min(screenHeight - height - 2, y + size * .5f);
-        var filter = p.ColorFilter;
-        p.ColorFilter = null;
-        p.IsAntialias = true;
-        p.Color = new SKColor(16, 22, 30, 165);
-        c.DrawRoundRect(SKRect.Create(labelX - width / 2, top, width, height), height / 2, height / 2, p);
-        p.Color = SKColors.White;
-        c.DrawTextFallback(name, labelX, top + height * .76f, SKTextAlign.Center, font, p);
-        p.IsAntialias = false;
-        p.ColorFilter = filter;
-    }
 
     private sealed class FrameBounds(SKColor[] pixels)
     {

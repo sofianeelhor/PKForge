@@ -50,6 +50,9 @@ public static class AppShortcuts
         return builder.Build();
     }
 
+    // Held from the read to the publish, so an older list never lands on a newer one.
+    private static readonly object Gate = new();
+
     /// <summary>Publishes the shortcuts (again, when the last save changed). Never throws.</summary>
     public static void Publish()
     {
@@ -59,10 +62,13 @@ public static class AppShortcuts
             var context = Android.App.Application.Context;
             if (context.GetSystemService(Java.Lang.Class.FromType(typeof(ShortcutManager))) is not ShortcutManager manager) return;
             var max = Math.Max(1, manager.MaxShortcutCountPerActivity);
-            var shortcuts = Entries().Take(max).Select(e => Build(context, e)).OfType<ShortcutInfo>().ToList();
-            manager.SetDynamicShortcuts(shortcuts);
+            lock (Gate)
+            {
+                var shortcuts = Entries().Take(max).Select(e => Build(context, e)).OfType<ShortcutInfo>().ToList();
+                manager.SetDynamicShortcuts(shortcuts);
+            }
         }
-        catch (Exception ex) when (ex is Java.Lang.Exception or InvalidOperationException)
+        catch (Exception ex)
         {
             Android.Util.Log.Warn("Shortcuts", $"Shortcuts not published: {ex.Message}");
         }

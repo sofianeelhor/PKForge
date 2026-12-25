@@ -111,20 +111,4 @@ public sealed class SaveLibraryTests
         // An ID not read on one side does not split them.
         Assert.True(SaveLibrary.SamePlaythrough(mine, mine with { TrainerId = null, FileName = "b.sav" }));
     }
-
-    [Fact]
-    public void ASavesSnapshotsAreItsOwn_NewestFirst()
-    {
-        static BackupInfo Point(string id, int day, string? description, string document) =>
-            new(id, new DateTimeOffset(2026, 11, day, 0, 0, 0, TimeSpan.Zero), "", "x", "sav", 4, 1, description, document);
-        var points = new[]
-        {
-            Point("a", 1, "Snapshot: before the League", "doc:1"),
-            Point("b", 3, "Snapshot: shiny hunt", "doc:1"),
-            Point("c", 4, "Moved 3 Pokémon.", "doc:1"),
-            Point("d", 5, "Snapshot: elsewhere", "doc:2"),
-        };
-
-        Assert.Equal(["b", "a"], SaveLibrary.SnapshotsOf(points, "doc:1").Select(point => point.BackupId));
-    }
 }

@@ -11,13 +11,14 @@ namespace PKForge.App.Views;
 /// Shows a picked image in the frame it will be used in (<see cref="GameArtPaint.Preview"/>)
 /// before it replaces the game's art. A uses it, B cancels; the hint bar is tappable.
 /// </summary>
-public sealed class GameArtPreview : IPadPagingHandler
+public sealed partial class GameArtPreview : IPadPagingHandler
 {
     private readonly TaskCompletionSource<bool> _result = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly Grid _host;
     private readonly Grid _overlay;
     private readonly GamepadRouter? _router;
     private readonly SKCanvasView _canvas;
+    private readonly FingerTracker _finger = new();
     private readonly SKTypeface _face = BoxBrowserPage.PixelTypeface();
     private readonly SKImage? _image;
     private readonly GameArtKind _kind;
@@ -42,14 +43,15 @@ public sealed class GameArtPreview : IPadPagingHandler
         _router = IPlatformApplication.Current?.Services.GetService<GamepadRouter>();
         _canvas = new SKCanvasView { EnableTouchEvents = true };
         _canvas.PaintSurface += PaintGuard.Wrap("GameArtPreview.Paint", Paint);
-        _canvas.Touch += Touch;
-        var window = new Border { Content = _canvas, StrokeThickness = 0, BackgroundColor = Colors.Transparent, Margin = new Thickness(60, 20) };
+        _canvas.Touch += TouchGuard.Wrap("GameArtPreview.Touch", Touch);
+        var window = new Border { Content = _canvas, StrokeThickness = 0, BackgroundColor = Colors.Transparent, Margin = TouchMode.On ? default : new Thickness(60, 20) };
         _overlay = Kit.AttachOverlay(host, window, () => Close(false));
         _router?.Push(this);
     }
 
     public bool OnPadButton(PadButton button)
     {
+        _router?.Still(); // one picture: nothing to move
         switch (button)
         {
             case PadButton.A: Close(_image is not null); return true;
@@ -63,17 +65,18 @@ public sealed class GameArtPreview : IPadPagingHandler
         if (_result.Task.IsCompleted) return;
         _router?.Remove(this);
         _host.Remove(_overlay);
+        _board?.Free();
         _image?.Dispose();
         _result.TrySetResult(use);
     }
 
     private void Touch(object? sender, SKTouchEventArgs args)
     {
-        args.Handled = true;
-        if (args.ActionType != SKTouchAction.Released) return;
+        if (TouchMode.On) { args.Handled = true; Board.Touch(args); return; }
+        if (_finger.Tap(_canvas, args) is not { } at) return;
         foreach (var (rect, button) in _hintHits)
         {
-            if (!rect.Contains(args.Location)) continue;
+            if (!rect.Contains(at)) continue;
             OnPadButton(button);
             return;
         }
@@ -85,6 +88,7 @@ public sealed class GameArtPreview : IPadPagingHandler
         var info = args.Info;
         var density = _canvas.Width > 0 ? info.Width / (float)_canvas.Width : 1;
         canvas.Clear(SKColors.Transparent);
+        if (TouchMode.On) { Board.Paint(canvas, info, PaintTouch); return; }
         var hint = 40 * density;
         GameArtPaint.Preview(canvas, new SKRect(0, 0, info.Width, info.Height - hint), _result.Task.IsCompleted ? null : _image,
             _kind, _gameName, _caption, _plastic, _face, density);

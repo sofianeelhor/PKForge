@@ -17,7 +17,7 @@ public static class PokeBeansEditor
             var beans = session.GetPokeBeans();
             if (beans.Count == 0)
             {
-                await EditorMenu.ShowAsync(host, "POKé BEANS", "This game has no Poké Pelago Bean storage.", "OK");
+                await EditorMenu.ShowAsync(host, "Poké Beans", "This game has no Poké Pelago Bean storage.", "OK");
                 return;
             }
 
@@ -25,7 +25,7 @@ public static class PokeBeansEditor
                 .Append(new PadOption("Fill every Bean stack", IconPath: "fill"))
                 .Append(new PadOption("Clear every Bean stack", IconPath: "clear"))
                 .ToArray();
-            var choice = await EditorMenu.ShowAsync(host, "POKé BEANS", "Poké Pelago storage", options);
+            var choice = await EditorMenu.ShowAsync(host, "Poké Beans", "Poké Pelago storage", options);
             if (choice is null) return;
 
             if (choice == "Fill every Bean stack" || choice == "Clear every Bean stack")

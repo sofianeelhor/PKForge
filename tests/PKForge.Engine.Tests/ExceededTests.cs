@@ -77,12 +77,13 @@ public sealed class ExceededTests
     {
         if (Sample(EmeraldExceeded) is not { } bytes) return;
         using var session = Open(bytes);
-        Assert.Equal("Mia", session.GetTrainer().Name);
+        var trainer = session.GetTrainer();
+        Assert.Equal("7A66EE42E4C7", PlayerFacts.Of(trainer.Name, trainer.TID, trainer.SID, trainer.Money));
 
         // Party: species, level (stored, and equal to the EXP's level), moves with in-range PP.
         var rapidash = session.ReadEntity(-1, 0);
         Assert.Equal((78, "Rapidash", 50), (rapidash.Species, rapidash.SpeciesName, rapidash.Level)); // Galarian (raw 976)
-        // PKHeX ids: the record's raw 639 is the expansion's Pollen Puff, PKHeX's 676 (QA 3.2 #5).
+        // PKHeX ids: the record's raw 639 is the expansion's Pollen Puff, PKHeX's 676.
         Assert.Equal([533, 427, 523, 676], new[] { rapidash.Move1, rapidash.Move2, rapidash.Move3, rapidash.Move4 });
         Assert.Equal(218, rapidash.Stats![0]);
         Assert.Equal(0, rapidash.CurrentHp);
@@ -97,7 +98,7 @@ public sealed class ExceededTests
         // Box: the level comes from EXP and the species' growth rate.
         var jirachi = session.ReadEntity(0, 0);
         Assert.Equal((385, "Jirachi", 3), (jirachi.Species, jirachi.SpeciesName, jirachi.Level));
-        Assert.Equal("Mia", jirachi.OriginalTrainer);
+        Assert.Equal(trainer.Name, jirachi.OriginalTrainer);
         Assert.True(session.ReadEntity(0, 29).IsEmpty);
     }
 
@@ -188,7 +189,8 @@ public sealed class ExceededTests
     {
         if (Sample(OlderExceeded) is not { } bytes) return;
         using var session = Open(bytes);
-        Assert.Equal("Leaf", session.GetTrainer().Name);
+        var trainer = session.GetTrainer();
+        Assert.Equal("559CDF44579C", PlayerFacts.Of(trainer.Name, trainer.TID, trainer.SID, trainer.Money));
         var latias = session.ReadEntity(-1, 0);
         Assert.Equal((380, "Latias", 55), (latias.Species, latias.SpeciesName, latias.Level));
 

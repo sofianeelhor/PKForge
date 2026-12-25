@@ -7,6 +7,9 @@ using ZXing.Common;
 
 namespace PKForge.App.Services;
 
+/// <summary>A confirmed QR receive: the raw .pk bytes plus the bank facts to file them under.</summary>
+public sealed record QrReceivedEntity(byte[] Data, BankEntryInfo Info);
+
 /// <summary>
 /// PKF1 .pk QR transfer, the app's QR surface's service half. The envelope itself
 /// is pure Domain logic (QrEntityCodec, unit-tested without MAUI); this side owns
@@ -14,18 +17,12 @@ namespace PKForge.App.Services;
 /// reading one back from a picked screenshot or photo, previewing the mon it
 /// carries, and handing confirmed bytes to whatever import path the caller owns.
 /// </summary>
-/// <summary>A confirmed QR receive: the raw .pk bytes plus the bank facts to file them under.</summary>
-public sealed record QrReceivedEntity(byte[] Data, BankEntryInfo Info);
-
 public static class QrEntityService
 {
     private const int DecodeCap = 1600;
 
     public static byte[] MakePayload(byte[] pkBytes, int generation, string speciesName) =>
         QrEntityCodec.MakePayload(pkBytes, generation, speciesName);
-
-    public static QrEntityPayload? TryParse(byte[] payload) =>
-        payload is null ? null : QrEntityCodec.TryParse(payload);
 
     /// <summary>
     /// Picks an image, reads one .pk QR out of it, and previews the mon (species,
@@ -49,7 +46,7 @@ public static class QrEntityService
         }
         catch (Exception)
         {
-            await PadMenu.ShowAsync(host, "QR", "That image could not be read.", "OK");
+            await PadMenu.ShowAsync(host, "QR", "That image couldn't be read.", "OK");
             return null;
         }
 
@@ -63,7 +60,7 @@ public static class QrEntityService
         var parsed = QrEntityCodec.TryParse(payload);
         if (parsed is null)
         {
-            await PadMenu.ShowAsync(host, "QR", "That QR code is not a PKForge .pk transfer.", "OK");
+            await PadMenu.ShowAsync(host, "QR", "That QR code isn't a PKForge .pk transfer.", "OK");
             return null;
         }
 
@@ -73,7 +70,7 @@ public static class QrEntityService
         var info = engine.TryDescribeEntity(parsed.EntityBytes, "QR transfer", format);
         if (info is null)
         {
-            await PadMenu.ShowAsync(host, "QR", "The QR code's Pokémon data could not be read.", "OK");
+            await PadMenu.ShowAsync(host, "QR", "The QR code's Pokémon data couldn't be read.", "OK");
             return null;
         }
 
@@ -81,7 +78,7 @@ public static class QrEntityService
         var message =
             $"{name} · {parsed.SpeciesName}\nLv. {info.Level} · OT {OriginalTrainerOf(engine, parsed.EntityBytes, info.Format)} · Gen {parsed.Generation}";
         if (contextNote is not null) message += $"\n\n{contextNote}";
-        var confirmed = await PadMenu.ConfirmAsync(host, "POKéMON FOUND", message, "Receive");
+        var confirmed = await PadMenu.ConfirmAsync(host, "Pokémon found", message, "Receive");
         return confirmed ? new QrReceivedEntity(parsed.EntityBytes, info) : null;
     }
 

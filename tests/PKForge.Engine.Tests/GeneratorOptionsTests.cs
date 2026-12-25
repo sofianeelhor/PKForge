@@ -9,6 +9,7 @@ namespace PKForge.Engine.Tests;
 /// The generator's options and the Gen 8 era: ribbons on or off, the IV modes, and Hisuian forms
 /// created from the Bank's "Generation VIII" (made in Legends: Arceus, where they exist).
 /// </summary>
+[Collection(nameof(LegalityEraCollection))] // sets PKHeX's process-wide RecentTrainerCache
 public sealed class GeneratorOptionsTests
 {
     // ── The level asked ──
@@ -33,11 +34,24 @@ public sealed class GeneratorOptionsTests
     [Fact]
     public void LevelFiftyAPokemonCannotHaveIsMadeAtLevelHundredAndSaidSo()
     {
-        using var session = new SaveEngine().OpenBlankSession(8);
-        var made = new LegalizerService().Generate(session, 0, 0, new GenerationRequest((int)Species.Zacian, 50, false, null, null, null, null));
-        Assert.True(made.Success, made.Message); // met at 70 in Sword: Auto-Legality's level-100 reading, as before
+        using var session = new SaveEngine().OpenBlankSession(7);
+        var made = new LegalizerService().Generate(session, 0, 0, new GenerationRequest((int)Species.Solgaleo, 50, false, null, null, null, null));
+        Assert.True(made.Success, made.Message); // met at 55, evolved at 53: Auto-Legality's level-100 reading
         Assert.Equal(100, session.ReadEntity(0, 0).Level);
         Assert.Contains("so it is level 100", made.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>Sword's Zacian is met at 70, Pokémon GO's from 15: the level asked is the level made.</summary>
+    [Fact]
+    public void ALevelOnlyPokemonGoAllowsIsMadeFromThere()
+    {
+        using var session = new SaveEngine().OpenBlankSession(8);
+        var made = new LegalizerService().Generate(session, 0, 0, new GenerationRequest((int)Species.Zacian, 50, false, null, null, null, null));
+        Assert.True(made.Success, made.Message);
+        Assert.Equal(50, session.ReadEntity(0, 0).Level);
+        var mon = ((SaveEngineSession)session).SaveFile.GetBoxSlotAtIndex(0, 0);
+        Assert.Equal(GameVersion.GO, mon.Version);
+        Assert.True(new LegalityAnalysis(mon).Valid, new LegalityAnalysis(mon).Report());
     }
 
     // ── Gen 8 era: Hisuian forms ──
@@ -69,7 +83,7 @@ public sealed class GeneratorOptionsTests
     public void HisuianFormSurvivesATransferThatLeftAGen4TrainerLoaded()
     {
         // PKHeX reads Showdown form names in the context of "the trainer loaded last"; a Bank
-        // transfer into HeartGold left that on Gen 4, where "Hisui" is no form at all.
+        // transfer into HeartGold leaves that on Gen 4, where "Hisui" is no form at all.
         RecentTrainerCache.SetRecentTrainer(BlankSaveFile.Get(GameVersion.HG, "Lyra", LanguageID.English));
         using var session = new SaveEngine().OpenBlankSession(8);
         var hisui = session.GetFormChoices((int)Species.Typhlosion).ToList().IndexOf("Hisui");

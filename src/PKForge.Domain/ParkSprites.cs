@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+
 namespace PKForge.Domain;
 
 /// <summary>Where a Pokémon's PMDCollab sprite lives: the folder of its form (Alolan Raichu,
@@ -29,7 +31,13 @@ public static class ParkSprites
     /// <summary>The sprite's path under PMDCollab's sprite/ folder ("0026/0001" for Alolan
     /// Raichu, "0025/0000/0001" for a shiny Pikachu), or null when PMDCollab has not drawn that
     /// form or that shiny: the park then shows the still sprite rather than the wrong one.</summary>
-    public static string? Key(int species, int form, bool shiny)
+    public static string? Key(int species, int form, bool shiny) =>
+        Keys.GetOrAdd((species, form, shiny), static look => Find(look.Species, look.Form, look.Shiny));
+
+    // Asked several times per Pokémon and per frame: each path is put together once.
+    private static readonly ConcurrentDictionary<(int Species, int Form, bool Shiny), string?> Keys = new();
+
+    private static string? Find(int species, int form, bool shiny)
     {
         if (!Table.Value.TryGetValue((species, form), out var entry) || shiny && !entry.Shiny) return null;
         return Path(species, entry, shiny);

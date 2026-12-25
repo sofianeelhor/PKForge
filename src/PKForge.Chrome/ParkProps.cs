@@ -8,7 +8,6 @@ public static class ParkProps
 {
     private static readonly SKColor Outline = new(0x2b, 0x2d, 0x42);
 
-    /// <summary>The play ball, <paramref name="height"/> art pixels above its shadow on the ground.</summary>
     /// <summary>Bidoof's dam: a mound of sticks at the lake's edge, one more for every trip
     /// (up to twelve), bottom row first.</summary>
     public static void DrawDam(SKCanvas canvas, SKPaint paint, float x, float y, int sticks)
@@ -29,6 +28,7 @@ public static class ParkProps
         paint.Color = SKColors.White;
     }
 
+    /// <summary>The play ball, <paramref name="height"/> art pixels above its shadow on the ground.</summary>
     public static void DrawBall(SKCanvas canvas, SKPaint paint, float x, float ground, float height)
     {
         x = MathF.Round(x); ground = MathF.Round(ground);

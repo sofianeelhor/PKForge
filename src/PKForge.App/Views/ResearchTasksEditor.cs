@@ -22,7 +22,7 @@ public static class ResearchTasksEditor
             var page = LegendsResearchService.Get(session, species);
             var options = new List<PadOption>();
             foreach (var task in page.Tasks)
-                options.Add(new PadOption(TaskLine(task), IconPath: task.IsMaxed ? "check" : null, Detail: TaskDetail(task)));
+                options.Add(new PadOption(TaskLine(task), IconPath: task.IsMaxed ? "legal" : null, Detail: TaskDetail(task)));
             const string complete = "Complete research (level 10)";
             const string perfect = "Perfect: max every task";
             const string report = "Report progress";

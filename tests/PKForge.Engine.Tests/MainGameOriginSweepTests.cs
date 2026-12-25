@@ -7,7 +7,7 @@ namespace PKForge.Engine.Tests;
 
 /// <summary>
 /// In every main game, creating a Pokémon and legalizing a broken one must give a caught
-/// Pokémon, never one "hatched from an egg" (eggs fit any request, so the legalizer used to
+/// Pokémon, never one "hatched from an egg" (eggs fit any request, so the legalizer can
 /// fall back to them), and Legalize or making it shiny must keep where it was caught.
 /// </summary>
 public sealed class MainGameOriginSweepTests

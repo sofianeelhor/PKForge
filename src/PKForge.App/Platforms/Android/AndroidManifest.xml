@@ -23,6 +23,29 @@
       <action android:name="android.intent.action.MAIN" />
       <category android:name="android.intent.category.HOME" />
     </intent>
+    <!-- The setup shows the emulators on this device first, with their icon (InstalledEmulators). -->
+    <package android:name="com.dsemu.drastic" />
+    <package android:name="com.fastemulator.gba" />
+    <package android:name="com.fastemulator.gbafree" />
+    <package android:name="com.fastemulator.gbc" />
+    <package android:name="com.fastemulator.gbcfree" />
+    <package android:name="com.retroarch" />
+    <package android:name="com.retroarch.aarch64" />
+    <package android:name="com.retroarch.ra32" />
+    <package android:name="dev.eden.eden_emulator" />
+    <package android:name="io.afterplay.app" />
+    <package android:name="io.github.lime3ds.android" />
+    <package android:name="it.dbtecno.pizzaboy" />
+    <package android:name="it.dbtecno.pizzaboygba" />
+    <package android:name="it.dbtecno.pizzaboygbapro" />
+    <package android:name="it.dbtecno.pizzaboypro" />
+    <package android:name="me.magnum.melonds" />
+    <package android:name="me.magnum.melonds.nightly" />
+    <package android:name="org.azahar_emu.azahar" />
+    <package android:name="org.citra.emu" />
+    <package android:name="org.dolphinemu.dolphinemu" />
   </queries>
-  <application android:label="PKForge" android:icon="@mipmap/pkforge" android:roundIcon="@mipmap/pkforge_round" android:allowBackup="true" android:supportsRtl="true" />
+  <!-- Back stays a key the app hears itself (MainActivity.DispatchKeyEvent): from Android 16 on it is
+       not sent any more unless the app says so here, and Back would close the page under an open menu. -->
+  <application android:enableOnBackInvokedCallback="false" android:label="PKForge" android:icon="@mipmap/pkforge" android:roundIcon="@mipmap/pkforge_round" android:allowBackup="true" android:dataExtractionRules="@xml/data_extraction_rules" android:fullBackupContent="@xml/backup_rules" android:supportsRtl="true" />
 </manifest>

@@ -24,28 +24,23 @@ public sealed class WidgetMenu : IPadHandler
 
     private static readonly string[] TabNames = ["Poképark", "Pokéwalker", "Partner", "Day Care egg"];
 
-    private readonly TaskCompletionSource _closed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly TaskCompletionSource<bool> _closed = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly Grid _host;
     private readonly Grid _overlay;
     private readonly GamepadRouter? _router;
     private readonly SKCanvasView _canvas = new() { EnableTouchEvents = true };
-    private readonly IDispatcherTimer _timer;
-    private HomeWidgetSettings _settings = HomeWidgetStore.Settings;
-    /// <summary>The Poképark tab shows (and adds) the living park; the still picture is one row away.</summary>
-    private bool _parkLiving = true;
-    private HomeWidgetTab _tab;
+    private readonly FingerTracker _finger = new();
+    private readonly IDispatcherTimer? _timer;
+    private readonly WidgetDesk _desk;
     private int _row;
     private bool _armed;
     private bool _busy;
     private bool _done;
-    private string _note = "";
-    private WidgetPicture? _picture;
-    private SKImage?[] _frames = [];
-    private int _frame;
-    private int _version;
     private WidgetMenuHits? _hits;
 
-    public static Task ShowAsync(Grid host, HomeWidgetTab start) => new WidgetMenu(host, start)._closed.Task;
+    /// <remarks>False when a row led to another screen: the menu it was opened from must not come back.</remarks>
+    public static Task<bool> ShowAsync(Grid host, HomeWidgetTab start) =>
+        TouchMode.On ? WidgetsPage.ShowAsync(host, start) : new WidgetMenu(host, start)._closed.Task;
 
     private const string HintKey = "widgets.hint-shown";
 
@@ -73,10 +68,10 @@ public sealed class WidgetMenu : IPadHandler
     private WidgetMenu(Grid host, HomeWidgetTab start)
     {
         _host = host;
-        _tab = start;
+        _desk = new(host, _canvas.InvalidateSurface, interval => { if (_timer is not null) _timer.Interval = interval; }) { Tab = start };
         _router = IPlatformApplication.Current?.Services.GetService<GamepadRouter>();
         _canvas.PaintSurface += PaintGuard.Wrap("WidgetMenu.OnPaint", OnPaint);
-        _canvas.Touch += OnTouch;
+        _canvas.Touch += TouchGuard.Wrap("WidgetMenu.OnTouch", OnTouch);
         _overlay = Kit.AttachOverlay(host, _canvas);
         _overlay.Unloaded += (_, _) => Close();
         _router?.Push(this);
@@ -85,84 +80,48 @@ public sealed class WidgetMenu : IPadHandler
         _timer.Interval = TimeSpan.FromMilliseconds(800);
         _timer.Tick += (_, _) =>
         {
-            if (_frames.Length < 2) return;
-            _frame = (_frame + 1) % _frames.Length;
-            _canvas.InvalidateSurface();
+            if (_router?.IsTop(this) == false) return;
+            _desk.Flip();
         };
         _timer.Start();
-        _ = RebuildAsync();
+        _ = _desk.RebuildAsync();
     }
-
-    private HomeWidgetKind? Kind => _tab switch
-    {
-        HomeWidgetTab.Walker => HomeWidgetKind.Walker,
-        HomeWidgetTab.Partner => HomeWidgetKind.Partner,
-        HomeWidgetTab.Egg => HomeWidgetKind.Egg,
-        _ => null,
-    };
-
-    /// <summary>The widget this tab shows: its own size choice and its own provider.</summary>
-    private WidgetSlot Slot => Kind is { } kind ? HomeWidgetSettings.SlotOf(kind) : _parkLiving ? WidgetSlot.LivePark : WidgetSlot.Park;
-
-    /// <summary>The size chosen for this tab's widget; null is Auto (fit the launcher's tile).</summary>
-    private HomeWidgetSizeHint? Choice => _settings.LayoutOf(Slot);
-
-    /// <summary>
-    /// The layout the preview shows: the one chosen, or with Auto the one the widget on the home screen
-    /// has now, else the size it starts at.
-    /// </summary>
-    private HomeWidgetSizeHint Size => Choice ?? _placed ?? (Kind is null ? HomeWidgetSizeHint.Wide : HomeWidgetSizeHint.Small);
-
-    private HomeWidgetSizeHint? _placed;
-
-    private string SizeValue => Choice is { } chosen ? HomeWidgetSizes.Label(chosen) : $"Auto · {HomeWidgetSizes.Label(Size)}";
-
-    private string Name(HomeWidgetTab tab) => tab switch
-    {
-        HomeWidgetTab.Pokepark => _parkLiving ? "Living Poképark" : "Poképark",
-        HomeWidgetTab.Walker => "Pocket Pokéwalker",
-        HomeWidgetTab.Partner => "Partner Pokémon",
-        _ => "Day Care egg",
-    };
-
-    private bool Placed => Kind is { } kind ? HomeWidgets.HasAny(kind)
-        : PokeparkWidgetPublisher.HasActive(_parkLiving ? typeof(LiveParkWidgetProvider) : typeof(PokeparkWidgetProvider));
 
     private List<RowDef> Rows()
     {
         var rows = new List<RowDef>();
-        var size = new RowDef("size", new("Size", SizeValue,
-            Choice is null
+        var size = new RowDef("size", new("Size", _desk.SizeValue,
+            _desk.Choice is null
                 ? "Auto follows the widget's size on your home screen."
-                : $"The {HomeWidgetSizes.Label(Size)} layout, whatever the widget's size on your home screen."));
-        var pin = new RowDef("pin", new("Add to home screen", Placed ? "On your home screen" : "", "", Action: true));
-        switch (_tab)
+                : $"The {HomeWidgetSizes.Label(_desk.Size)} layout, whatever the widget's size on your home screen."));
+        var pin = new RowDef("pin", new("Add to home screen", _desk.Placed ? "On your home screen" : "", "", Action: true));
+        switch (_desk.Tab)
         {
             case HomeWidgetTab.Pokepark:
-                rows.Add(new("style", new("Style", _parkLiving ? "Living" : "Still picture",
-                    _parkLiving
+                rows.Add(new("style", new("Style", _desk.ParkLiving ? "Living" : "Still picture",
+                    _desk.ParkLiving
                         ? "Your residents move. Changes every half hour."
                         : "One picture, with the park's latest moments.")));
                 rows.Add(size);
                 rows.Add(pin);
                 break;
             case HomeWidgetTab.Walker:
-                rows.Add(new("big", new("Big number", _settings.WalkerBigNumber ? "Steps today" : "This walk", "")));
-                rows.Add(new("alert", new("Search alert", _settings.WalkerAlert ? "On" : "Off",
+                rows.Add(new("big", new("Big number", _desk.Settings.WalkerBigNumber ? "Steps today" : "This walk", "")));
+                rows.Add(new("alert", new("Search alert", _desk.Settings.WalkerAlert ? "On" : "Off",
                     "A red ! when you have enough watts to search.")));
                 rows.Add(size);
                 rows.Add(pin);
                 rows.Add(new("open", new("Open the Pokéwalker", "", "", Action: true)));
                 break;
             case HomeWidgetTab.Partner:
-                rows.Add(new("partner", new("Partner", _settings.Partner?.Name ?? "None",
-                    "You can also press + on any Pokémon, then Set as widget partner.")));
+                rows.Add(new("partner", new("Partner", _desk.Settings.Partner?.Name ?? "None",
+                    "You can also press X on any Pokémon and make it your widget partner.")));
                 rows.Add(size);
                 rows.Add(pin);
                 break;
             default:
-                var snapshot = _settings.EggSave is { } id && HomeWidgetStore.Eggs.TryGetValue(id, out var picked) ? picked : null;
-                rows.Add(new("save", new("Save", _settings.EggSave is null ? "Last save opened" : snapshot?.SaveName ?? "A save",
+                var snapshot = _desk.Settings.EggSave is { } id && HomeWidgetStore.Eggs.TryGetValue(id, out var picked) ? picked : null;
+                rows.Add(new("save", new("Save", _desk.Settings.EggSave is null ? "Last save opened" : snapshot?.SaveName ?? "A save",
                     "It updates when you open the save in PKForge.")));
                 rows.Add(size);
                 rows.Add(pin);
@@ -171,70 +130,7 @@ public sealed class WidgetMenu : IPadHandler
         return rows;
     }
 
-    private string Blurb() => _tab switch
-    {
-        HomeWidgetTab.Pokepark => "Tap it to open the Poképark.",
-        HomeWidgetTab.Walker => "Tap it to open the Pokéwalker.",
-        HomeWidgetTab.Partner => "Tap it to open its summary.",
-        _ => "Tap it to open the Day Care.",
-    };
-
     // ── Preview ──────────────────────────────────────────────────────────────────────────────
-
-    private async Task RebuildAsync()
-    {
-        var version = ++_version;
-        var kind = Kind;
-        _placed = Choice is null ? HomeWidgets.PlacedLayout(Slot) : null;
-        var size = Size;
-        var settings = _settings;
-        // At a step of two: the scene's pixels stay whole and its pixel-font words stay legible.
-        var (w, h) = HomeWidgetPaint.NaturalSize(kind, size);
-        if (kind is null && _parkLiving)
-        {
-            // The living park's own scene, so its step is two as well (its words stay legible at 2x2).
-            var (dpW, dpH) = HomeWidgetSizes.Dp(size);
-            (w, h) = LivePark.SceneSize(WidgetLayout.ParkSize(size), (double)dpW / dpH);
-        }
-        (w, h) = (w * 2, h * 2);
-        WidgetPicture? picture = null;
-        try
-        {
-            await PixelFont.WarmAsync();
-            var context = Android.App.Application.Context;
-            var living = _parkLiving;
-            // With no park widget placed yet, nothing has written the park's snapshot: the preview
-            // writes it (the app's own files, never a save) so it shows the real residents.
-            if (kind is null && (PokeparkWidgetPublisher.Read(context) is not { } known || DateTimeOffset.Now - known.WrittenAt > TimeSpan.FromMinutes(25)))
-                await PokeparkWidgetPublisher.RefreshAsync(TimeSpan.FromSeconds(4), always: true);
-            picture = kind is { } k
-                ? await Task.Run(() => HomeWidgets.RenderAsync(context, k, size, w, h, settings, live: false))
-                : living
-                    ? await Task.Run(() => LiveParkWidget.Render(context, WidgetLayout.ParkSize(size), w, h, 64L << 20, DateTime.Now))
-                    : await Task.Run(() => HomeWidgets.RenderPark(context, size, w, h));
-        }
-        catch (Exception ex) when (ex is IOException or InvalidOperationException or ArgumentException)
-        {
-            AppLog.Warn("widgets", $"Preview failed: {ex.Message}");
-        }
-        if (version != _version || _done)
-        {
-            picture?.Dispose();
-            return;
-        }
-        var old = (_picture, _frames);
-        _picture = picture;
-        _frames = picture is null ? [] : [.. picture.Frames.Select(SKImage.FromBitmap)];
-        _frame = 0;
-        _timer.Interval = TimeSpan.FromMilliseconds(Math.Max(150, picture?.IntervalMs ?? 800));
-        _canvas.InvalidateSurface();
-        // The old frames go once nothing draws them any more.
-        _host.Dispatcher.Dispatch(() =>
-        {
-            foreach (var image in old._frames) image?.Dispose();
-            old._picture?.Dispose();
-        });
-    }
 
     private void OnPaint(object? sender, SKPaintSurfaceEventArgs args)
     {
@@ -242,9 +138,9 @@ public sealed class WidgetMenu : IPadHandler
         if (_done) return;
         var rows = Rows();
         _row = Math.Clamp(_row, 0, Math.Max(0, rows.Count - 1));
-        var caption = $"{Name(_tab)} · {SizeValue}";
-        var scene = new WidgetMenuScene(TabNames, (int)_tab, [.. rows.Select(r => r.Row)], _row,
-            _frames.Length == 0 ? null : _frames[_frame % _frames.Length], caption, _note.Length > 0 ? _note : Blurb(), _armed);
+        var caption = $"{_desk.Name} · {_desk.SizeValue}";
+        var scene = new WidgetMenuScene(TabNames, (int)_desk.Tab, [.. rows.Select(r => r.Row)], _row,
+            _desk.Frame, caption, _desk.Note.Length > 0 ? _desk.Note : _desk.Blurb, _armed);
         _hits = WidgetMenuPaint.Paint(args.Surface.Canvas, args.Info, scene, BoxBrowserPage.PixelTypeface());
     }
 
@@ -252,11 +148,10 @@ public sealed class WidgetMenu : IPadHandler
 
     private void OnTouch(object? sender, SKTouchEventArgs args)
     {
-        args.Handled = true;
-        if (args.ActionType != SKTouchAction.Released || _hits is not { } hits) return;
-        var at = args.Location;
-        if (hits.Back.Contains(at) || !hits.Panel.Contains(at)) { Close(); return; }
+        if (_finger.Tap(_canvas, args) is not { } at || _hits is not { } hits) return;
+        // The keys first: a finger just under one, past the panel's edge, still presses it.
         if (hits.Act.Contains(at)) { _ = ActAsync(); return; }
+        if (hits.Back.Contains(at) || !hits.Panel.Contains(at)) { Close(); return; }
         for (var i = 0; i < hits.Tabs.Count; i++)
             if (hits.Tabs[i].Contains(at)) { SelectTab(i); return; }
         for (var i = 0; i < hits.Rows.Count; i++)
@@ -271,11 +166,20 @@ public sealed class WidgetMenu : IPadHandler
 
     public bool OnPadButton(PadButton button)
     {
+        var was = (_desk.Tab, _row);
+        var taken = Press(button);
+        // The cursor is where it was: no tick.
+        if ((_desk.Tab, _row) == was) _router?.Still();
+        return taken;
+    }
+
+    private bool Press(PadButton button)
+    {
         if (_busy) return true;
         switch (button)
         {
-            case PadButton.Left or PadButton.L: SelectTab((int)_tab - 1); break;
-            case PadButton.Right or PadButton.R: SelectTab((int)_tab + 1); break;
+            case PadButton.Left or PadButton.L: SelectTab((int)_desk.Tab - 1); break;
+            case PadButton.Right or PadButton.R: SelectTab((int)_desk.Tab + 1); break;
             case PadButton.Up: MoveRow(-1); break;
             case PadButton.Down: MoveRow(1); break;
             case PadButton.A: _ = ActAsync(); break;
@@ -287,11 +191,11 @@ public sealed class WidgetMenu : IPadHandler
     private void SelectTab(int index)
     {
         var count = TabNames.Length;
-        _tab = (HomeWidgetTab)((index % count + count) % count);
+        _desk.Tab = (HomeWidgetTab)((index % count + count) % count);
         _row = 0;
         _armed = false;
-        _note = "";
-        _ = RebuildAsync();
+        _desk.Note = "";
+        _ = _desk.RebuildAsync();
         _canvas.InvalidateSurface();
     }
 
@@ -302,19 +206,6 @@ public sealed class WidgetMenu : IPadHandler
         _row = ((_row + delta) % count + count) % count;
         _armed = false;
         _canvas.InvalidateSurface();
-    }
-
-    /// <summary>Keeps the choices and repaints this tab's widgets on the home screen at once.</summary>
-    private void Save(HomeWidgetSettings settings)
-    {
-        _settings = settings;
-        try { HomeWidgetStore.Save(settings); }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            AppLog.Warn("widgets", $"Settings not saved: {ex.Message}");
-            _note = "That choice could not be kept. Try again.";
-        }
-        HomeWidgets.Refresh(Slot);
     }
 
     private async Task ActAsync()
@@ -329,141 +220,33 @@ public sealed class WidgetMenu : IPadHandler
         {
             switch (row.Id)
             {
-                case "size":
-                    _note = "";
-                    Save(_settings.WithLayout(Slot, HomeWidgetSizes.Next(Choice)));
-                    break;
-                case "style": _parkLiving = !_parkLiving; break;
-                case "big": Save(_settings with { WalkerBigNumber = !_settings.WalkerBigNumber }); break;
-                case "alert": Save(_settings with { WalkerAlert = !_settings.WalkerAlert }); break;
-                case "pin": await PinAsync(); break;
+                case "size": _desk.SetSize(HomeWidgetSizes.Next(_desk.Choice)); break;
+                case "style": _desk.ParkLiving = !_desk.ParkLiving; break;
+                case "big": _desk.Save(_desk.Settings with { WalkerBigNumber = !_desk.Settings.WalkerBigNumber }); break;
+                case "alert": _desk.Save(_desk.Settings with { WalkerAlert = !_desk.Settings.WalkerAlert }); break;
+                case "pin": await _desk.PinAsync(); break;
                 case "open":
-                    if (IPlatformApplication.Current?.Services.GetService<PokeparkService>() is { } park)
-                        await WalkerScreen.ShowAsync(_host, [.. await Task.Run(park.LoadRoster)]);
-                    break;
-                case "partner": await ChoosePartnerAsync(); break;
-                case "save": await ChooseSaveAsync(); break;
+                    // The Pokéwalker lives in the park.
+                    Close(left: true);
+                    await WidgetLinks.OpenAsync("walker");
+                    return;
+                case "partner": await _desk.ChoosePartnerAsync(); break;
+                case "save": await _desk.ChooseSaveAsync(); break;
             }
         }
         finally { _busy = false; }
         if (_done) return;
-        await RebuildAsync();
+        await _desk.RebuildAsync();
     }
 
-    private async Task PinAsync()
-    {
-        if (HomeWidgets.RequestPin(Slot, Choice))
-        {
-            _note = "Your launcher will ask where to put it.";
-            return;
-        }
-        var name = Name(_tab);
-        await PadMenu.ShowAsync(_host, "Add it from your launcher",
-            $"PKForge can't place widgets on this launcher. Add {name} yourself. " +
-            $"Cocoon: Start › New › Add Widget, then PKForge › {name}. " +
-            $"iiSU: add a widget on Home, then PKForge › {name}. " +
-            "Most launchers: hold the home screen › Widgets › PKForge.", "OK");
-    }
-
-    private async Task ChoosePartnerAsync()
-    {
-        var services = IPlatformApplication.Current!.Services;
-        var session = services.GetService<ISaveSessionService>();
-        var options = new List<PadOption> { new("From the Poképark", IconPath: "park") };
-        if (session?.CurrentSession is not null)
-            options.Add(new("From the open save's party", IconPath: "game"));
-        options.Add(new("From the Bank", IconPath: "bank"));
-        if (_settings.Partner is not null) options.Add(new("No partner", IconPath: "close"));
-        var choice = await PadMenu.ShowAsync(_host, "Choose a partner", null, [.. options]);
-        switch (choice)
-        {
-            case "From the Poképark":
-            {
-                var park = services.GetRequiredService<PokeparkService>();
-                var roster = await Task.Run(park.LoadRoster);
-                if (roster.Count == 0)
-                {
-                    await PadMenu.ShowAsync(_host, "Poképark", "Nobody lives in the park yet.", "OK");
-                    return;
-                }
-                var pick = await PadMenu.ShowAsync(_host, "From the Poképark", null,
-                    [.. roster.Select(r => new PadOption(r.Name, Detail: string.IsNullOrEmpty(r.Origin) ? r.Source : r.Origin))]);
-                if (roster.FirstOrDefault(r => r.Name == pick) is not { } mon) return;
-                var source = await Task.Run(() => park.SourceOf(mon));
-                var partner = source is null ? null
-                    : HomeWidgets.PartnerFrom(source.Data, source.Format, source.BankId is null ? source.SourceName : "Bank", source.BankId, null);
-                partner ??= new PartnerChoice(mon.Name, mon.Species, mon.Form, mon.Shiny, 0, mon.Source);
-                await SetPartnerAsync(partner);
-                break;
-            }
-            case "From the open save's party":
-            {
-                if (session?.CurrentSession is not { } open || session.Current is not { } current) return;
-                var party = open.Snapshot.Slots.Where(s => s.Box == -1 && s.Species is > 0 && !s.IsEgg).ToList();
-                if (party.Count == 0)
-                {
-                    await PadMenu.ShowAsync(_host, "Party", "The open save's party has no Pokémon.", "OK");
-                    return;
-                }
-                var labels = party.Select((s, i) => $"{i + 1}. {s.Nickname}").ToArray();
-                var pick = await PadMenu.ShowAsync(_host, "From the party", null, labels);
-                var at = Array.IndexOf(labels, pick);
-                if (at < 0) return;
-                var origin = HomeWidgetStore.Last is { } last && last.DocumentId == current.Document.DocumentId ? last.Name : current.Document.DisplayName;
-                var export = await Task.Run(() => open.ExportSlot(-1, party[at].Slot));
-                if (HomeWidgets.PartnerFrom(export.Data, export.Format, origin, null, current.Document.DocumentId) is { } partner)
-                    await SetPartnerAsync(partner);
-                break;
-            }
-            case "From the Bank":
-                await PadMenu.ShowAsync(_host, "From the Bank", "In the Bank, press + on a Pokémon, then Set as widget partner.", "OK");
-                break;
-            case "No partner":
-                await HomeWidgets.SetPartnerAsync(null);
-                _settings = HomeWidgetStore.Settings;
-                break;
-        }
-    }
-
-    private async Task SetPartnerAsync(PartnerChoice partner)
-    {
-        var overlay = LoadingOverlay.Show(_host, "Partner", $"Getting {partner.Name} ready…");
-        try { await HomeWidgets.SetPartnerAsync(partner); }
-        finally { overlay.Close(); }
-        _settings = HomeWidgetStore.Settings;
-        _note = $"{partner.Name} is your partner.";
-        if (IPlatformApplication.Current?.Services.GetService<ISpriteService>() is { } sprites)
-            await PartnerOverlay.PlayAsync(_host, partner, sprites);
-    }
-
-    private async Task ChooseSaveAsync()
-    {
-        var eggs = HomeWidgetStore.Eggs.Values.OrderByDescending(s => s.WrittenAt).ToList();
-        var options = new List<PadOption> { new("Last save opened", IconPath: "history") };
-        options.AddRange(eggs.Select(s => new PadOption(s.SaveName, IconPath: "game",
-            Detail: s.Eggs.Length > 0 ? $"{s.Eggs.Length} egg{(s.Eggs.Length == 1 ? "" : "s")} in the party" : s.EggWaiting ? "An egg is waiting at the Day Care" : "No egg yet")));
-        if (eggs.Count == 0)
-            options.Add(new("Open a save first", IconPath: "info"));
-        var pick = await PadMenu.ShowAsync(_host, "Which save?", null, [.. options]);
-        if (pick is null || pick == "Open a save first") return;
-        var chosen = eggs.FirstOrDefault(s => s.SaveName == pick);
-        Save(_settings with { EggSave = pick == "Last save opened" ? null : chosen?.DocumentId });
-    }
-
-    private void Close()
+    private void Close(bool left = false)
     {
         if (_done) return;
         _done = true;
-        _timer.Stop();
+        _timer?.Stop();
         _router?.Remove(this);
         _host.Remove(_overlay);
-        var frames = _frames;
-        var picture = _picture;
-        _host.Dispatcher.Dispatch(() =>
-        {
-            foreach (var image in frames) image?.Dispose();
-            picture?.Dispose();
-        });
-        _closed.TrySetResult();
+        _desk.Free();
+        _closed.TrySetResult(!left);
     }
 }

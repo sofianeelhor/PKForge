@@ -5,9 +5,8 @@ using Xunit;
 namespace PKForge.Engine.Tests;
 
 /// <summary>
-/// Report: event Pokémon, shiny mythicals above all, were illegal for "HOME transfer tracker
-/// missing". Only HOME's servers issue a tracker, so a HOME gift received in-app never has
-/// one: it is a warning now, not a reason to call the Pokémon illegal.
+/// Only HOME's servers issue a transfer tracker, so a HOME gift received in-app never has one: a
+/// missing tracker is a warning, not a reason to call the Pokémon illegal.
 /// </summary>
 public sealed class HomeTrackerTests
 {

@@ -19,8 +19,7 @@ public sealed record BankArchiveEntry(
 /// <summary>
 /// The manifest.json written beside the .pk files. An interchange format, not an internal
 /// index: camelCase so PKHeX users can read it in any file manager, per-file SHA-256 so a
-/// transfer can be verified. (The full bank-as-ZIP model lives in docs/BANK_MODEL.md; this
-/// is its loose-folder shipping subset.)
+/// transfer can be verified.
 /// </summary>
 public sealed record BankArchiveManifest(
     string App,

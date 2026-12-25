@@ -6,9 +6,8 @@ namespace PKForge.Chrome;
 /// <summary>
 /// Per-glyph font fallback for the Skia painters. The NDS12 pixel face has Latin only: a
 /// Japanese box name (<c>ボックス１</c>), a full-width nickname (<c>Ｂｒｕｈ</c>) or a <c>✓</c>
-/// drew as blank boxes. Text the face covers is drawn exactly as before, in one
-/// call (the pixel look of Latin text is untouched); otherwise it is split into runs, and each run
-/// the face lacks goes to <see cref="Preferred"/> (the app's bundled M PLUS Rounded, full Japanese
+/// would draw as blank boxes. Text the face covers is drawn in one call; otherwise it is
+/// split into runs, and each run the face lacks goes to <see cref="Preferred"/> (the app's bundled M PLUS Rounded, full Japanese
 /// coverage) or to whatever face the system has for that character. Answers are cached per
 /// character and fonts per face and size.
 /// </summary>
@@ -50,7 +49,8 @@ public static class TextFallback
         if (string.IsNullOrEmpty(text)) return;
         if (Covers(font, text))
         {
-            canvas.DrawText(text, x, y, align, font, paint);
+            if (!PixelArt.TryDrawCrispText(canvas, text, x, y, align, font, paint))
+                canvas.DrawText(text, x, y, align, font, paint);
             return;
         }
         var runs = Runs(font, text);

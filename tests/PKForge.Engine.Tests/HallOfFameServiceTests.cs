@@ -32,7 +32,7 @@ public sealed class HallOfFameServiceTests
     [Fact]
     public void AForeignSessionIsNotSupportedRatherThanACastThatThrows()
     {
-        // Save data asks this of every save it opens: a throw left Y doing nothing on a ROM hack.
+        // Save data asks this of every save it opens: with a throw, Y would do nothing on a ROM hack.
         var session = System.Reflection.DispatchProxy.Create<ISaveEngineSession, ForeignSession>();
         Assert.False(HallOfFameService.IsSupported(session));
     }
@@ -204,5 +204,22 @@ public sealed class HallOfFameServiceTests
         Assert.Throws<ArgumentOutOfRangeException>(() => HallOfFameService.SetMember(session, 0, 0, new HallOfFameMemberEdit(1, Level: 101)));
         Assert.Throws<ArgumentException>(() => HallOfFameService.SetMember(session, 0, 0, new HallOfFameMemberEdit(1, Nickname: "ABCDEFGHIJK")));
         Assert.Throws<NotSupportedException>(() => HallOfFameService.SetTeamRecord(session, 0, new DateOnly(2000, 1, 1), 1));
+    }
+
+    [Fact]
+    public void Gen6NumbersEachClearAfterTheLatestEvenOnceEverySlotIsUsed()
+    {
+        // Every slot used, the seventeenth clear pushes out the second one and is still number 17.
+        using var session = Blank(6);
+        var save = ((SaveEngineSession)session).SaveFile;
+        save.PartyData = [new PK6 { Species = 260, CurrentLevel = 50, Move1 = 57 }];
+        for (var clear = 1; clear <= 18; clear++)
+        {
+            var info = HallOfFameService.RecordParty(session, new DateOnly(2026, 1, clear));
+            Assert.Equal(clear, info.Teams[^1].ClearNumber);
+            Assert.Equal(HallHistory.Entering(info).Title, $"Clear {clear + 1}");
+        }
+        Assert.Equal([1, .. Enumerable.Range(4, 15)], HallOfFameService.Get(session).Teams.Select(t => t.ClearNumber!.Value));
+        Assert.Equal("2 to 3 not kept", new HallHistory(HallOfFameService.Get(session).Teams).Lost);
     }
 }

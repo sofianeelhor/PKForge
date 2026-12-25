@@ -37,7 +37,7 @@ public sealed class MythicalGenerationTests
 
         Output.WriteLine($"species {species}: success={outcome.Success} message={outcome.Message}");
         Assert.True(outcome.Success, outcome.Message);
-        Assert.Contains("event OT", outcome.Message, StringComparison.Ordinal);
+        Assert.Contains("Its trainer is the event's.", outcome.Message, StringComparison.Ordinal);
         var detail = session.ReadEntity(0, 0);
         Assert.Equal(species, detail.Species);
         Assert.NotEqual("PKForge", detail.OriginalTrainer); // distribution identity, not the save trainer
@@ -46,9 +46,8 @@ public sealed class MythicalGenerationTests
     [Fact]
     public void MagearnaTakesTheSaveTrainerNotAlm()
     {
-        // Magearna's QR gift has no fixed OT: whoever receives it is the trainer. It used to
-        // come out as "ALM", Auto-Legality's stand-in trainer, because its encounter is from
-        // another Gen 7 game than the blank save.
+        // Magearna's QR gift has no fixed OT: whoever receives it is the trainer, not "ALM",
+        // Auto-Legality's stand-in when the encounter is from another Gen 7 game than the blank save.
         var engine = new SaveEngine();
         using var session = engine.OpenBlankSession(7);
         var legalizer = new LegalizerService();

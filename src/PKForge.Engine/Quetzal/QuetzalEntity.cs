@@ -64,7 +64,7 @@ internal sealed class QuetzalEntity : IHackRecord
 
     public BankEntryInfo? Describe(byte[] bytes, string sourceName) =>
         Open(bytes) is not var (mon, _) ? null
-            : new BankEntryInfo(mon.National, mon.Form, mon.IsShiny, mon.Name, mon.Level, 3, sourceName, Format,
+            : new BankEntryInfo(mon.National, mon.LookForm, mon.IsShiny, mon.Name, mon.Level, 3, sourceName, Format,
                 QuetzalFormat.ItemToNational(mon.HeldItem), mon.Traits);
 
     public (bool IsEgg, int Gender, int Ball, int HeldItem)? Facts(byte[] bytes) =>

@@ -496,13 +496,13 @@ public static class LivingDexPlanner
 
     public static string Describe(LivingDexExclusion exclusion) => exclusion switch
     {
-        LivingDexExclusion.Hardcore => "Hardcore mode is on: the autopilot evolves and rearranges, which Hardcore forbids.",
-        LivingDexExclusion.RomHack => "ROM hack: its Pokémon tables are not the retail game's.",
+        LivingDexExclusion.Hardcore => "Hardcore mode is on.",
+        LivingDexExclusion.RomHack => "It's a ROM hack.",
         LivingDexExclusion.ReadOnly => "Read-only in PKForge.",
         LivingDexExclusion.Hidden => "Hidden from Home.",
-        LivingDexExclusion.Unsupported => "PKForge cannot do box operations on this game.",
-        LivingDexExclusion.Unreadable => "The file could not be read.",
-        LivingDexExclusion.UnsavedChanges => "Open in PKForge with unsaved changes: save them first.",
+        LivingDexExclusion.Unsupported => "PKForge can't move Pokémon in this game's boxes.",
+        LivingDexExclusion.Unreadable => "PKForge couldn't read the file.",
+        LivingDexExclusion.UnsavedChanges => "It has unsaved changes. Save them first.",
         _ => "",
     };
 }

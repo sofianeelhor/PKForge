@@ -32,8 +32,8 @@ internal sealed class OriginHeartGoldEntity : IHackRecord
             LevelOf(mon), 4, sourceName, Format, mon.HeldItem, new SpriteTraits(Female: mon.Gender == 1))
         : null;
 
-    /// <summary>The Bank used to file these records as plain PK4, which sent them to other games with the
-    /// wrong ability and kept them out of their own. Such an entry gets its real label; the bytes are not
+    /// <summary>Banks written by older versions hold these records as plain PK4, which sends them to other games
+    /// with the wrong ability and keeps them out of their own. Such an entry gets its real label; the bytes are not
     /// touched. No PK4 of an official game is one: its ability is never 0 or 1 at 0x15 with another, one
     /// its species has, in the padding at 0x42. Null for any other.</summary>
     public static BankEntryInfo? Relabelled(BankEntryInfo info, byte[] bytes)

@@ -5,8 +5,8 @@ namespace PKForge.Engine.Tests;
 
 /// <summary>
 /// Balls in the hacks built on pokeemerald-expansion (Soul Gold, Quetzal, Lazarus, Seaglass…):
-/// they store 1 for a Poké Ball and 4 for a Master Ball, the reverse of the app's numbering, so
-/// every Poké Ball was shown as a Master Ball. On real saves (gitignored; skipped when absent).
+/// they store 1 for a Poké Ball and 4 for a Master Ball, the reverse of the app's numbering.
+/// On real saves (gitignored; skipped when absent).
 /// </summary>
 public sealed class ExpansionBallTests
 {

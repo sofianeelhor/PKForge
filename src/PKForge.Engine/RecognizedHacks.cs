@@ -13,8 +13,9 @@ namespace PKForge.Engine;
 /// </summary>
 internal static class RecognizedHacks
 {
-    /// <summary>A recognized hack: its display name and why PKForge cannot edit it yet.</summary>
-    internal sealed record Hack(string Name, string Why);
+    /// <summary>A recognized hack: its display name and why PKForge cannot edit it yet. No reason for a hack
+    /// PKForge does edit: this file of it is damaged.</summary>
+    internal sealed record Hack(string Name, string? Why);
 
     private const int GbaSize = 0x20_000;
     private const int SectorSize = 0x1000;
@@ -32,15 +33,15 @@ internal static class RecognizedHacks
         // A save the Origin HeartGold engine reads never gets here (HackRoute claims it first):
         // this is the hack's footers with no block copy whose CRC holds.
         if (LuminescentReLumi(decoded))
-            return new("Luminescent Platinum 3.0 (Re:Lumi)", "Re:Lumi stores its save as JSON text instead of Brilliant Diamond's binary save, so it is not the Luminescent Platinum 1.x or 2.x save PKForge reads");
+            return new("Luminescent Platinum 3.0 (Re:Lumi)", "version 3.0 saves in a new way");
 
         if (OriginHeartGold(decoded) && !SaveParser.IsPokemonOriginHeartGold(decoded))
-            return new("Origin HeartGold", "neither copy of its save blocks passes its checksum");
+            return new("Origin HeartGold", null);
 
         // Likewise a Boundless Black 2 save its engine cannot prove: the hack's table is there, but
         // no copy passes its checksums, or no hack data seals it.
         if (BoundlessBlack2.BoundlessBlack2Format.CarriesTable(decoded) && !SaveParser.IsPokemonBoundlessBlack2(decoded))
-            return new("Boundless Black 2", "neither copy of its save passes its checksums, or its hack data is missing");
+            return new("Boundless Black 2", null);
 
         if (decoded.Length < GbaSize)
             return null;
@@ -60,8 +61,8 @@ internal static class RecognizedHacks
             return null;
         if (Expansion.ExpansionFormat.LooksLike(data) is null && Expansion.ExpansionFormat.CarriesHeartAndSoulMagic(data))
             return new("Heart and Soul", "this version stores its save differently");
-        // Fire Red Extended and Crystal Advance Redux are no longer here: their own engine reads
-        // them (FireRedHacks.FireRedHackFormat), and SaveParser.HackRoute claims them first.
+        // Fire Red Extended and Crystal Advance Redux are read by their own engine
+        // (FireRedHacks.FireRedHackFormat): SaveParser.HackRoute claims them first.
         if (Rowe(data, live))
             return new("R.O.W.E.", "it stores its Pokémon in its own format");
         if (Exceeded(data, live) && !PKForge.Engine.Exceeded.ExceededFormat.Matches(data))
@@ -74,12 +75,14 @@ internal static class RecognizedHacks
     }
 
     /// <summary>The message shown when the stock parser cannot open a recognized hack.</summary>
-    internal static string RefusalMessage(Hack hack) =>
-        $"PKForge can't open Pokémon {hack.Name} saves yet: {hack.Why}.";
+    internal static string RefusalMessage(Hack hack) => hack.Why is null
+        ? $"This Pokémon {hack.Name} save looks damaged, so PKForge can't open it."
+        : $"PKForge can't open Pokémon {hack.Name} saves yet: {hack.Why}.";
 
     /// <summary>The layout-risk reason for a recognized hack the stock parser can show.</summary>
-    internal static string ReadOnlyReason(Hack hack) =>
-        $"PKForge can't edit Pokémon {hack.Name} saves yet: {hack.Why}.";
+    internal static string ReadOnlyReason(Hack hack) => hack.Why is null
+        ? $"this Pokémon {hack.Name} save looks damaged."
+        : $"PKForge can't edit Pokémon {hack.Name} saves yet: {hack.Why}.";
 
     // ── Envelopes ──
 
@@ -257,7 +260,7 @@ internal static class RecognizedHacks
         if (count > 6)
             return false;
         for (var i = 0; i < (int)count; i++)
-            if (!PlainPk3(data.Slice(party + 0x38 + i * 100, 80)))
+            if (!PlainPk3(data.Slice(party + 0x38 + i * 100, 80), anyFormerSpecies: true))
                 return false;
         return CrystalAdvanceReduxEvidence(data, live);
     }
@@ -267,7 +270,8 @@ internal static class RecognizedHacks
     /// windows and plaintext party:
     /// <list type="bullet">
     /// <item>With Pokémon in the PC, the records decide. Crystal keeps 80-byte PK3s whose checksum
-    /// field (+0x1C) is zero; Radical Red's 58-byte records hold the species at that offset.</item>
+    /// field (+0x1C) is zero, or now and then a species of the same family (a Noctowl holding
+    /// Hoothoot, a Charizard holding itself); Radical Red's 58-byte records hold the species there.</item>
     /// <item>With an empty PC: FireRed's Key Items pocket (SaveBlock1+0x3B8) is in use and holds
     /// the hack's own item 121, or the box names are still FireRed's "BOX1", "BOX2"…; Radical Red
     /// moved its bag elsewhere and names its boxes "Box1".</item>
@@ -291,10 +295,13 @@ internal static class RecognizedHacks
         return HoldsCrystalKeyItems(data.Slice(live[1] + 0x3B8, 30 * 4)) || HasUpperCaseBoxNames(storage.AsSpan(0x8344, 14 * 9));
     }
 
-    /// <summary>A Pokémon record stored in the clear with a zero checksum field: a species, a
-    /// first move, a Gen 3 nickname with its language, and EXP no growth rate exceeds.</summary>
-    private static bool PlainPk3(ReadOnlySpan<byte> record) =>
-        BinaryPrimitives.ReadUInt16LittleEndian(record[0x1C..]) == 0
+    /// <summary>A Pokémon record stored in the clear: a species, a first move, a Gen 3 nickname
+    /// with its language, EXP no growth rate exceeds, and a checksum field that is zero or holds a
+    /// species: one of the same family, or any when <paramref name="anyFormerSpecies"/> is set.</summary>
+    private static bool PlainPk3(ReadOnlySpan<byte> record, bool anyFormerSpecies = false) =>
+        BinaryPrimitives.ReadUInt16LittleEndian(record[0x1C..]) is var former
+        && (former == 0 || former < 0x800
+            && (anyFormerSpecies || Math.Abs(former - BinaryPrimitives.ReadUInt16LittleEndian(record[0x20..])) <= 2))
         && record[0x08] is not 0 and not 0xFF
         && record[0x12] is >= 1 and <= 7
         && BinaryPrimitives.ReadUInt16LittleEndian(record[0x20..]) is > 0 and < 0x800

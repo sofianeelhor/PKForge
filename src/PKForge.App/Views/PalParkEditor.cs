@@ -1,359 +1,195 @@
 using PKForge.App.Services;
 using PKForge.App.ViewModels;
-using PKForge.Chrome;
 using PKForge.Domain;
 using PKForge.Engine;
-using SkiaSharp;
-using SkiaSharp.Views.Maui;
-using SkiaSharp.Views.Maui.Controls;
 
 namespace PKForge.App.Views;
 
 /// <summary>
-/// The Gen 4 Pal Park, as one painted screen (<see cref="PalParkPaint"/>): the six Pokémon a GBA
-/// migration leaves for the Catching Show, and the transfer lock. Left/right pick a place, A puts
-/// a Pokémon in (a copy from the save's boxes or the Bank, converted like a real Gen 3 → 4
-/// migration), X clears the place, Y lifts the lock, + fills the empty places from one box.
-/// Every write goes through <see cref="BoxBrowserViewModel.RunMutationAsync"/>.
+/// The Gen 4 Pal Park: the six Pokémon a GBA migration leaves for the Catching Show stand on the
+/// disc, and the box or the Bank they are picked from lies open beside it. A puts a copy in the
+/// place the disc is turned to, converted like a real Gen 3 to 4 migration.
 /// </summary>
-public sealed class PalParkEditor : IPadHandler
+internal sealed class PalParkEditor : SaveWindow
 {
-    private readonly Grid _host;
-    private readonly ISaveEngineSession _session;
-    private readonly BoxBrowserViewModel _viewModel;
-    private readonly ISpriteService? _sprites;
-    private readonly IBankService? _bank;
-    private readonly TaskCompletionSource _closed = new(TaskCreationOptions.RunContinuationsAsynchronously);
-    private readonly SKCanvasView _canvas = new() { EnableTouchEvents = true };
-    private readonly Dictionary<(int, int, bool), SKImage?> _art = [];
-    private readonly SKTypeface _face = BoxBrowserPage.PixelTypeface();
-    private readonly Grid _overlay;
-    private PalParkState _state;
-    private PalParkHits? _hits;
-    private int _cursor;
-    private string _status = "";
-    private bool _busy;
+    private sealed record Source(string Name, int Box, bool Bank);
+    private sealed record Choice(PalParkSource From, SpriteLook Look, string Name, bool Fits);
 
-    public static async Task ShowAsync(Grid host, ISaveEngineSession session, BoxBrowserViewModel viewModel)
+    private readonly IBankService? _bank;
+    private readonly Func<int, DialWall?> _wall;
+    private readonly List<Source> _sources = [];
+    private readonly Dictionary<int, Choice?[]> _read = [];
+    private int _source;
+    private PalParkState _state;
+
+    public static async Task ShowAsync(Grid host, ISpriteService sprites, ISaveEngineSession session, BoxBrowserViewModel viewModel, Func<int, DialWall?> wall)
     {
         if (!PalParkService.IsSupported(session))
         {
-            await PadMenu.ShowAsync(host, "PAL PARK", "Only Diamond, Pearl, Platinum, HeartGold and SoulSilver have a Pal Park.", "OK");
+            await PadMenu.ShowAsync(host, "Pal Park", "Only Diamond, Pearl, Platinum, HeartGold and SoulSilver have a Pal Park.", "OK");
             return;
         }
-        await new PalParkEditor(host, session, viewModel).RunAsync();
+        await new PalParkEditor(host, sprites, session, viewModel, wall).Completion;
     }
 
-    private PalParkEditor(Grid host, ISaveEngineSession session, BoxBrowserViewModel viewModel)
+    private PalParkEditor(Grid host, ISpriteService sprites, ISaveEngineSession session, BoxBrowserViewModel viewModel, Func<int, DialWall?> wall)
+        : base(host, sprites, session, viewModel, SaveAction.Duplicate)
     {
-        _host = host;
-        _session = session;
-        _viewModel = viewModel;
+        _wall = wall;
+        _bank = IPlatformApplication.Current?.Services.GetService<IBankService>();
         _state = PalParkService.GetState(session);
-        var services = IPlatformApplication.Current?.Services;
-        _sprites = services?.GetService<ISpriteService>();
-        _bank = services?.GetService<IBankService>();
-        _canvas.PaintSurface += PaintGuard.Wrap("The Pal Park", OnPaint);
-        _canvas.Touch += OnTouch;
-        var footer = DsChrome.Footer(
-            ("A", "Put in", () => OnPadButton(PadButton.A)),
-            ("X", "Clear", () => OnPadButton(PadButton.X)),
-            ("Y", "Lock", () => OnPadButton(PadButton.Y)),
-            ("+", "Fill", () => OnPadButton(PadButton.Start)),
-            ("B", "Back", () => OnPadButton(PadButton.B)));
-        var screen = new Grid
-        {
-            Padding = new Thickness(14, 12, 14, 0),
-            RowSpacing = 10,
-            RowDefinitions = [new(GridLength.Star), new(GridLength.Auto)],
-            Children = { _canvas, footer },
-        };
-        Grid.SetRow(footer, 1);
-        _overlay = Kit.AttachOverlay(host, new Grid { Children = { DsChrome.GridBackground(), screen } });
+        if (viewModel.AllSlots.Any(s => s.Box == -1 && s.Species is not null)) _sources.Add(new("The party", -1, false));
+        for (var box = 0; box < viewModel.BoxCount; box++) _sources.Add(new(NameOf(box), box, false));
+        // Of the Bank, only the boxes with someone the Pal Park knows.
+        foreach (var box in (_bank?.GetAll() ?? []).Where(e => e.Info.Species is > 0 and <= PalParkService.MaxSpecies).Select(e => e.Box).Distinct().Order())
+            _sources.Add(new($"Bank {box + 1}", box, true));
+        _source = Math.Max(0, _sources.FindIndex(s => !s.Bank && s.Box == viewModel.BoxIndex));
+        _page = Math.Max(0, _state.Slots.ToList().FindIndex(s => !s.Occupied));
+        Open();
     }
 
-    private async Task RunAsync()
+    private static string Species(int species) =>
+        IPlatformApplication.Current?.Services.GetService<IGameDataService>()?.SpeciesNames is { } names && species < names.Count ? names[species] : $"#{species}";
+
+    private string NameOf(int box)
     {
-        var router = IPlatformApplication.Current?.Services.GetService<GamepadRouter>();
-        router?.Push(this);
-        try { await _closed.Task; }
-        finally
+        try { return Session.GetBoxName(box) is { Length: > 0 } name ? name : $"BOX {box + 1}"; }
+        catch (Exception e) when (e is ArgumentException or InvalidOperationException or NotSupportedException) { return $"BOX {box + 1}"; }
+    }
+
+    private Choice?[] Here
+    {
+        get
         {
-            router?.Remove(this);
-            _host.Remove(_overlay);
+            if (_read.TryGetValue(_source, out var known)) return known;
+            var from = _sources[_source];
+            Choice? Of(PalParkSource source, SpriteLook look, string name) => new(source, look, name, PalParkService.MayGoIn(Session, source, HaXMode.IsOn));
+            var made = new Choice?[from.Bank ? 30 : from.Box < 0 ? 6 : 30];
+            if (from.Bank)
+            {
+                foreach (var e in _bank!.GetAll().Where(e => e.Box == from.Box && e.Slot < made.Length && e.Info.Species > 0))
+                    made[e.Slot] = Of(PalParkSource.FromBytes(_bank.GetData(e.Id), e.Info.Format), e.Info.Look, e.Info.Nickname);
+            }
+            else foreach (var s in ViewModel.AllSlots.Where(s => s.Box == from.Box && s.Slot < made.Length && s.Species is not null))
+                made[s.Slot] = Of(PalParkSource.FromSave(s.Box, s.Slot), s.Look, s.Nickname is { Length: > 0 } called ? called : Species(s.Species!.Value));
+            return _read[_source] = made;
         }
     }
 
-    private void Invalidate() => MainThread.BeginInvokeOnMainThread(_canvas.InvalidateSurface);
+    protected override IReadOnlyList<(string Name, string Icon)> Pages => [.. _state.Slots.Select(s => ($"Place {s.Index + 1}", ""))];
 
-    private void OnPaint(object? sender, SKPaintSurfaceEventArgs args)
-    {
-        var c = args.Surface.Canvas;
-        c.Clear(SKColors.Transparent);
-        var slots = _state.Slots.Select(slot => new PalParkSceneSlot(slot.Index, slot.Occupied, slot.Nickname, slot.SpeciesName,
-            slot.Level, slot.Origin, slot.Legal, slot.Occupied ? Art(slot) : null)).ToList();
-        var scene = new PalParkScene(slots, _cursor, _state.Lock.Armed, _state.Lock.TrainersRecorded,
-            HardcoreMode.Guard.Allows(SaveAction.Duplicate), _status);
-        _hits = PalParkPaint.Paint(c, args.Info, scene, _face);
-    }
+    private PalParkSlot Place => _state.Slots[_page];
 
-    private SKImage? Art(PalParkSlot slot)
+    protected override void Lay()
     {
-        if (_sprites is null || slot.Species == 0) return null;
-        var key = ((int)slot.Species, (int)slot.Form, slot.Shiny);
-        if (_art.TryGetValue(key, out var known)) return known;
-        if (_sprites.GetSprite(slot.Species, slot.Form, slot.Shiny) is not { } bitmap)
+        Tabs("Pal Park", [.. _sources.Select(s => s.Name)], _source, i => (_source, _status) = (i, ""), turning: true);
+        var here = Here;
+        const int columns = 6;
+        var rows = Math.Max(5, here.Length / columns);
+        var (wide, tall) = ((Right - Left - 8) / columns, (Dial.BoxBottom - Dial.BoxTop - 6) / rows);
+        for (var i = 0; i < here.Length; i++)
         {
-            _sprites.Warm(slot.Species, slot.Form, slot.Shiny, Invalidate);
-            return null;
+            var (x, y) = (Left + 6 + i % columns * wide, Dial.BoxTop + 3 + i / columns * tall);
+            var cell = new EditCell($"s{i}", EditKind.Slot, x, x + wide - 2, y, y + tall - 1);
+            if (here[i] is not { } on) { Add(cell, new(null)); continue; }
+            Add(cell with { Look = on.Look, Dark = !on.Fits }, new(ReadOnly ? null : () => PutInAsync(on), on.Name, on.Fits ? $"copied to place {_page + 1}." : "not from a GBA game.", Verb: "Put in"));
         }
-        // Cropped to the Pokémon itself, so it stands on the floor line.
-        var bounds = StoragePaint.OpaqueBounds(bitmap, new SKRectI(0, 0, bitmap.Width, bitmap.Height));
-        using var whole = SKImage.FromBitmap(bitmap);
-        var image = bounds.Width > 0 && bounds.Height > 0 ? Kit.SubsetOf(whole, bounds) : SKImage.FromBitmap(bitmap);
-        _art[key] = image;
-        return image;
+        Do("Take it out", "px_delete", TakeOutAsync, "X", off: !Place.Occupied || Blocked(SaveAction.EditMon));
+        Do("Fill from this box", "px_fill", FillAsync, "+", off: ReadOnly || !here.Any(c => c is { Fits: true }) || _state.Occupied == PalParkService.SlotCount);
+        Do("Clear the lock", "px_unlink", ClearLockAsync, null, off: Blocked(SaveAction.EditTrainer) || (!_state.Lock.Armed && _state.Lock.TrainersRecorded == 0));
     }
 
-    private void MoveCursor(int delta)
+    protected override EditScene Dress(EditScene scene)
     {
-        _cursor = Math.Clamp(_cursor + delta, 0, PalParkService.SlotCount - 1);
+        var on = Place;
+        var from = _sources[_source];
+        return Said(scene with
+        {
+            Title = "Pal Park", Wall = from.Bank || from.Box < 0 ? null : _wall(from.Box),
+            Faces = [.. _state.Slots.Select(s => s.Occupied ? ((SpriteLook, int)?)(LookOf(s), s.Level) : null)],
+            Look = on.Occupied ? LookOf(on) : null, Emblem = "art_tree", Types = on.Occupied ? Session.GetSpeciesTypes(on.Species) : [],
+            Legal = on.Occupied ? on.Legal : null,
+            Name = on.Occupied ? on.Nickname : $"Place {_page + 1}",
+            Note = on.Occupied ? "" : ReadOnly ? Refused : "Empty. Pick who goes in.",
+            Facts = on.Occupied ? [("From", on.Origin), ("Level", $"{on.Level}")] : [("Lock", _state.Lock.Armed ? "One a day" : "None")],
+        });
+    }
+
+    protected override bool ShowsWalls => true;
+
+    private static SpriteLook LookOf(PalParkSlot slot) => new(slot.Species, slot.Form, slot.Shiny);
+
+    protected override IEnumerable<(string, string)> LastKeys => [("LR", "Place"), ("B", "Close")];
+
+    protected override void TurnPage(int page)
+    {
+        // The box stays open, and the cursor where it was.
+        _page = (page + Pages.Count) % Pages.Count;
         _status = "";
-        Invalidate();
+        Build();
     }
 
-    private void Say(string status)
-    {
-        _status = status;
-        Invalidate();
-    }
+    // ── What can be done ───────────────────────────────────────────────────
 
-    /// <summary>Runs one write through the view model (restore point, Hardcore guard), then re-reads the Pal Park.</summary>
-    private async Task<bool> WriteAsync(Func<ISaveEngineSession, GenerationOutcome> write, SaveAction action)
+    private async Task<bool> SetAsync(Func<ISaveEngineSession, string> edit, SaveAction? action = null)
     {
-        var message = "";
-        var saved = await _viewModel.RunMutationAsync(s =>
-        {
-            var outcome = write(s);
-            message = outcome.Message;
-            return outcome;
-        }, Math.Max(0, _viewModel.SelectedSlot), refreshSlot: false, action: action);
-        if (!saved)
-        {
-            // As the Day Care does: a refused or failed write reopened the save from its last
-            // written bytes, so this screen's session is gone. The reason is in the status.
-            _closed.TrySetResult();
-            return false;
-        }
-        _state = PalParkService.GetState(_session);
-        Say(message);
+        if (!await WriteAsync(edit, action)) return false;
+        _state = PalParkService.GetState(Session);
         return true;
     }
 
-    private async Task Guarded(Func<Task> work)
+    private async Task PutInAsync(Choice who)
     {
-        if (_busy) return;
-        _busy = true;
-        try { await work(); }
-        catch (Exception error)
-        {
-            // Run as a discarded task: without this the failure would vanish and leave the screen dead.
-            AppLog.Error("pal-park", "A Pal Park action failed", error);
-            _viewModel.Status = $"The Pal Park could not open. {Domain.ErrorText.Plain(error)}";
-            _closed.TrySetResult();
-        }
-        finally { _busy = false; }
-    }
-
-    private Task PutInAsync() => Guarded(async () =>
-    {
-        var index = _cursor;
-        var current = _state.Slots[index];
-        if (current.Occupied && !await PadMenu.ConfirmAsync(_host, "REPLACE?",
-                $"{current.Nickname} leaves place {index + 1}.", "Replace"))
-            return;
-        var source = await PickSourceAsync();
-        if (source is null) return;
-        var hax = HaXMode.IsOn;
-        var preview = PalParkService.Preview(_session, source, hax);
+        var (index, hax) = (_page, HaXMode.IsOn);
+        var preview = PalParkService.Preview(Session, who.From, hax);
         if (!preview.Allowed)
         {
-            await PadMenu.ShowAsync(_host, "CANNOT GO IN", preview.Refusal, "OK");
+            await PadMenu.ShowAsync(_host, "Can't go in", preview.Refusal, "OK");
             return;
         }
-        var lines = new List<string>
+        List<string> told = [];
+        if (Place.Occupied) told.Add($"{Place.Nickname} leaves place {index + 1}.");
+        if (!preview.Legal) told.Add(preview.Verdict);
+        told.AddRange(preview.Warnings);
+        // Nothing to warn of: it goes straight in, X takes it out again.
+        if (told.Count > 0 && !await PadMenu.ConfirmAsync(_host, $"Put {preview.SpeciesName} in?", string.Join("\n", told), "Put in")) return;
+        if (!await SetAsync(s =>
         {
-            $"{preview.SpeciesName} Lv. {preview.Level} is copied to place {index + 1}.",
-            $"Legality: {preview.Verdict}",
-        };
-        lines.AddRange(preview.Warnings);
-        if (!await PadMenu.ConfirmAsync(_host, preview.FromGba ? "PUT IN THE PAL PARK?" : "HAX: NOT FROM A GBA GAME",
-                string.Join("\n", lines.Where(l => l.Length > 0)), "Put in"))
-            return;
-        await WriteAsync(s =>
-        {
-            var done = PalParkService.Put(s, index, source, hax);
-            return new GenerationOutcome(done.Allowed, done.Allowed
-                ? $"{done.SpeciesName} waits in place {index + 1}. {done.Verdict}."
-                : done.Refusal ?? "Refused.");
-        }, SaveAction.Duplicate);
-    });
+            var done = PalParkService.Put(s, index, who.From, hax);
+            return done.Allowed ? $"{done.SpeciesName} waits in place {index + 1}." : throw new InvalidOperationException(done.Refusal);
+        })) return;
+        // The disc turns to the next free place, for the one after.
+        for (var i = 1; i < PalParkService.SlotCount; i++)
+            if (!_state.Slots[(index + i) % PalParkService.SlotCount].Occupied) { _page = (index + i) % PalParkService.SlotCount; break; }
+    }
 
-    private Task ClearAsync() => Guarded(async () =>
+    private async Task TakeOutAsync()
     {
-        var index = _cursor;
-        var slot = _state.Slots[index];
-        if (!slot.Occupied) { Say("This place is already empty."); return; }
-        if (!await PadMenu.ConfirmAsync(_host, "CLEAR THIS PLACE?",
-                $"{slot.Nickname} leaves the Pal Park.", "Clear"))
-            return;
-        await WriteAsync(s =>
-        {
-            PalParkService.Clear(s, index);
-            return new GenerationOutcome(true, $"Place {index + 1} is empty.");
-        }, SaveAction.EditMon);
-    });
+        var on = Place;
+        if (!await SureAsync($"Take {on.Nickname} out?", "Take it out")) return;
+        await SetAsync(s => { PalParkService.Clear(s, on.Index); return $"Place {on.Index + 1} is empty."; }, SaveAction.EditMon);
+    }
 
-    private Task ClearLockAsync() => Guarded(async () =>
+    private async Task FillAsync()
     {
-        const string Lock = "Clear the lock";
-        const string All = "Clear the lock and the history";
-        var choice = await PadMenu.ShowAsync(_host, "TRANSFER LOCK",
-            (_state.Lock.Armed
-                ? "The game allows one migration a day from each GBA game. Clearing the lock allows another now."
-                : "There is no lock.") +
-            " The history is the list of GBA trainers that migrated already.",
-            Lock, All, "Cancel");
-        if (choice is not (Lock or All)) return;
-        var history = choice == All;
-        // Nothing to clear is not a failure: the write finds no change and makes no restore point,
-        // and the screen stays (a failed outcome would reopen the save and close it).
-        await WriteAsync(s => new GenerationOutcome(true, PalParkService.ClearLock(s, history)
-            ? history ? "Lock and history cleared." : "Lock cleared."
-            : "There was nothing to clear."), SaveAction.EditTrainer);
-    });
-
-    private Task FillAsync() => Guarded(async () =>
-    {
-        var free = _state.Slots.Count(slot => !slot.Occupied);
-        if (free == 0) { Say("All six places are full. Clear one first."); return; }
-        var sources = await PickBoxAsync();
-        if (sources is null) return;
         var hax = HaXMode.IsOn;
-        if (!await PadMenu.ConfirmAsync(_host, "FILL THE PAL PARK?",
-                $"Copies this box's Pokémon into the {free} empty places." +
-                (hax ? " HaX mode: Pokémon not from a GBA game go in too, and will not be legal." : " Only Pokémon from a GBA game go in."),
-                "Fill"))
-            return;
-        await WriteAsync(s =>
+        var who = Here.Where(c => c is { Fits: true }).Select(c => c!.From).ToList();
+        var free = PalParkService.SlotCount - _state.Occupied;
+        if (!await PadMenu.ConfirmAsync(_host, "Fill the Pal Park?", $"{Math.Min(free, who.Count)} of {_sources[_source].Name} copied in." + (hax ? " Those not from a GBA game won't be legal." : ""), "Fill")) return;
+        await SetAsync(s =>
         {
-            var (placed, skipped) = PalParkService.Fill(s, sources, hax);
-            var note = skipped.Count > 0 ? $" Skipped: {skipped[0]}" + (skipped.Count > 1 ? $" (+{skipped.Count - 1})" : "") : "";
-            // Nothing placed changes nothing: no write, and the screen stays with the reason.
-            return new GenerationOutcome(true, placed > 0 ? $"{placed} Pokémon put in.{note}" : $"Nothing could go in.{note}");
-        }, SaveAction.Duplicate);
-    });
-
-    private async Task<string?> PickOriginAsync(string title)
-    {
-        const string Save = "The save's boxes";
-        const string Bank = "The Bank";
-        var hint = HaXMode.IsOn
-            ? "HaX mode is on: any Pokémon can go in, but only one from a GBA game is legal."
-            : "Only Pokémon from a GBA game (Ruby, Sapphire, Emerald, FireRed, LeafGreen, Colosseum, XD) can go in.";
-        return _bank is null
-            ? Save
-            : await PadMenu.ShowAsync(_host, title, hint, Save, Bank, "Cancel") is { } pick and (Save or Bank) ? pick : null;
+            var (placed, skipped) = PalParkService.Fill(s, who, hax);
+            return placed > 0 ? $"{placed} Pokémon put in." : skipped.Count > 0 ? skipped[0] : "Nobody could go in.";
+        });
     }
 
-    private async Task<PalParkSource?> PickSourceAsync()
+    private async Task ClearLockAsync()
     {
-        var origin = await PickOriginAsync("PUT IN FROM");
-        if (origin is null) return null;
-        if (origin == "The Bank" && _bank is not null)
-        {
-            var entries = _bank.GetAll().Where(e => e.Info.Species is > 0 and <= PalParkService.MaxSpecies)
-                .OrderBy(e => e.Info.Generation == 3 ? 0 : 1).ThenBy(e => e.Box).ThenBy(e => e.Slot).ToList();
-            if (entries.Count == 0) { Say("The Bank has no Pokémon the Pal Park knows."); return null; }
-            var items = entries.Select((e, i) => new PickItem(i, $"{Label(e.Info.Nickname, e.Info.Species)} Lv. {e.Info.Level}",
-                Detail: $"Bank box {e.Box + 1}, slot {e.Slot + 1} · {e.Info.SourceName}")
-            { Tag = e.Info.Format, Muted = e.Info.Generation != 3 }).ToList();
-            var picked = await PickerMenu.ShowAsync(_host, "From the Bank", items);
-            if (picked is null) return null;
-            var entry = entries[picked.Id];
-            return PalParkSource.FromBytes(_bank.GetData(entry.Id), entry.Info.Format);
-        }
-
-        var slots = _session.Snapshot.Slots.Where(s => s.Species is > 0 and <= PalParkService.MaxSpecies && !s.IsEgg)
-            .OrderBy(s => s.Box).ThenBy(s => s.Slot).ToList();
-        if (slots.Count == 0) { Say("The save has no Pokémon the Pal Park knows."); return null; }
-        var choices = slots.Select((s, i) => new PickItem(i, Label(s.Nickname, s.Species ?? 0),
-            Detail: s.Box < 0 ? $"Party, slot {s.Slot + 1}" : $"Box {s.Box + 1}, slot {s.Slot + 1}")).ToList();
-        var chosen = await PickerMenu.ShowAsync(_host, "From the save", choices);
-        return chosen is null ? null : PalParkSource.FromSave(slots[chosen.Id].Box, slots[chosen.Id].Slot);
-    }
-
-    private async Task<IReadOnlyList<PalParkSource>?> PickBoxAsync()
-    {
-        var origin = await PickOriginAsync("FILL FROM");
-        if (origin is null) return null;
-        if (origin == "The Bank" && _bank is not null)
-        {
-            var boxes = _bank.GetAll().Where(e => e.Info.Species is > 0 and <= PalParkService.MaxSpecies)
-                .GroupBy(e => e.Box).OrderBy(g => g.Key).ToList();
-            if (boxes.Count == 0) { Say("The Bank has no Pokémon the Pal Park knows."); return null; }
-            var items = boxes.Select((g, i) => new PickItem(i, $"Bank box {g.Key + 1}",
-                Detail: $"{g.Count()} Pokémon, {g.Count(e => e.Info.Generation == 3)} from a GBA game")).ToList();
-            var picked = await PickerMenu.ShowAsync(_host, "Fill from a Bank box", items);
-            if (picked is null) return null;
-            return [.. boxes[picked.Id].OrderBy(e => e.Slot).Select(e => PalParkSource.FromBytes(_bank.GetData(e.Id), e.Info.Format))];
-        }
-
-        var groups = _session.Snapshot.Slots.Where(s => s.Box >= 0 && s.Species is > 0 && !s.IsEgg)
-            .GroupBy(s => s.Box).OrderBy(g => g.Key).ToList();
-        if (groups.Count == 0) { Say("The save's boxes are empty."); return null; }
-        var choices = groups.Select((g, i) => new PickItem(i, $"Box {g.Key + 1}", Detail: $"{g.Count()} Pokémon")).ToList();
-        var chosen = await PickerMenu.ShowAsync(_host, "Fill from a box", choices);
-        return chosen is null ? null : [.. groups[chosen.Id].OrderBy(s => s.Slot).Select(s => PalParkSource.FromSave(s.Box, s.Slot))];
-    }
-
-    private static string Label(string? nickname, int species) =>
-        string.IsNullOrWhiteSpace(nickname) ? $"No. {species}" : nickname;
-
-    private void OnTouch(object? sender, SKTouchEventArgs args)
-    {
-        args.Handled = true;
-        if (args.ActionType != SKTouchAction.Released || _hits is not { } hits) return;
-        var at = args.Location;
-        for (var i = 0; i < hits.Actions.Count; i++)
-        {
-            if (!hits.Actions[i].Contains(at)) continue;
-            OnPadButton(i switch { 0 => PadButton.A, 1 => PadButton.X, 2 => PadButton.Y, _ => PadButton.Start });
-            return;
-        }
-        for (var i = 0; i < hits.Slots.Count; i++)
-        {
-            if (!hits.Slots[i].Contains(at)) continue;
-            // A tap picks the place; a second tap puts a Pokémon in.
-            if (i == _cursor) _ = PutInAsync();
-            else { _cursor = i; _status = ""; Invalidate(); }
-            return;
-        }
-    }
-
-    public bool OnPadButton(PadButton button)
-    {
-        if (_busy) return true;
-        switch (button)
-        {
-            case PadButton.Left: MoveCursor(-1); return true;
-            case PadButton.Right: MoveCursor(1); return true;
-            case PadButton.A: _ = PutInAsync(); return true;
-            case PadButton.X: _ = ClearAsync(); return true;
-            case PadButton.Y: _ = ClearLockAsync(); return true;
-            case PadButton.Start: _ = FillAsync(); return true;
-            case PadButton.B: _closed.TrySetResult(); return true;
-            default: return true;
-        }
+        const string Lock = "Clear the lock", All = "Clear the history too";
+        var choice = await PadMenu.ShowAsync(_host, "Transfer lock", "The game takes one migration a day from each GBA game.",
+            new PadOption(Lock, IconPath: "link", Detail: "Another one can come today."),
+            new PadOption(All, IconPath: "clear", Detail: $"{_state.Lock.TrainersRecorded} GBA trainers remembered."));
+        if (choice is null) return;
+        await SetAsync(s => PalParkService.ClearLock(s, choice == All) ? choice == All ? "Lock and history cleared." : "Lock cleared." : "There was nothing to clear.", SaveAction.EditTrainer);
     }
 }

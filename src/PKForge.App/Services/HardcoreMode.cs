@@ -3,8 +3,8 @@ using PKForge.Domain;
 namespace PKForge.App.Services;
 
 /// <summary>
-/// Hardcore mode, PKForge edition: the achievement-hunter setting. While it is on the
-/// open save may be browsed, organised, moved, transferred, backed up and exported,
+/// Hardcore mode: while it is on the open save may be browsed, organised, moved,
+/// transferred, backed up and exported,
 /// but nothing that edits, fabricates or duplicates Pokémon data can be written - a
 /// Pokémon may be MOVED, never COPIED. Off by default. Hardcore wins over
 /// <see cref="HaXMode"/>: HaX mode only widens which options are offered, and every

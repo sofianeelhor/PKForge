@@ -65,5 +65,5 @@ public static class AchievementNotice
         _ => $" · {rewards.Count} rewards unlocked",
     };
 
-    private static string Count(int n, string noun) => n == 1 ? $"1 {noun}" : $"{n} {noun}s";
+    private static string Count(int n, string noun) => Words.Count(n, noun);
 }

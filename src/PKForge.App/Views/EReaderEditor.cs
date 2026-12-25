@@ -108,7 +108,7 @@ public static class EReaderEditor
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
-            await EditorMenu.ShowAsync(host, Title, "That file could not be read.", "OK");
+            await EditorMenu.ShowAsync(host, Title, "That file couldn't be read.", "OK");
             return;
         }
         var data = bytes;
@@ -135,7 +135,7 @@ public static class EReaderEditor
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException)
         {
             AppLog.Error("ereader", "Exporting e-Reader data failed", error);
-            await EditorMenu.ShowAsync(host, Title, $"The file could not be written. {Domain.ErrorText.Plain(error)}", "OK");
+            await EditorMenu.ShowAsync(host, Title, Domain.ErrorText.After("The file couldn't be written.", error), "OK");
         }
     }
 

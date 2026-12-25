@@ -4,7 +4,7 @@ using Xunit;
 
 namespace PKForge.Engine.Tests;
 
-/// <summary>Regression coverage for Gen 7's two separate item stores: the normal
+/// <summary>Gen 7's two separate item stores: the normal
 /// Bag and Poké Pelago's Bean counters. Both must survive a full save write.</summary>
 public sealed class Gen7BagAndBeansTests
 {

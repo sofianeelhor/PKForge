@@ -43,7 +43,7 @@ public sealed class Gen1ItemsAndNatureTests
 
         // Blank saves for most formats cannot be re-detected after Write (missing footers
         // and sectors PKHeX only fabricates for some games), so the full write-and-reopen
-        // check runs where a blank round-trips offline: Gen 5, the user's reported game.
+        // check runs where a blank round-trips offline: Gen 5.
         if (generation != 5) return;
 
         var bytes = session.Serialize().ToArray();

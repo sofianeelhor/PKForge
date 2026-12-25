@@ -73,14 +73,42 @@ public static class SaveLibrary
         ];
     }
 
+    /// <summary>
+    /// The playthroughs of the game <paramref name="save"/> is of, wherever they stand (hidden ones
+    /// and copies included): its own first, then the others, the one played last first.
+    /// </summary>
+    public static IReadOnlyList<SaveLibraryGroup> OfGame(IEnumerable<SaveLibraryEntry> entries, DetectedSave save)
+    {
+        ArgumentNullException.ThrowIfNull(entries);
+        ArgumentNullException.ThrowIfNull(save);
+        return
+        [
+            .. Group(entries.Where(entry => SameGame(entry.Save, save)))
+                .OrderByDescending(group => Holds(group, save.DocumentId))
+                .ThenByDescending(group => group.Lead.Save.LastModified ?? DateTimeOffset.MinValue),
+        ];
+    }
+
+    /// <summary>Whether <paramref name="group"/> has the file <paramref name="documentId"/>, as its lead or a version.</summary>
+    public static bool Holds(SaveLibraryGroup group, string documentId) =>
+        group.Lead.Save.DocumentId == documentId || group.Versions.Any(version => version.Save.DocumentId == documentId);
+
+    /// <summary>Whether two saves are of one game, as the player told it or as it was read.</summary>
+    public static bool SameGame(DetectedSave first, DetectedSave second)
+    {
+        ArgumentNullException.ThrowIfNull(first);
+        ArgumentNullException.ThrowIfNull(second);
+        return first.Generation == second.Generation
+            && string.Equals(first.Identity?.GameLabel ?? first.GameLabel, second.Identity?.GameLabel ?? second.GameLabel, StringComparison.OrdinalIgnoreCase);
+    }
+
     /// <summary>Whether two files are the same adventure: one game, one trainer name, one trainer ID.</summary>
     public static bool SamePlaythrough(DetectedSave first, DetectedSave second)
     {
         ArgumentNullException.ThrowIfNull(first);
         ArgumentNullException.ThrowIfNull(second);
         if (string.IsNullOrWhiteSpace(first.TrainerName) || string.IsNullOrWhiteSpace(second.TrainerName)) return false;
-        return first.Generation == second.Generation
-            && string.Equals(first.Identity?.GameLabel ?? first.GameLabel, second.Identity?.GameLabel ?? second.GameLabel, StringComparison.OrdinalIgnoreCase)
+        return SameGame(first, second)
             // In-game names are case-sensitive: "RED" and "Red" are two trainers.
             && string.Equals(first.TrainerName!.Trim(), second.TrainerName!.Trim(), StringComparison.Ordinal)
             && (first.TrainerId is null || second.TrainerId is null || first.TrainerId == second.TrainerId);
@@ -137,18 +165,6 @@ public static class SaveLibrary
 
     /// <summary>The name the player gave a snapshot, or null when <paramref name="description"/> is not one.</summary>
     public static string? SnapshotName(string? description) => IsSnapshot(description) ? description![SnapshotPrefix.Length..] : null;
-
-    /// <summary>The snapshots kept of the file <paramref name="documentId"/>, newest first.</summary>
-    public static IReadOnlyList<BackupInfo> SnapshotsOf(IEnumerable<BackupInfo> points, string documentId)
-    {
-        ArgumentNullException.ThrowIfNull(points);
-        return
-        [
-            .. points
-                .Where(point => IsSnapshot(point.ChangeDescription) && string.Equals(point.DocumentId, documentId, StringComparison.Ordinal))
-                .OrderByDescending(point => point.CreatedUtc),
-        ];
-    }
 }
 
 /// <summary>What a save holds, read without opening it for editing.</summary>
@@ -201,15 +217,7 @@ public sealed record SaveBadges(int Earned, int Total, IReadOnlyList<string> Nam
         var total = NamesOf(set).Count;
         return new SaveBadges(Math.Clamp(earned, 0, total), total, []);
     }
-
-    /// <summary>"Badges: 3 of 8 (Boulder, Cascade, Thunder)".</summary>
-    public string Line => Names.Count == 0 || Names.Count == Total
-        ? $"Badges: {Earned} of {Total}" + (Earned == Total && Total > 0 ? ", all of them" : "")
-        : $"Badges: {Earned} of {Total} ({string.Join(", ", Names)})";
 }
-
-/// <summary>Two saves of one game side by side: what each has that the other lacks.</summary>
-public sealed record SaveComparison(IReadOnlyList<SlotSummary> OnlyInFirst, IReadOnlyList<SlotSummary> OnlyInSecond, int InBoth);
 
 public static class SaveInsights
 {
@@ -222,50 +230,10 @@ public static class SaveInsights
         return new SaveInsight(trainer, ids, money, playTime,
             [.. held.Where(slot => slot.Box == -1).OrderBy(slot => slot.Slot).Select(slot => slot.Species!.Value)],
             held.Count(slot => slot.Box >= 0),
-            held.Count(slot => slot.IsShiny && !slot.IsEgg),
-            held.Count(slot => slot.IsEgg),
+            held.Once().Count(slot => slot.IsShiny && !slot.IsEgg),
+            held.Once().Count(slot => slot.IsEgg),
             dexSeen, dexCaught, dexTotal,
             [.. held.Where(slot => slot.Box == -1).OrderBy(slot => slot.Slot)]);
-    }
-
-    /// <summary>The insight as the lines of a save's details.</summary>
-    public static IReadOnlyList<string> Lines(SaveInsight insight, Func<int, string> speciesName)
-    {
-        ArgumentNullException.ThrowIfNull(insight);
-        ArgumentNullException.ThrowIfNull(speciesName);
-        var lines = new List<string>
-        {
-            $"Trainer {insight.Trainer} · ID {insight.Ids.TidText}" + (insight.PlayTime is { Length: > 0 } time ? $" · {time} played" : ""),
-            insight.Party.Count == 0 ? "Party: empty" : $"Party: {string.Join(", ", insight.Party.Select(speciesName))}",
-            $"{insight.Boxed} Pokémon in the boxes" + (insight.Shiny > 0 ? $" · {insight.Shiny} shiny" : "") + (insight.Eggs > 0 ? $" · {insight.Eggs} {(insight.Eggs == 1 ? "egg" : "eggs")}" : ""),
-        };
-        if (insight.Badges is { Total: > 0 } badges) lines.Add(badges.Line);
-        if (insight.DexTotal > 0) lines.Add($"Pokédex: {insight.DexCaught} caught, {insight.DexSeen} seen of {insight.DexTotal}");
-        // The app speaks English whatever the device's language: 3,000, never 3 000.
-        if (insight.Money > 0) lines.Add($"Money: {insight.Money.ToString("N0", System.Globalization.CultureInfo.InvariantCulture)}");
-        return lines;
-    }
-
-    /// <summary>
-    /// What each of two saves holds that the other does not. A Pokémon is told by species,
-    /// form, shininess and name, so two unnamed Pidgey count as two of the same and pair off.
-    /// </summary>
-    public static SaveComparison Compare(SaveSnapshot first, SaveSnapshot second)
-    {
-        ArgumentNullException.ThrowIfNull(first);
-        ArgumentNullException.ThrowIfNull(second);
-        static (int, int, bool, string?) Key(SlotSummary slot) => (slot.Species!.Value, slot.Form, slot.IsShiny, slot.Nickname);
-        var left = first.Slots.Where(slot => slot.Species is not null && !slot.IsEgg).ToList();
-        var right = second.Slots.Where(slot => slot.Species is not null && !slot.IsEgg).ToList();
-        var unmatched = right.GroupBy(Key).ToDictionary(group => group.Key, group => new Queue<SlotSummary>(group));
-        var onlyFirst = new List<SlotSummary>();
-        var both = 0;
-        foreach (var slot in left)
-        {
-            if (unmatched.TryGetValue(Key(slot), out var twins) && twins.Count > 0) { twins.Dequeue(); both++; }
-            else onlyFirst.Add(slot);
-        }
-        return new SaveComparison(onlyFirst, [.. unmatched.Values.SelectMany(queue => queue)], both);
     }
 
     /// <summary>

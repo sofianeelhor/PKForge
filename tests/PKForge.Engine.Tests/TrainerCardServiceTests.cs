@@ -260,4 +260,14 @@ public sealed class TrainerCardServiceTests
         using var session = Blank(generation);
         Assert.False(TrainerCardService.Get(session).SupportsFlyDestinations);
     }
+
+    [Theory]
+    [InlineData(6)]
+    [InlineData(7)]
+    public void A3dsSaveWithNoCountryStillHasItsCard(int generation)
+    {
+        using var session = Blank(generation);
+        TrainerCardService.Apply(session, new TrainerCardEdit { Country = 0, Region = 0 });
+        Assert.Null(TrainerCardService.Get(session).Geo.RegionName);
+    }
 }

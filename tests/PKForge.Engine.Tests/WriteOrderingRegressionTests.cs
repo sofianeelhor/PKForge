@@ -6,7 +6,7 @@ using Xunit;
 namespace PKForge.Engine.Tests;
 
 /// <summary>
-/// Engine review findings 13 and 15: things recorded beside a save write happen once, and only
+/// Things recorded beside a save write happen once, and only
 /// for writes that happened. A Pokéwalker homecoming cut short is finished without banking
 /// anything twice; Pokémon History learns a trip only once the save holding it is written.
 /// </summary>
@@ -30,9 +30,8 @@ public sealed class WriteOrderingRegressionTests : IDisposable
         return state with { Walk = state.Walk! with { Catches = [4, 5], Items = ["Potion", "Antidote"] } };
     }
 
-    /// <summary>Finding 13: the walk used to be cleared only after the Bank and the Item Bank were
-    /// written, so an interruption in between let the same walk come home again and bank its
-    /// catches and finds a second time.</summary>
+    /// <summary>The walk ends in the state that records its homecoming: cut short between the Bank and the
+    /// Item Bank, it must not come home again and bank its catches and finds twice.</summary>
     [Fact]
     public void A_homecoming_cut_short_is_finished_once_never_banked_twice()
     {
@@ -63,6 +62,13 @@ public sealed class WriteOrderingRegressionTests : IDisposable
         Assert.Equal(2, bank.GetAll().Count);
         Assert.Equal(1, items.Read().CountOf(ItemBankKeys.Item(17)));
         Assert.Equal(1, items.Read().CountOf(ItemBankKeys.Item(18)));
+
+        // Everything is banked and only the growth waits for the save: each new try banks nothing more.
+        var waiting = done with { Homecoming = done.Homecoming with { Waits = true } };
+        var (again, _) = WalkerHomecomings.Bank(waiting, bank, Describe, items, _ => { });
+        Assert.True(again.Homecoming!.Waits);
+        Assert.Equal(2, bank.GetAll().Count);
+        Assert.Equal((1, 1), (items.Read().CountOf(ItemBankKeys.Item(17)), items.Read().CountOf(ItemBankKeys.Item(18))));
     }
 
     private static PK5 Pikachu()
@@ -83,8 +89,8 @@ public sealed class WriteOrderingRegressionTests : IDisposable
         return pk;
     }
 
-    /// <summary>Finding 15: Serialize() saved the pending trips. A transfer preview, the hex editor or
-    /// a write that was then refused left a trip (and an arrival baseline) that never happened.</summary>
+    /// <summary>Serialize() must not save the pending trips: a transfer preview, the hex editor or a write
+    /// that is then refused would leave a trip (and an arrival baseline) that never happened.</summary>
     [Fact]
     public void Pokemon_history_learns_a_trip_only_when_the_written_save_holds_it()
     {

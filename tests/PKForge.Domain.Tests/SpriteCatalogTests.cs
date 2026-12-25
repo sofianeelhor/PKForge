@@ -173,11 +173,11 @@ public sealed class SpriteCatalogTests
         return File.ReadAllLines(path).Where(l => l.Length > 0 && l[0] != '#');
     }
 
-    // ── HOME / Showdown (PokeAPI) ──
+    // ── PokeAPI ids ──
 
     public static TheoryData<string, SpriteLook, string?, string?> RemoteCases => new()
     {
-        // label, look, HOME path, Showdown path (null = no exact art: caller must fall back)
+        // label, look, HOME file, Showdown file (null = PokeAPI has none)
         { "Charizard", L(6), "6.png", "6.gif" },
         { "Charizard shiny", L(6, shiny: true), "shiny/6.png", "shiny/6.gif" },
         { "Mega Charizard X", L(6, 1), "10034.png", "10034.gif" },
@@ -218,21 +218,11 @@ public sealed class SpriteCatalogTests
 
     [Theory]
     [MemberData(nameof(RemoteCases))]
-    public void Remote_sprite_is_the_exact_file(string label, SpriteLook look, string? home, string? showdown)
+    public void The_table_names_the_exact_form(string label, SpriteLook look, string? home, string? showdown)
     {
-        Assert.True(home == SpriteCatalog.Home(look)?.Path, $"{label}: HOME {SpriteCatalog.Home(look)?.Path ?? "none"} != {home ?? "none"}");
-        Assert.True(showdown == SpriteCatalog.Showdown(look)?.Path, $"{label}: Showdown {SpriteCatalog.Showdown(look)?.Path ?? "none"} != {showdown ?? "none"}");
-    }
-
-    [Fact]
-    public void Base_species_keep_the_legacy_cache_file_names()
-    {
-        // Existing installs cached "home/6.png" and "home/6-s.png": those stay valid.
-        Assert.Equal("6.png", SpriteCatalog.Home(L(6))!.CacheName);
-        Assert.Equal("6-s.png", SpriteCatalog.Home(L(6, shiny: true))!.CacheName);
-        Assert.Equal("25-f-s.gif", SpriteCatalog.Showdown(L(25, shiny: true, female: true))!.CacheName);
-        // A form never shares a file name with its base species.
-        Assert.NotEqual("716.png", SpriteCatalog.Home(L(716))!.CacheName);
+        var entry = SpriteCatalog.Entries[SpriteCatalog.TableKey(look)];
+        Assert.True(Path.GetFileNameWithoutExtension(home) == entry.HomeStem, $"{label}: HOME {entry.HomeStem}");
+        Assert.True(Path.GetFileNameWithoutExtension(showdown) == entry.ShowdownStem, $"{label}: Showdown {entry.ShowdownStem}");
     }
 
     [Fact]

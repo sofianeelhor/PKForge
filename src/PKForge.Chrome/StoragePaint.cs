@@ -4,10 +4,10 @@ using SkiaSharp;
 namespace PKForge.Chrome;
 
 /// <summary>
-/// The storage box in the designer's art direction: a dark well on the blue lattice, a
+/// The storage box: a dark well on the blue lattice, a
 /// slanted box banner between two chevrons, Pokémon standing on each row's ground line, and a
 /// cursor made of a light pool under the Pokémon and a pixel pointer above it.
-/// Sizes are given in design pixels (the 1920×1080 design) and scaled by a unit.
+/// Sizes are given in design pixels (1920×1080) and scaled by a unit.
 /// </summary>
 public static class StoragePaint
 {
@@ -20,15 +20,16 @@ public static class StoragePaint
     public static SKColor BannerTop => T.BannerTop;
     public static SKColor BannerBottom => T.BannerBottom;
 
-    /// <summary>A cell: 160×134 design pixels.</summary>
-    public const float DesignCellWidth = 160f;
+    /// <summary>A cell: 124×134 design pixels.</summary>
+    public const float DesignCellWidth = 124f;
     public const float DesignCellHeight = 134f;
 
-    /// <summary>Showdown icons are drawn 4.5× their 40×30 size at unit 1.</summary>
-    public const float IconScale = 4.5f;
+    /// <summary>Showdown icons are drawn 5× their 40×30 size at unit 1: whole pixels, and big
+    /// enough that the Pokémon stand shoulder to shoulder as in the games' boxes.</summary>
+    public const float IconScale = 5f;
 
-    /// <summary>The icon area sits this far inside the well (design pixels, at a 1072×702 well).</summary>
-    public const float WellInsetX = 56f;
+    /// <summary>The icon area sits this far inside the well (design pixels, at a 992×702 well).</summary>
+    public const float WellInsetX = 124f;
     public const float WellInsetY = 16f;
 
     private static SKPaint Fill(SKColor c) => new() { Color = c, IsAntialias = true };
@@ -39,22 +40,23 @@ public static class StoragePaint
     {
         var radius = 28f * unit;
         using var fill = Fill(Well);
-        c.DrawRoundRect(r, radius, radius, fill);
+        c.DrawRoundRectPx(r, radius, radius, fill);
         var edge = 3f * unit;
         using var stroke = Stroke(WellEdge, edge);
-        c.DrawRoundRect(SKRect.Inflate(r, -edge / 2, -edge / 2), radius, radius, stroke);
+        c.DrawRoundRectPx(SKRect.Inflate(r, -edge / 2, -edge / 2), radius, radius, stroke);
     }
 
     /// <summary>How a box's own wallpaper shows in the well (a player setting).</summary>
-    // Blue is the default style's stored name, kept from before color schemes.
-    public enum WallpaperStyle { Blue, Veiled, Duotone, Horizon }
+    // The names are what the setting stores: Blue is the color-scheme style, kept from before color schemes.
+    public enum WallpaperStyle { Blue, Veiled, Duotone, Horizon, Original }
 
     /// <summary>
     /// Draws a box's game wallpaper inside the well, covering it (aspect kept, overflow cropped)
-    /// and toned down so the Pokémon stay the subject. <paramref name="average"/> is the art's
+    /// as the game shows it or toned in the chosen style. <paramref name="average"/> is the art's
     /// average colour, which the duotone style maps the art onto.
     /// </summary>
-    public static void Wallpaper(SKCanvas c, SKRect well, SKImage art, SKColor average, WallpaperStyle style, float unit)
+    /// <param name="rounded">Clip to the well's rounded corners (false: the art fills the rect, square, as the games frame it).</param>
+    public static void Wallpaper(SKCanvas c, SKRect well, SKImage art, SKColor average, WallpaperStyle style, float unit, bool rounded = true)
     {
         // The small Gen 3-4 wallpapers carry a 4 px frame of their own: leave it out.
         var frame = art.Width < 200 ? 4 : 0;
@@ -70,9 +72,14 @@ public static class StoragePaint
 
         c.Save();
         var edge = 3f * unit;
-        c.ClipRoundRect(new SKRoundRect(SKRect.Inflate(well, -edge, -edge), 25f * unit), antialias: true);
+        if (rounded) c.ClipRoundRectPx(new SKRoundRect(SKRect.Inflate(well, -edge, -edge), 25f * unit), antialias: true);
+        else c.ClipRect(well);
         switch (style)
         {
+            case WallpaperStyle.Original:
+                // The art in its own colours, as the game shows it.
+                c.DrawImage(art, source, well, sampling, null);
+                break;
             case WallpaperStyle.Duotone:
             {
                 // The art's light and shade, from the well's navy up to its own colour.
@@ -95,10 +102,10 @@ public static class StoragePaint
                 c.DrawImage(art, source, well, sampling, null);
                 using var fade = new SKPaint
                 {
-                    Shader = SKShader.CreateLinearGradient(new SKPoint(0, well.Top), new SKPoint(0, well.Bottom),
+                    Shader = PixelArt.LinearGradient(new SKPoint(0, well.Top), new SKPoint(0, well.Bottom),
                         [Well, Well.WithAlpha(235), Well.WithAlpha(120)], [0f, 0.55f, 1f], SKShaderTileMode.Clamp),
                 };
-                c.DrawRect(well, fade);
+                c.DrawRectPx(well, fade);
                 break;
             }
             case WallpaperStyle.Blue:
@@ -113,14 +120,15 @@ public static class StoragePaint
                 // The art as it is, under a navy veil.
                 c.DrawImage(art, source, well, sampling, null);
                 using var veil = new SKPaint { Color = Well.WithAlpha(165) };
-                c.DrawRect(well, veil);
+                c.DrawRectPx(well, veil);
                 break;
             }
         }
         c.Restore();
-        // The edge goes back on top of the art.
+        // The edge goes back on top of the art (a square frame is drawn by its owner).
+        if (!rounded) return;
         using var stroke = Stroke(WellEdge, edge);
-        c.DrawRoundRect(SKRect.Inflate(well, -edge / 2, -edge / 2), 28f * unit, 28f * unit, stroke);
+        c.DrawRoundRectPx(SKRect.Inflate(well, -edge / 2, -edge / 2), 28f * unit, 28f * unit, stroke);
     }
 
     private static SKColor[] BlueStops => [Well, ColorTheme.Current.WallpaperMid, ColorTheme.Current.WallpaperLight];
@@ -224,8 +232,8 @@ public static class StoragePaint
     {
         var edge = 3f * unit;
         var radius = 18f * unit;
-        using (var frame = Fill(Frame)) c.DrawRoundRect(r, radius, radius, frame);
-        using (var stroke = Stroke(FrameEdge, edge)) c.DrawRoundRect(SKRect.Inflate(r, -edge / 2, -edge / 2), radius, radius, stroke);
+        using (var frame = Fill(Frame)) c.DrawRoundRectPx(r, radius, radius, frame);
+        using (var stroke = Stroke(FrameEdge, edge)) c.DrawRoundRectPx(SKRect.Inflate(r, -edge / 2, -edge / 2), radius, radius, stroke);
 
         var banner = BannerRect(r, unit);
         var slant = 26f * unit;
@@ -238,13 +246,19 @@ public static class StoragePaint
         using (var gradient = new SKPaint
         {
             IsAntialias = true,
-            Shader = SKShader.CreateLinearGradient(new SKPoint(0, banner.Top), new SKPoint(0, banner.Bottom),
+            Shader = PixelArt.LinearGradient(new SKPoint(0, banner.Top), new SKPoint(0, banner.Bottom),
                 [BannerTop, BannerBottom], SKShaderTileMode.Clamp),
         })
-            c.DrawPath(path, gradient);
-        using (var outline = Stroke(Pksm.Ink, edge)) c.DrawPath(path, outline);
+            c.DrawPathPx(path, gradient);
+        using (var outline = Stroke(Pksm.Ink, edge)) c.DrawPathPx(path, outline);
 
+        // A long label (a box name with the selection's hint) shrinks to stay inside the banner.
+        var size = font.Size;
+        var room = banner.Width - 2 * slant - 24f * unit;
+        var measured = font.MeasureFallback(label);
+        if (measured > room) font.Size = size * room / measured;
         PksmPaint.CenterText(c, label, banner.MidX, banner.MidY, font, Pksm.Ink, Frame, SKTextAlign.Center);
+        font.Size = size;
 
         if (!chevrons) return;
         Chevron(c, r.Left + 68f * unit, r.MidY, -1, unit, canPrev);
@@ -275,110 +289,16 @@ public static class StoragePaint
             path.Close();
         }
         using var ink = Fill(enabled ? Pksm.Ink : Pksm.Ink.WithAlpha(0x40));
-        c.DrawPath(path, ink);
+        c.DrawPathPx(path, ink);
     }
 
     // ---------- Multi-select: the sweep and the carried group ----------
 
-    /// <summary>
-    /// The area being swept with A held: one frame around all of it, its dashes walking
-    /// (<paramref name="timeMs"/>), green to mark and red to unmark. Each cell used to get its
-    /// own flat wash, which read as a stain rather than as a selection being drawn.
-    /// </summary>
-    public static void SweepFrame(SKCanvas c, SKRect area, float unit, bool mark, long timeMs)
-    {
-        var color = mark ? Pksm.CursorGreen : Pksm.CursorRed;
-        var frame = SKRect.Inflate(area, -3f * unit, -3f * unit);
-        var radius = 10f * unit;
-        using var fill = Fill(color.WithAlpha(44));
-        c.DrawRoundRect(frame, radius, radius, fill);
-        using var edge = Stroke(color, 4f * unit);
-        var dash = 16f * unit;
-        var gap = 10f * unit;
-        edge.StrokeCap = SKStrokeCap.Round;
-        edge.PathEffect = SKPathEffect.CreateDash([dash, gap], -(timeMs % 900) / 900f * (dash + gap));
-        c.DrawRoundRect(frame, radius, radius, edge);
-    }
-
-    /// <summary>How many Pokémon the hand carries, on a pill beside the pointer.</summary>
-    public static void CarryCount(SKCanvas c, SKRect cell, float unit, int count, SKTypeface face)
-    {
-        using var font = new SKFont(face, 30f * unit);
-        var text = $"x{count}";
-        var width = Math.Max(64f * unit, font.MeasureFallback(text) + 30f * unit);
-        var pill = SKRect.Create(cell.MidX + 30f * unit, cell.Top - 16f * unit, width, 44f * unit);
-        using var shadow = Fill(SKColors.Black.WithAlpha(90));
-        c.DrawRoundRect(SKRect.Create(pill.Left + 4f * unit, pill.Top + 6f * unit, pill.Width, pill.Height), 22f * unit, 22f * unit, shadow);
-        using var fill = Fill(Pksm.CursorGreen);
-        c.DrawRoundRect(pill, 22f * unit, 22f * unit, fill);
-        using var rim = Stroke(Pksm.LogoVoid, 3f * unit);
-        c.DrawRoundRect(pill, 22f * unit, 22f * unit, rim);
-        // The light theme's deep green takes pale ink.
-        PksmPaint.CenterText(c, text, pill.MidX, pill.MidY, font, Pksm.OnDark(Pksm.LogoVoid), SKColors.Transparent, SKTextAlign.Center);
-    }
-
     /// <summary>How far the selected Pokémon is lifted off the ground.</summary>
     public const float CursorLift = 10f;
 
-    // The pointer above the selected Pokémon, 11×8 art pixels:
-    // 1 dark rim, 2 white, 3 accent, 4 pale accent.
-    private static readonly string[] PointerArt =
-    [
-        "11111111111",
-        "12222222221",
-        "12444444421",
-        "01344444310",
-        "00134443100",
-        "00013431000",
-        "00001310000",
-        "00000100000",
-    ];
-
-    private static SKColor PointerRim => T.PointerRim;
-    private static SKColor PointerPale => T.PointerPale;
-    private static readonly SKColor PointerPaleGreen = new(0xCC, 0xF5, 0xDC);
-
     /// <summary>
-    /// The pixel pointer, centered over a cell and hanging just above it. Cyan for the move
-    /// hand; green while marking many (the games' two hands).
-    /// </summary>
-    public static void Pointer(SKCanvas c, SKRect cell, float unit, bool marking = false)
-    {
-        var px = 5f * unit;
-        var left = cell.MidX - 27f * unit;
-        var top = cell.Top - 10f * unit;
-        var accent = marking ? Pksm.CursorGreen : Pksm.LogoCyan;
-        var pale = marking ? PointerPaleGreen : PointerPale;
-        using var shadow = new SKPaint { Color = SKColors.Black.WithAlpha(90) };
-        using var paint = new SKPaint();
-        for (var pass = 0; pass < 2; pass++)
-        {
-            var dx = pass == 0 ? 4f * unit : 0f;
-            var dy = pass == 0 ? 6f * unit : 0f;
-            for (var y = 0; y < PointerArt.Length; y++)
-                for (var x = 0; x < PointerArt[y].Length; x++)
-                {
-                    var code = PointerArt[y][x];
-                    if (code == '0') continue;
-                    paint.Color = code switch { '1' => PointerRim, '2' => Pksm.Ink, '3' => accent, _ => pale };
-                    var cellRect = new SKRect(left + dx + x * px, top + dy + y * px, left + dx + (x + 1) * px, top + dy + (y + 1) * px);
-                    c.DrawRect(cellRect, pass == 0 ? shadow : paint);
-                }
-        }
-    }
-
-    /// <summary>The shiny star in a cell's top-right corner.</summary>
-    public static void ShinyStar(SKCanvas c, SKRect cell, SKFont font, float unit)
-    {
-        using var paint = Fill(Pksm.ShinyGold);
-        var x = cell.Right - 22f * unit;
-        var y = cell.Top + 18f * unit;
-        var metrics = font.Metrics;
-        c.DrawTextFallback("★", x, y - (metrics.Ascent + metrics.Descent) / 2, SKTextAlign.Center, font, paint);
-    }
-
-    /// <summary>
-    /// A Showdown box icon standing on the cell's ground line, 4.5× at unit 1, lifted when
+    /// A Showdown box icon standing on the cell's ground line, 5× at unit 1, lifted when
     /// selected. The icon's own padding keeps its feet on the line.
     /// </summary>
     public static SKRect IconRect(SKRect cell, float unit, float lift)

@@ -38,8 +38,21 @@ public sealed class PokewalkerStrolls(PokeparkService park, IBankService bank, I
 
     private static WalkerState ReadLocked()
     {
-        try { return File.Exists(FilePath) ? JsonSerializer.Deserialize<WalkerState>(File.ReadAllText(FilePath)) ?? new() : new(); }
-        catch (Exception ex) when (ex is JsonException or IOException or NotSupportedException or UnauthorizedAccessException) { return new(); }
+        try { return ReadFile(); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return new(); }
+    }
+
+    /// <summary>As <see cref="ReadLocked"/>, but a file that is there and can't be opened just now throws.</summary>
+    private static WalkerState ReadFile()
+    {
+        if (!File.Exists(FilePath)) return new();
+        var text = File.ReadAllText(FilePath);
+        try { return JsonSerializer.Deserialize<WalkerState>(text) ?? new(); }
+        catch (Exception ex) when (ex is JsonException or NotSupportedException)
+        {
+            AtomicFile.KeepDamaged(FilePath);
+            return new();
+        }
     }
 
     /// <summary>Writes the walk file atomically, and mirrors it to the PKForge folder a moment later.</summary>
@@ -52,14 +65,21 @@ public sealed class PokewalkerStrolls(PokeparkService park, IBankService bank, I
     /// <summary>
     /// Reads, changes and writes the walk file in one go, under the lock every write takes: a
     /// search or a homecoming saved meanwhile is never overwritten by an older copy. Nothing is
-    /// written when <paramref name="change"/> returns the same instance. Returns the state now.
+    /// written when <paramref name="change"/> returns the same instance, nor when the file can't be
+    /// opened just now: a walk with its catches is never replaced by an empty one. Returns the state now.
     /// </summary>
     public static WalkerState Update(Func<WalkerState, WalkerState> change)
     {
         WalkerState after;
         lock (Gate)
         {
-            var before = ReadLocked();
+            WalkerState before;
+            try { before = ReadFile(); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                AppLog.Warn("walker", $"The walk could not be read, so it was left as it is: {ex.Message}");
+                return new();
+            }
             after = change(before);
             if (ReferenceEquals(after, before)) return before;
             AtomicFile.WriteText(FilePath, JsonSerializer.Serialize(after, Json));
@@ -120,6 +140,12 @@ public sealed class PokewalkerStrolls(PokeparkService park, IBankService bank, I
     public async Task<WalkerState> StartAsync(ParkPokemon mon, WalkerCourse course)
     {
         await ResumeAsync();
+        // One whose save still can't be written gives its place up: it never holds back the next walk.
+        if ((await Task.Run(Load)).Homecoming is { } unwritten)
+        {
+            await Task.Run(() => Update(s => s with { Homecoming = null }));
+            AchievementService.Current?.RecordWalk(unwritten);
+        }
         var source = await Task.Run(() => park.SourceOf(mon)).ConfigureAwait(false);
         var types = HabitatCatalog.TypesFor(mon.Species, mon.Form);
         var fingerprint = source is null ? null : Fingerprint(source.Data);
@@ -155,53 +181,76 @@ public sealed class PokewalkerStrolls(PokeparkService park, IBankService bank, I
         return await FinishAsync(counted, mon);
     }
 
-    /// <summary>Finishes a homecoming cut short (the app was closed while it was banking); null when there is none.</summary>
+    /// <summary>Finishes a homecoming cut short (the app was closed while it was banking, or the save could not be
+    /// written); null when there is none.</summary>
     public async Task<string?> ResumeAsync()
     {
         var state = await Task.Run(Load);
         if (state.Homecoming is not { } pending) return null;
         var mon = await Task.Run(() => park.LoadRoster().FirstOrDefault(r => r.Id == pending.Walk.ResidentId));
+        // Only its growth is left, and its save is closed: it goes on waiting.
+        if (pending.Waits && (mon is null || await Task.Run(() => park.SourceOf(mon)) is null)) return null;
         return await FinishAsync(state, mon);
     }
 
     private async Task<string> FinishAsync(WalkerState state, ParkPokemon? mon)
     {
         // Legality work and file writes, off the UI thread.
-        var (banked, lines) = await Task.Run(() => WalkerHomecomings.Bank(state, bank,
-            (data, format) => engine.TryDescribeEntity(data, WalkerHomecomings.SourceName, format), items, Save));
+        var (banked, lines) = await Task.Run(() =>
+        {
+            // The catches it brings home are news on Home's Bank tile.
+            var before = bank.GetAll().Select(e => e.Id).ToHashSet();
+            var done = WalkerHomecomings.Bank(state, bank,
+                (data, format) => engine.TryDescribeEntity(data, WalkerHomecomings.SourceName, format), items, Save);
+            HomeNews.BankArrived(bank.GetAll().Select(e => e.Id).Where(id => !before.Contains(id)));
+            return done;
+        });
         var pending = banked.Homecoming!;
         // Growing is applied once by itself: the Pokémon's fingerprint changes when it grows.
-        lines.Insert(0, await GrowAsync(mon, pending.Walk, pending.Home));
+        var (grew, keep) = await GrowAsync(mon, pending.Walk, pending.Home);
+        lines.Insert(0, grew);
+        if (keep)
+        {
+            var waiting = banked with { Homecoming = pending with { Waits = true } };
+            await Task.Run(() => Save(waiting)).ConfigureAwait(false);
+            return string.Join(" ", lines);
+        }
         var home = banked with { Homecoming = null };
         await Task.Run(() => Save(home)).ConfigureAwait(false);
         AchievementService.Current?.RecordWalk(pending);
         return string.Join(" ", lines);
     }
 
-    private async Task<string> GrowAsync(ParkPokemon? mon, WalkerWalk walk, WalkerHomecoming home)
+    /// <summary>What the walk gave it, and whether that waits: its save could not be written this time.</summary>
+    private async Task<(string Text, bool Keep)> GrowAsync(ParkPokemon? mon, WalkerWalk walk, WalkerHomecoming home)
     {
         var hello = $"{walk.Name} is back after {home.Steps:N0} steps.";
-        if (mon is null || park.SourceOf(mon) is not { } source) return $"{hello} Its save is not open, so the walk stays a memory.";
-        if (!park.Settings.DaycareWritesBack) return $"{hello} Writing back to saves is off (Poképark daycare), so the walk stays a memory.";
+        if (mon is null || park.SourceOf(mon) is not { } source) return ($"{hello} Its save is not open, so the walk stays a memory.", false);
+        if (!park.Settings.DaycareWritesBack) return ($"{hello} Writing back to saves is off (Poképark daycare), so the walk stays a memory.", false);
         if (walk.Fingerprint is null || walk.Fingerprint != Fingerprint(source.Data))
-            return $"{hello} It was changed in its save since it left, so the Pokéwalker leaves it alone.";
+            return ($"{hello} It was changed in its save since it left, so the Pokéwalker leaves it alone.", false);
         if (source.BankId is { } id)
         {
             var entry = bank.GetAll().FirstOrDefault(e => e.Id == id);
-            if (entry is null) return $"{hello} Its Bank entry is gone.";
+            if (entry is null) return ($"{hello} Its Bank entry is gone.", false);
             var why = "";
-            if (await Task.Run(() => WalkerService.ComeHome(source.Data, source.Format, home, out why)) is not { } grown) return $"{hello} {why}";
+            if (await Task.Run(() => WalkerService.ComeHome(source.Data, source.Format, home, out why)) is not { } grown) return ($"{hello} {why}", false);
             bank.Replace(id, grown.Data, engine.TryDescribeEntity(grown.Data, entry.Info.SourceName, source.Format) ?? entry.Info);
-            return $"{hello} {Grew(grown.Growth)} Its Bank entry is updated.";
+            return ($"{hello} {Grew(grown.Growth)} Its Bank entry is updated.", false);
         }
-        var message = "";
+        var (message, refused) = ("", false);
         var written = await boxes.RunMutationAsync(session =>
         {
             var growth = WalkerService.ComeHomeSlot(session, source.Box, source.Slot, home, out var why);
-            message = growth is null ? why : Grew(growth);
+            (message, refused) = (growth is null ? why : Grew(growth), growth is null);
             return new GenerationOutcome(growth is not null, message);
         }, source.Slot, refreshSlot: false, changeDescription: $"Pokéwalker: {walk.Name} came home", action: SaveAction.EditMon);
-        return written ? $"{hello} {message} Its save is updated." : $"{hello} {message}";
+        if (written) return ($"{hello} {message} Its save is updated.", false);
+        // The game itself has nothing to give it: it never will.
+        if (refused) return ($"{hello} {message}", false);
+        return boxes.MayWriteLater
+            ? ($"{hello} What it learned waits here for now: the save couldn't be written. {boxes.WhyNotSaved}", true)
+            : ($"{hello} The save couldn't be written. {boxes.WhyNotSaved}", false);
     }
 
     private static string Grew(WalkerGrowth growth)
@@ -212,7 +261,7 @@ public sealed class PokewalkerStrolls(PokeparkService park, IBankService bank, I
     }
 
     /// <summary>Syncs with the open HeartGold/SoulSilver save (steps, watts, one course), and learns its courses and National Dex.</summary>
-    public async Task<string> SyncAsync()
+    public async Task<(bool Done, string Said)> SyncAsync()
     {
         var state = await CountAndSaveAsync();
         WalkerSync? sync = null;
@@ -221,10 +270,10 @@ public sealed class PokewalkerStrolls(PokeparkService park, IBankService bank, I
             sync = WalkerService.Sync(session, state);
             return new GenerationOutcome(true, "Synced with the Pokéwalker.");
         }, 0, refreshSlot: false, changeDescription: "Pokéwalker: sync", action: SaveAction.EditWorld);
-        if (!written || sync is null) return $"The save could not be written: {boxes.Status}";
-        Save(Load() with { UnsyncedSteps = 0, SyncedCourses = sync.SaveCourses, NationalDex = sync.NationalDex || state.NationalDex });
+        if (!written || sync is null) return (false, $"The save couldn't be written. {boxes.WhyNotSaved}");
+        Update(s => s with { UnsyncedSteps = 0, SyncedCourses = sync.SaveCourses, NationalDex = sync.NationalDex || state.NationalDex });
         var course = sync.CourseOpened is { } opened ? $" {WalkerCourses.Find(opened)?.Name} is now open in the game too." : "";
-        return $"Synced: {sync.StepsAdded:N0} steps added to the game's Pokéwalker, {sync.Watts:N0} watts.{course}";
+        return (true, $"Synced: {sync.StepsAdded:N0} steps added to the game's Pokéwalker, {sync.Watts:N0} watts.{course}");
     }
 
     public static bool CanSync(ISaveEngineSession? session) => session is not null && PokewalkerService.IsSupported(session);

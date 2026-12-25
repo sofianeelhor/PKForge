@@ -6,10 +6,9 @@ using Xunit;
 namespace PKForge.Engine.Tests;
 
 /// <summary>
-/// "When I select multiple Pokémon to send them to the Bank the app crashes, I can't use box
-/// management and it won't let me send the auto dex" (Pokémon Yellow, 3.1.1). A Game Boy box
-/// holds 20, not 30, and keeps its Pokémon as a list that closes up behind whoever leaves.
-/// These run the paths that broke on 20-slot Gen 1 and Gen 2 boxes.
+/// A Game Boy box holds 20, not 30, and keeps its Pokémon as a list that closes up behind
+/// whoever leaves: sending several to the Bank, box management and the living dex on 20-slot
+/// Gen 1 and Gen 2 boxes.
 /// </summary>
 public sealed class GameBoyBoxSizeTests : IDisposable
 {
@@ -88,7 +87,7 @@ public sealed class GameBoyBoxSizeTests : IDisposable
         foreach (var slot in session.Snapshot.Slots)
             _ = session.ReadEntity(slot.Box, slot.Slot);
         Assert.Equal(Enumerable.Range(1, 20), Box(session, 0));
-        // The 21st slot does not exist: the 3.1.1 paint path asked for it and took the app down.
+        // The 21st slot does not exist.
         Assert.Throws<ArgumentOutOfRangeException>(() => session.ReadEntity(0, 20));
     }
 
@@ -107,7 +106,7 @@ public sealed class GameBoyBoxSizeTests : IDisposable
             .Select(export => new BankDeposit(export.Data, _engine.TryDescribeEntity(export.Data, "Yellow", export.Format)!)).ToList();
         bank.AddMany(deposits);
         SlotReleases.ReleaseAll(session, marked);
-        Assert.True(session.PackListBoxes());
+        Assert.True(session.PackListBoxes().Moved);
         var written = session.Serialize();
 
         Assert.Equal([1, 10, 20, 4, 7], bank.GetAll().OrderBy(e => e.Box).ThenBy(e => e.Slot).Select(e => e.Info.Species));
@@ -168,8 +167,8 @@ public sealed class GameBoyBoxSizeTests : IDisposable
     public void AnUntouchedCartridgeSaveIsNotMistakenForUnsavedEdits()
     {
         // A real cartridge leaves stale entries after a list's terminator; writing tidies them,
-        // so the raw file never equals what an untouched session writes. The autopilot called
-        // the open Yellow "open with unsaved changes" for that and left it out.
+        // so the raw file never equals what an untouched session writes. The autopilot must not
+        // take the open Yellow for one with unsaved changes.
         var file = File(GameVersion.YW, [Pikachu], (0, 1), (0, 4));
         file[0x2F2C + 3] = 0x99; // party list: count 1, Pikachu, terminator, then a leftover
         byte sum = 0;

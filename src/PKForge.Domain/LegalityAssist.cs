@@ -65,7 +65,7 @@ public sealed record LegalityFixPreview(
             : ProblemsAfter < ProblemsBefore
                 ? $"Fixes {ProblemsBefore - ProblemsAfter} of {ProblemsBefore} problems; the rest need another fix."
                 : ProblemsAfter > ProblemsBefore
-                    ? $"Adds {ProblemsAfter - ProblemsBefore} new problem(s)."
+                    ? $"Adds {Words.Count(ProblemsAfter - ProblemsBefore, "new problem")}."
                     : "Does not change the legality verdict.";
 }
 
@@ -125,8 +125,6 @@ public sealed record LegalityFixReport(bool Supported, bool Valid, string Encoun
 public interface ILegalityAssistService
 {
     LegalityFixReport GetReport(ISaveEngineSession session, int box, int slot);
-
-    MoveLegality GetMoveLegality(ISaveEngineSession session, int box, int slot);
 
     /// <summary>Computes <paramref name="fix"/> on a copy of the mon and describes the result.</summary>
     LegalityFixPreview Preview(ISaveEngineSession session, int box, int slot, LegalityFix fix);

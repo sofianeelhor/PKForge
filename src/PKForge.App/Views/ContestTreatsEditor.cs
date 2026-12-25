@@ -1,118 +1,109 @@
+using PKForge.App.Services;
 using PKForge.App.ViewModels;
 using PKForge.Domain;
 using PKForge.Engine;
+using SkiaSharp;
 
 namespace PKForge.App.Views;
 
 /// <summary>
-/// The poffin case (DPPt, BDSP) and the Pokéblock case (RSE, ORAS), after PKHeX's case editors:
-/// list what is in the case, fill it with the best treats, delete one or all. Writes go through
-/// the mutation pipeline, which makes a restore point and refuses in Hardcore mode.
+/// The poffin case (DPPt, BDSP) and the Pokéblock case (RSE, ORAS): the disc sorts the treats by
+/// their strongest flavour, the one under the cursor shows its five at the right. A Pokéblock kit
+/// (ORAS) only counts each colour.
 /// </summary>
-public static class ContestTreatsEditor
+internal sealed class ContestTreatsEditor : SaveWindow
 {
-    private const string FillAll = "Fill the case";
-    private const string DeleteAll = "Empty the case";
-    private const SaveAction Action = SaveAction.EditInventory;
+    public static readonly string[] Flavors = ["Spicy", "Dry", "Sweet", "Bitter", "Sour"];
+    public static readonly SKColor[] FlavorInks = [new(238, 96, 84), new(98, 146, 248), new(244, 130, 190), new(104, 206, 112), new(246, 202, 78)];
+    private static readonly SKColor[] BlockInks = [FlavorInks[0], FlavorInks[1], FlavorInks[2], FlavorInks[3], FlavorInks[4], new(236, 240, 252)];
 
-    public static async Task ShowAsync(Grid host, ISaveEngineSession session, BoxBrowserViewModel viewModel)
+    private readonly TreatCaseKind _kind;
+    private readonly string _case;
+    private IReadOnlyList<ContestTreat> _all = [];
+    private IReadOnlyList<CountedEntry> _counts = [];
+
+    public static async Task ShowAsync(Grid host, ISpriteService sprites, ISaveEngineSession session, BoxBrowserViewModel viewModel)
     {
-        var kind = TreatCaseService.GetKind(session);
-        var slot = Math.Max(0, viewModel.SelectedSlot);
-        var poffins = kind is TreatCaseKind.Poffins4 or TreatCaseKind.Poffins8b;
-        var title = poffins ? "Poffin case" : "Pokéblock case";
-        if (kind == TreatCaseKind.None)
-        {
-            await EditorMenu.ShowAsync(host, title, "This game has no poffin or Pokéblock case.", "OK");
-            return;
-        }
-        if (kind == TreatCaseKind.PokeBlocks6)
-        {
-            await ShowOrasAsync(host, session, viewModel, slot);
-            return;
-        }
-
-        while (true)
-        {
-            var treats = TreatCaseService.GetTreats(session);
-            var options = treats.Select(t => new PadOption(Label(t), Detail: Flavors(t, poffins)))
-                .Append(new PadOption(FillAll, IconPath: "fill",
-                    Detail: poffins ? "With max level poffins." : "With Gold Pokéblocks."))
-                .Append(new PadOption(DeleteAll, IconPath: "clear"))
-                .ToArray();
-            var message = $"{treats.Count} of {TreatCaseService.Capacity(session)} slots used. Pick one to throw it away.";
-            var choice = await EditorMenu.ShowAsync(host, title, message, options);
-            if (choice is null) return;
-
-            if (choice is FillAll or DeleteAll)
-            {
-                var filling = choice == FillAll;
-                if (!await PadMenu.ConfirmAsync(host, filling ? "Fill the case?" : "Empty the case?",
-                        "Restore points can undo it.",
-                        filling ? "Fill" : "Empty"))
-                    continue;
-                var saved = await viewModel.RunMutationAsync(s =>
-                {
-                    if (filling) TreatCaseService.Fill(s);
-                    else TreatCaseService.DeleteAll(s);
-                    return new GenerationOutcome(true, filling ? $"The {title.ToLowerInvariant()} is full." : $"The {title.ToLowerInvariant()} is empty.");
-                }, slot, refreshSlot: false, action: Action);
-                if (!saved) return;
-                continue;
-            }
-
-            var picked = treats.FirstOrDefault(t => Label(t) == choice);
-            if (picked is null) continue;
-            if (!await PadMenu.ConfirmAsync(host, $"Throw away {picked.Name}?", Flavors(picked, poffins), "Throw away"))
-                continue;
-            var deleted = await viewModel.RunMutationAsync(s =>
-            {
-                TreatCaseService.Delete(s, picked.Slot);
-                return new GenerationOutcome(true, $"{picked.Name} (slot {picked.Slot + 1}) thrown away.");
-            }, slot, refreshSlot: false, action: Action);
-            if (!deleted) return;
-        }
+        if (!TreatCaseService.IsSupported(session)) await PadMenu.ShowAsync(host, "Contest treats", "This game has no poffin or Pokéblock case.", "OK");
+        else await new ContestTreatsEditor(host, sprites, session, viewModel).Completion;
     }
 
-    /// <summary>ORAS keeps counters, not a case: one stack per block colour, 0-999.</summary>
-    private static async Task ShowOrasAsync(Grid host, ISaveEngineSession session, BoxBrowserViewModel viewModel, int slot)
+    private ContestTreatsEditor(Grid host, ISpriteService sprites, ISaveEngineSession session, BoxBrowserViewModel viewModel)
+        : base(host, sprites, session, viewModel, SaveAction.EditInventory)
     {
-        while (true)
-        {
-            var counts = TreatCaseService.GetBlockCounts(session);
-            var options = counts.Select(c => new PadOption($"{c.Name} · {c.Count}/{c.MaxCount}"))
-                .Append(new PadOption(FillAll, IconPath: "fill", Detail: "Every Pokéblock goes to 999."))
-                .Append(new PadOption(DeleteAll, IconPath: "clear", Detail: "Every Pokéblock goes to 0."))
-                .ToArray();
-            var choice = await EditorMenu.ShowAsync(host, "Pokéblock case", "Omega Ruby and Alpha Sapphire count each kind of Pokéblock.", options);
-            if (choice is null) return;
-
-            if (choice is FillAll or DeleteAll)
-            {
-                var filling = choice == FillAll;
-                var saved = await viewModel.RunMutationAsync(s =>
-                {
-                    if (filling) TreatCaseService.Fill(s);
-                    else TreatCaseService.DeleteAll(s);
-                    return new GenerationOutcome(true, filling ? "Every Pokéblock is at 999." : "Every Pokéblock is at 0.");
-                }, slot, refreshSlot: false, action: Action);
-                if (!saved) return;
-                continue;
-            }
-
-            var picked = counts.FirstOrDefault(c => choice.StartsWith($"{c.Name} ·", StringComparison.Ordinal));
-            if (picked is null) continue;
-            var next = await StatsPopup.ShowSingleAsync(host, picked.Name, picked.Count, picked.MaxCount);
-            if (next is not { } count || count == picked.Count) continue;
-            var savedCount = await viewModel.RunMutationAsync(s =>
-                new GenerationOutcome(true, $"{picked.Name} ×{TreatCaseService.SetBlockCount(s, picked.Id, count)}"),
-                slot, refreshSlot: false, action: Action);
-            if (!savedCount) return;
-        }
+        _kind = TreatCaseService.GetKind(session);
+        _case = Poffins ? "Poffins" : "Pokéblocks";
+        Open();
     }
 
-    private static string Label(ContestTreat treat) => $"{treat.Slot + 1:000} · {treat.Name} · Lv. {treat.Level}";
+    private bool Poffins => _kind is TreatCaseKind.Poffins4 or TreatCaseKind.Poffins8b;
+    private bool Counted => _kind == TreatCaseKind.PokeBlocks6;
 
-    private static string Flavors(ContestTreat t, bool poffins) =>
-        $"Spicy {t.Spicy} · Dry {t.Dry} · Sweet {t.Sweet} · Bitter {t.Bitter} · Sour {t.Sour} · {(poffins ? "Smoothness" : "Feel")} {t.Smoothness}";
+    protected override IReadOnlyList<(string Name, string Icon)> Pages => Counted ? [("All", "px_all")] : [("All", ByTouch ? "" : "px_all"), .. Flavors.Select(f => (f, ""))];
+
+    private static int[] FlavorsOf(ContestTreat x) => [x.Spicy, x.Dry, x.Sweet, x.Bitter, x.Sour];
+    /// <summary>The flavour it's known for; none when it tastes of everything alike.</summary>
+    private static int Strongest(ContestTreat x) => FlavorsOf(x) is var all && all.Max() is > 0 and var most && all.Min() < most ? Array.IndexOf(all, most) : -1;
+
+    private List<ContestTreat> Shown => _page == 0 ? [.. _all] : [.. _all.Where(x => Strongest(x) == _page - 1)];
+
+    protected override void Lay()
+    {
+        if (Counted) { LayCounts(); return; }
+        _all = TreatCaseService.GetTreats(Session);
+        var shown = Shown;
+        Many("t", shown.Count, 2, 44, Foot, 38, i => (Cell("", EditKind.Line) with
+        {
+            Value = shown[i].Name.Replace(" Poffin", "").Replace(" Pokéblock", ""), Note = $"Lv. {shown[i].Level}", Swatch = Strongest(shown[i]) is >= 0 and var f ? FlavorInks[f] : BlockInks[5],
+        }, new Stop(null, shown[i].Name, $"slot {shown[i].Slot + 1}.")));
+        if (shown.Count == 0) _empty = _all.Count == 0 ? "The case is empty." : $"Nothing mostly {Flavors[_page - 1].ToLowerInvariant()}.";
+        Do("Throw it away", "px_delete", ThrowAsync, "X", off: ReadOnly || Chosen is null);
+        Do("Fill with the best", "px_fill", () => AllAsync(true), "+", off: ReadOnly || _all.Count >= TreatCaseService.Capacity(Session));
+        Do("Empty the case", "px_clear", () => AllAsync(false), off: ReadOnly || _all.Count == 0);
+    }
+
+    private ContestTreat? Chosen => !Counted && At("t") is { } i && Shown is var shown && i < shown.Count ? shown[i] : null;
+    private CountedEntry? Block => Counted && At("t") is { } i && i < _counts.Count ? _counts[i] : null;
+
+    private void LayCounts()
+    {
+        _counts = TreatCaseService.GetBlockCounts(Session);
+        Many("t", _counts.Count, 2, 44, Foot, 38, i => (Cell("", EditKind.Line) with { Value = _counts[i].Name.Replace(" Pokéblock", ""), End = $"{_counts[i].Count}", Swatch = BlockInks[i % 6] },
+            new Stop(ReadOnly ? null : () => CountAsync(_counts[i]), _counts[i].Name, _counts[i].Count == 0 ? "none left." : "", Verb: "How many")));
+        Do("Fill with the best", "px_fill", () => AllAsync(true), "+", off: ReadOnly || _counts.All(x => x.Count >= x.MaxCount));
+        Do("Empty the case", "px_clear", () => AllAsync(false), off: ReadOnly || _counts.All(x => x.Count == 0));
+    }
+
+    protected override EditScene Dress(EditScene scene)
+    {
+        scene = scene with { Title = _case, Aside = Counted ? "" : $"{_all.Count} of {TreatCaseService.Capacity(Session)}", Note = ReadOnly ? Refused : "" };
+        if (Block is { } block) scene = scene with { Name = block.Name, Facts = [("In the case", $"{block.Count} of {block.MaxCount}")] };
+        else if (Chosen is { } on)
+            scene = scene with { Name = on.Name, Flavors = FlavorsOf(on), Facts = [("Level", $"{on.Level}"), (Poffins ? "Smoothness" : "Feel", $"{on.Smoothness}")] };
+        return Said(scene);
+    }
+
+    protected override IEnumerable<(string, string)> LastKeys => Counted ? [("B", "Close")] : [("LR", "Flavor"), ("B", "Close")];
+
+    private async Task ThrowAsync()
+    {
+        if (Chosen is not { } on || !await SureAsync($"Throw {on.Name} away?", "Throw away")) return;
+        await WriteAsync(s => { TreatCaseService.Delete(s, on.Slot); return $"{on.Name} thrown away."; });
+    }
+
+    private async Task AllAsync(bool fill)
+    {
+        if (!await SureAsync(fill ? "Fill the case?" : "Empty the case?", fill ? "Fill" : "Empty")) return;
+        await WriteAsync(s =>
+        {
+            if (fill) TreatCaseService.Fill(s); else TreatCaseService.DeleteAll(s);
+            return fill ? "The case is full." : "The case is empty.";
+        });
+    }
+
+    private async Task CountAsync(CountedEntry on)
+    {
+        if (await StatsPopup.ShowSingleAsync(_host, on.Name, on.Count, on.MaxCount) is not { } count || count == on.Count) return;
+        await WriteAsync(s => $"{on.Name}: {TreatCaseService.SetBlockCount(s, on.Id, count)}.");
+    }
 }

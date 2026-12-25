@@ -54,9 +54,9 @@ public static class PokewalkerPaint
 
         var card = new SKRect(0, HeaderHeight + 16f, DesignWidth, height);
         const float radius = 28f;
-        using (var fill = new SKPaint { Color = T.PanelFill, IsAntialias = true }) c.DrawRoundRect(card, radius, radius, fill);
+        using (var fill = new SKPaint { Color = T.PanelFill, IsAntialias = true }) c.DrawRoundRectPx(card, radius, radius, fill);
         using (var rim = new SKPaint { Color = T.Rim, IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = 3f })
-            c.DrawRoundRect(SKRect.Inflate(card, -1.5f, -1.5f), radius, radius, rim);
+            c.DrawRoundRectPx(SKRect.Inflate(card, -1.5f, -1.5f), radius, radius, rim);
 
         using var big = new SKFont(face, 44f);
         using var mid = new SKFont(face, 32f);
@@ -66,11 +66,11 @@ public static class PokewalkerPaint
         var body = new SKRect(card.Left, card.Top, card.Right, card.Bottom - 70f);
         PaintWalker(c, new SKRect(body.Left, body.Top, body.Left + LeftColumn, body.Bottom), scene, items, big, mid, small);
         using (var split = new SKPaint { Color = T.Rim.WithAlpha(70) })
-            c.DrawRect(new SKRect(body.Left + LeftColumn, body.Top + 30f, body.Left + LeftColumn + 2f, body.Bottom - 20f), split);
+            c.DrawRectPx(new SKRect(body.Left + LeftColumn, body.Top + 30f, body.Left + LeftColumn + 2f, body.Bottom - 20f), split);
         PaintCourses(c, new SKRect(body.Left + LeftColumn + 2f, body.Top, body.Right, body.Bottom), scene, items, mid, small);
 
         using (var rule = new SKPaint { Color = T.Rim.WithAlpha(70) })
-            c.DrawRect(new SKRect(card.Left + 30f, card.Bottom - 70f, card.Right - 30f, card.Bottom - 68f), rule);
+            c.DrawRectPx(new SKRect(card.Left + 30f, card.Bottom - 70f, card.Right - 30f, card.Bottom - 68f), rule);
         Text(c, scene.Status, card.Left + 36f, card.Bottom - 35f, small, T.SubInk, card.Width - 72f);
 
         c.Restore();
@@ -80,7 +80,7 @@ public static class PokewalkerPaint
 
     private static void PaintWalker(SKCanvas c, SKRect area, PokewalkerScene scene, SKRect[] items, SKFont big, SKFont mid, SKFont small)
     {
-        SectionTab(c, new SKRect(area.Left + 40f, area.Top + 28f, area.Left + 330f, area.Top + 84f), "ON A STROLL", mid);
+        SectionTab(c, new SKRect(area.Left + 40f, area.Top + 28f, area.Left + 330f, area.Top + 84f), "ON A WALK", mid);
 
         // The two counters at the bottom, the name plate above them, the Pokémon on the floor above that.
         const float rowHeight = 76f;
@@ -95,8 +95,8 @@ public static class PokewalkerPaint
         var ground = plate.Top - 24f;
         var stage = new SKRect(area.Left + 60f, area.Top + 104f, area.Right - 60f, ground);
         using (var floor = new SKPaint { Color = T.Rim.WithAlpha(90) })
-            c.DrawRect(new SKRect(stage.Left, ground, stage.Right, ground + 3f), floor);
-        using (var band = new SKPaint { Color = EditorPaint.RowBand(true), IsAntialias = true }) c.DrawRoundRect(plate, 12f, 12f, band);
+            c.DrawRectPx(new SKRect(stage.Left, ground, stage.Right, ground + 3f), floor);
+        using (var band = new SKPaint { Color = EditorPaint.RowBand(true), IsAntialias = true }) c.DrawRoundRectPx(plate, 12f, 12f, band);
 
         if (scene.Mon is not { } mon)
         {
@@ -128,7 +128,7 @@ public static class PokewalkerPaint
         items[UnlockAllItem] = all;
         var allFocused = scene.Cursor == UnlockAllItem;
         if (allFocused) Chip(c, all, focused: true);
-        else using (var band = new SKPaint { Color = EditorPaint.RowBand(false), IsAntialias = true }) c.DrawRoundRect(all, 10f, 10f, band);
+        else using (var band = new SKPaint { Color = EditorPaint.RowBand(false), IsAntialias = true }) c.DrawRoundRectPx(all, 10f, 10f, band);
         Arrow(c, all.Left + 34f, all.MidY, 1, scene.CanEdit ? T.Rim : T.SubInk);
         Text(c, "Unlock every course", all.Left + 62f, all.MidY, mid,
             allFocused ? T.ChipInk : scene.CanEdit ? T.Value : T.SubInk, all.Width - 80f);
@@ -154,7 +154,7 @@ public static class PokewalkerPaint
     private static void CourseCell(SKCanvas c, SKRect cell, int index, PokewalkerSceneCourse course, bool focused, SKFont font)
     {
         if (focused) Chip(c, cell, focused: true);
-        else using (var band = new SKPaint { Color = EditorPaint.RowBand(course.Unlocked), IsAntialias = true }) c.DrawRoundRect(cell, 10f, 10f, band);
+        else using (var band = new SKPaint { Color = EditorPaint.RowBand(course.Unlocked), IsAntialias = true }) c.DrawRoundRectPx(cell, 10f, 10f, band);
 
         // The unlock mark: a filled square when open, an empty one when locked.
         var size = Math.Min(24f, cell.Height - 24f);
@@ -165,7 +165,7 @@ public static class PokewalkerPaint
                    Style = course.Unlocked ? SKPaintStyle.Fill : SKPaintStyle.Stroke,
                    StrokeWidth = 3f,
                })
-            c.DrawRect(course.Unlocked ? mark : SKRect.Inflate(mark, -1.5f, -1.5f), paint);
+            c.DrawRectPx(course.Unlocked ? mark : SKRect.Inflate(mark, -1.5f, -1.5f), paint);
 
         var ink = focused ? T.ChipInk : course.Unlocked ? T.Value : T.SubInk;
         var label = $"{index + 1:00} {course.Name}{(course.Special ? " ★" : "")}";
@@ -175,7 +175,7 @@ public static class PokewalkerPaint
     private static void ValueRow(SKCanvas c, SKRect r, string label, string value, bool focused, bool canEdit, SKFont font)
     {
         if (focused) Chip(c, r, focused: true);
-        else using (var band = new SKPaint { Color = EditorPaint.RowBand(false), IsAntialias = true }) c.DrawRoundRect(r, 10f, 10f, band);
+        else using (var band = new SKPaint { Color = EditorPaint.RowBand(false), IsAntialias = true }) c.DrawRoundRectPx(r, 10f, 10f, band);
         Text(c, label, r.Left + 34f, r.MidY, font, focused ? T.ChipInk : T.SubInk, r.Width / 2);
         Right(c, value, r.Right - 40f, r.MidY, font, focused ? T.ChipInk : canEdit ? T.Value : T.SubInk);
     }
@@ -184,7 +184,7 @@ public static class PokewalkerPaint
     {
         using (var path = Tab(tab, 0f, 26f))
         {
-            using (var band = new SKPaint { Color = EditorPaint.RowBand(true), IsAntialias = true }) c.DrawPath(path, band);
+            using (var band = new SKPaint { Color = EditorPaint.RowBand(true), IsAntialias = true }) c.DrawPathPx(path, band);
             Outline(c, path, T.Rim.WithAlpha(110), 3f);
         }
         Text(c, label, tab.Left + 24f, tab.MidY, font, T.Value, tab.Width - 50f);

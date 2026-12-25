@@ -72,8 +72,6 @@ internal sealed class BoundlessBlack2Mon
             }
         }
     }
-
-    public int Markings => _plain[0x16];
     public int Language => _plain[0x17];
 
     /// <summary>EVs in the app's order HP, Atk, Def, SpA, SpD, Spe (stored HP, Atk, Def, Spe, SpA, SpD).</summary>
@@ -138,8 +136,6 @@ internal sealed class BoundlessBlack2Mon
         set => Iv32 = value ? Iv32 | 0x8000_0000 : Iv32 & 0x7FFF_FFFF;
     }
 
-    public bool FatefulEncounter => (_plain[0x40] & 1) != 0;
-
     /// <summary>0 male, 1 female, 2 genderless: the stored flags.</summary>
     public int Gender
     {
@@ -173,12 +169,8 @@ internal sealed class BoundlessBlack2Mon
 
     public void SetOriginalTrainerName(string value) =>
         StringConverter5.SetString(_plain.AsSpan(0x68, 16), value, 7, Language, StringConverterOption.ClearZero);
-
-    public (int Year, int Month, int Day) EggDate => (_plain[0x78], _plain[0x79], _plain[0x7A]);
     public (int Year, int Month, int Day) MetDate => (_plain[0x7B], _plain[0x7C], _plain[0x7D]);
-    public int EggLocation => U16(0x7E);
     public int MetLocation => U16(0x80);
-    public int Pokerus => _plain[0x82];
     public int Ball { get => _plain[0x83]; set => _plain[0x83] = (byte)value; }
     public int MetLevel => _plain[0x84] & 0x7F;
 

@@ -11,7 +11,7 @@ namespace PKForge.App.Views;
 /// Chooses a Bank box wallpaper: the storage palette's flats, then every game's own box
 /// wallpapers, grouped by game. D-pad moves, L/R jump a game, A picks, B cancels; tap picks.
 /// </summary>
-public sealed class BankWallpaperPicker : IPadPagingHandler
+public sealed partial class BankWallpaperPicker : IPadPagingHandler
 {
     private const float TileAspect = 5f / 6f;
 
@@ -62,20 +62,30 @@ public sealed class BankWallpaperPicker : IPadPagingHandler
 
         _canvas = new SKCanvasView { EnableTouchEvents = true };
         _canvas.PaintSurface += PaintGuard.Wrap("BankWallpaperPicker.Paint", Paint);
-        _canvas.Touch += Touch;
+        _canvas.Touch += TouchGuard.Wrap("BankWallpaperPicker.Touch", Touch);
         _frame = new FrameInvalidator(_canvas);
         _pacer = new FramePacer(_frame);
         _touchScroll = new TouchScroller(_canvas.Dispatcher, () => _scroll.Value, offset => { _scroll.Snap(offset); _pacer.Kick(); },
             () => _maxScroll, () => _viewHeight, () => new SKRect(float.MaxValue, 0, float.MaxValue, 1),
             slop: 10 * (float)Math.Max(1, DeviceDisplay.Current.MainDisplayInfo.Density), grabWidth: 0);
-        var window = new Border { Content = _canvas, StrokeThickness = 0, BackgroundColor = Colors.Transparent, Margin = new Thickness(40, 16) };
+        var window = new Border { Content = _canvas, StrokeThickness = 0, BackgroundColor = Colors.Transparent, Margin = _touch ? 0 : new Thickness(40, 16) };
         _overlay = Kit.AttachOverlay(host, window, () => Close(null));
+        if (_touch) (_follow, _columns) = (false, TouchColumns);
         _router?.Push(this);
     }
 
     private BankWallpaper At(int flat) => _sections[_flat[flat].Section].Items[_flat[flat].Index];
 
     public bool OnPadButton(PadButton button)
+    {
+        var before = (_cursor, _follow);
+        var taken = OnButton(button);
+        // Nothing moved, and the grid was not brought back to the cursor: no tick.
+        if ((_cursor, _follow) == before) _router?.Still();
+        return taken;
+    }
+
+    private bool OnButton(PadButton button)
     {
         var (section, index) = _flat[_cursor];
         switch (button)
@@ -108,11 +118,13 @@ public sealed class BankWallpaperPicker : IPadPagingHandler
         _cursor = Math.Clamp(flat, 0, _flat.Count - 1);
         _touchScroll.Stop();
         _follow = true;
+        if (_touch) { _padded = true; _frame.Request(); return; }
         _pacer.Kick();
     }
 
     private void Close(BankWallpaper? chosen)
     {
+        _board?.Free();
         _router?.Remove(this);
         _host.Remove(_overlay);
         _result.TrySetResult(chosen);
@@ -121,9 +133,10 @@ public sealed class BankWallpaperPicker : IPadPagingHandler
     private void Touch(object? sender, SKTouchEventArgs args)
     {
         args.Handled = true;
+        if (_touch) { TouchPicker(args); return; }
         // Touch locations arrive in canvas pixels, like the tile rects.
         if (args.ActionType == SKTouchAction.Pressed) _follow = false;
-        if (_touchScroll.Handle(args.ActionType, args.Location) is not { } point) return;
+        if (_touchScroll.Handle(args) is not { } point) return;
         foreach (var (rect, button) in _hintHits)
         {
             if (!rect.Contains(point)) continue;
@@ -143,6 +156,7 @@ public sealed class BankWallpaperPicker : IPadPagingHandler
     {
         var canvas = args.Surface.Canvas;
         var info = args.Info;
+        if (_touch) { PaintTouch(canvas, info); return; }
         _scroll.Step(_pacer.Advance(), 300f, 34.6f);
         _density = _canvas.Width > 0 ? info.Width / (float)_canvas.Width : 1;
         _columns = info.Width / _density >= 700 ? 8 : 5;
@@ -197,7 +211,7 @@ public sealed class BankWallpaperPicker : IPadPagingHandler
             _hits.Add((rect, flat));
             using var clip = new SKRoundRect(rect, 6 * _density, 6 * _density);
             canvas.Save();
-            canvas.ClipRoundRect(clip, antialias: true);
+            canvas.ClipRoundRectPx(clip, antialias: true);
             BankBoxArt.Paint(canvas, rect, At(flat), _frame.Request);
             canvas.Restore();
             using var border = new SKPaint
@@ -207,7 +221,7 @@ public sealed class BankWallpaperPicker : IPadPagingHandler
                 StrokeWidth = (flat == _cursor ? 4 : 1.5f) * _density,
                 IsAntialias = true,
             };
-            canvas.DrawRoundRect(clip, border);
+            canvas.DrawRoundRectPx(clip, border);
         }
         canvas.Restore();
 

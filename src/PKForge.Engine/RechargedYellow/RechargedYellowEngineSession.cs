@@ -8,8 +8,8 @@ namespace PKForge.Engine.RechargedYellow;
 /// A Pokémon Recharged Yellow save as a first-class PKForge session.
 ///
 /// The hack keeps retail Gen 3 Pokémon records and PC storage but repacks
-/// SaveBlock1, so PKHeX's Emerald offsets put the party at the wrong place (the
-/// reported "PC shows, team does not" bug) and money, flags and vars elsewhere.
+/// SaveBlock1, so PKHeX's Emerald offsets put the party at the wrong place, and
+/// money, flags and vars elsewhere.
 /// This session builds a retail-shaped image for PKHeX to edit, then maps the
 /// edited fields back into the hack's layout. The party and boxes are therefore
 /// edited by the real PKHeX engine (stats, crypto, legality-free Gen 3 data),
@@ -73,7 +73,6 @@ internal sealed class RechargedYellowEngineSession : ISaveEngineSession
     public IReadOnlyList<string> GameNames => [GameName];
     public int MaxSpeciesId => _inner.MaxSpeciesId;
     public bool SupportsBoxTools => false;
-    public bool SupportsRTCRepair => false;
     public bool SupportsLegalFashionUnlock => false;
     public bool SupportsStylePoints => false;
     public bool SupportsLegalityAnalysis => false;
@@ -99,6 +98,10 @@ internal sealed class RechargedYellowEngineSession : ISaveEngineSession
     public string ExportBoxShowdown(int box) { ThrowIfDisposed(); return _inner.ExportBoxShowdown(box); }
     public RngInfo GetRngInfo(int box, int slot) { ThrowIfDisposed(); return _inner.GetRngInfo(box, slot); }
     public TrainingCaps GetTrainingCaps() { ThrowIfDisposed(); return _inner.GetTrainingCaps(); }
+    public TuneLimits GetTuneLimits(int box, int slot) { ThrowIfDisposed(); return _inner.GetTuneLimits(box, slot); }
+    public BaseStats GetBaseStatsAt(int box, int slot) { ThrowIfDisposed(); return _inner.GetBaseStatsAt(box, slot); }
+    /// <summary>The calculator of the retail image underneath: its records are plain Generation 3 ones.</summary>
+    internal IStatBench? Bench(int box, int slot) { ThrowIfDisposed(); return EntityBench.For(_inner.GetEntity(box, slot)); }
     public bool RerollNatureKeepShiny(int box, int slot, int nature) { ThrowIfDisposed(); return _inner.RerollNatureKeepShiny(box, slot, nature); }
     public IReadOnlyList<int> GetMissingSpecies() { ThrowIfDisposed(); return _inner.GetMissingSpecies(); }
     public DexEntryState GetDexEntry(int species) { ThrowIfDisposed(); return _inner.GetDexEntry(species); }
@@ -126,7 +129,6 @@ internal sealed class RechargedYellowEngineSession : ISaveEngineSession
     public bool ImportSlot(int box, int slot, byte[] fileBytes, string? format = null) { ThrowIfDisposed(); return _inner.ImportSlot(box, slot, fileBytes, format); }
     public GenerationOutcome MakeMine(int box, int slot, TrainerProfile? profile = null) { ThrowIfDisposed(); return _inner.MakeMine(box, slot, profile); }
     public DexProgress GetDexProgress() { ThrowIfDisposed(); return _inner.GetDexProgress(); }
-    public void CompleteDex() { ThrowIfDisposed(); _inner.CompleteDex(); }
     public IReadOnlyList<CountedEntry> GetPokeBeans() { ThrowIfDisposed(); return _inner.GetPokeBeans(); }
     public int SetPokeBeanCount(int index, int count) { ThrowIfDisposed(); return _inner.SetPokeBeanCount(index, count); }
     public IReadOnlyList<UndergroundItem> GetGrandUndergroundItems() { ThrowIfDisposed(); return _inner.GetGrandUndergroundItems(); }
@@ -159,7 +161,6 @@ internal sealed class RechargedYellowEngineSession : ISaveEngineSession
     public void SetRibbon(int box, int slot, string id, int value) { ThrowIfDisposed(); _inner.SetRibbon(box, slot, id, value); }
     public AffixedRibbonInfo GetAffixedRibbon(int box, int slot) { ThrowIfDisposed(); return _inner.GetAffixedRibbon(box, slot); }
     public void SetAffixedRibbon(int box, int slot, int ribbonIndex) { ThrowIfDisposed(); _inner.SetAffixedRibbon(box, slot, ribbonIndex); }
-    public IReadOnlyDictionary<string, int> GetObtainableRibbonMaxima(int box, int slot) { ThrowIfDisposed(); return _inner.GetObtainableRibbonMaxima(box, slot); }
     public int AwardAllObtainableRibbons(int box, int slot) { ThrowIfDisposed(); return _inner.AwardAllObtainableRibbons(box, slot); }
     public int RemoveAllRibbons(int box, int slot) { ThrowIfDisposed(); return _inner.RemoveAllRibbons(box, slot); }
     public IReadOnlyList<CompassSetting> GetCompassSettings() => [];
@@ -207,9 +208,6 @@ internal sealed class RechargedYellowEngineSession : ISaveEngineSession
         // travels through PKHeX.
         _inner.SetTrainerStats(edit with { BP = null, Coins = null });
     }
-
-    public void RepairRTC() =>
-        throw new InvalidOperationException("Recharged Yellow uses an accelerated in-game clock stored in its own SaveBlock2 region.");
 
     public IReadOnlyList<BagPouch> GetBag()
     {

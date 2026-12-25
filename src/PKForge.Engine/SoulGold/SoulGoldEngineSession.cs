@@ -176,11 +176,12 @@ internal sealed class SoulGoldEngineSession : ISaveEngineSession
         var stats = mon.Party
             ? PartyStatsAppOrder(mon)
             : _tables.ComputeStats(mon.Species, level, mon.Nature, ivs, evs);
+        var (national, form, traits) = SoulGoldEntity.LookOf(mon);
         return new EntityDetail(
             box, slot, false,
-            _tables.NationalIdOf(mon.Species),
+            national,
             _tables.SpeciesName(mon.Species),
-            0, mon.Nickname, level,
+            form, mon.Nickname, level,
             mon.Nature,
             ActiveAbility(mon),
             mon.HeldItem,
@@ -194,20 +195,22 @@ internal sealed class SoulGoldEngineSession : ISaveEngineSession
             stats,
             mon.Party ? mon.CurrentHp : stats[0],
             mon.Party ? (int)mon.StatusCondition : 0,
+            traits,
             AbilityName: ActiveAbility(mon) > SoulGoldData.LastNationalAbility ? _tables.AbilityName(ActiveAbility(mon)) : null,
-            MoveNames: HackNames.UnmappedMoves(moves, _tables.MoveToNational, _tables.MoveName));
+            MoveNames: HackNames.UnmappedMoves(moves, _tables.MoveToNational, _tables.MoveName),
+            FormName: RadicalRed.RomhackForms.Word(national, form, traits, _tables.FormLabel(mon.Species)));
 
         static EntityDetail Empty(int box, int slot) =>
             new(box, slot, true, 0, string.Empty, 0, string.Empty, 0, 0, 0, 0, 0, 0, 0, 0,
                 [0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0], false, 0, string.Empty);
     }
 
-    /// <summary>Party tail stats in app order HP, Atk, Def, SpA, SpD, Spe (the
+    /// <summary>Party tail stats in app order, the most HP first, then Atk, Def, SpA, SpD, Spe (the
     /// record keeps HP, maxHP, Atk, Def, Spe, SpA, SpD).</summary>
     private static int[] PartyStatsAppOrder(SoulGoldMon mon)
     {
         var stored = mon.PartyStats;
-        return [stored[0], stored[2], stored[3], stored[5], stored[6], stored[4]];
+        return [stored[1], stored[2], stored[3], stored[5], stored[6], stored[4]];
     }
 
     private int ActiveAbility(SoulGoldMon mon)
@@ -333,9 +336,9 @@ internal sealed class SoulGoldEngineSession : ISaveEngineSession
     private void RequireWritable(int box)
     {
         if (_writeRefusal is { } refusal)
-            throw new NotSupportedException($"Pokémon Soul Gold writes are disabled: {refusal}.");
+            throw HackRefusal.Because("PKForge can't change this Soul Gold save yet.", refusal);
         if (box >= BoxCount)
-            throw new NotSupportedException("That box does not exist in this save's storage generation.");
+            throw new NotSupportedException("This save doesn't have that box.");
     }
 
     // ── Copy / move / release ──
@@ -597,16 +600,6 @@ internal sealed class SoulGoldEngineSession : ISaveEngineSession
 
     public DexProgress GetDexProgress() => new(CountDexBits(DexSeenOffset), CountDexBits(DexCaughtOffset), DexCapacity);
 
-    public void CompleteDex()
-    {
-        for (var dex = 1; dex <= DexCapacity; dex++)
-        {
-            SetDexBit(DexSeenOffset, dex, true);
-            SetDexBit(DexCaughtOffset, dex, true);
-        }
-        _dirty = true;
-    }
-
     private bool DexBit(int baseOffset, int dexNumber)
     {
         var index = dexNumber - 1;
@@ -807,6 +800,12 @@ internal sealed class SoulGoldEngineSession : ISaveEngineSession
     }
 
     public TrainingCaps GetTrainingCaps() => new(31, 255);
+
+    public TuneLimits GetTuneLimits(int box, int slot) =>
+        TuneLimits.For(Generation, GetTrainingCaps()).Locked(_writeRefusal is null ? null : TuneLimits.NotHere);
+
+    public BaseStats GetBaseStatsAt(int box, int slot) =>
+        TryMon(box, slot) is { IsEmpty: false } mon ? BaseStats.Of(_tables.BaseStats(mon.Species)) : BaseStats.None;
 
     public bool RerollNatureKeepShiny(int box, int slot, int nature)
     {
@@ -1081,8 +1080,6 @@ internal sealed class SoulGoldEngineSession : ISaveEngineSession
 
     /// <summary>Whether a PKHeX move id has a twin in the hack's move table.</summary>
     public bool StoresMove(int move) => move == 0 || (_tables.MoveFromNational(move) is > 0 and var raw && _tables.IsKnownMove(raw));
-    public bool SupportsRTCRepair => false;
-    public void RepairRTC() { }
 
     public IReadOnlyList<int> GetMissingSpecies() => [];
     public IReadOnlyList<NuzlockeCatch> GetNuzlockeReport() => [];
@@ -1184,11 +1181,10 @@ internal sealed class SoulGoldEngineSession : ISaveEngineSession
     public PokerusInfo GetPokerus(int box, int slot) => new(false, PokerusStatus.Susceptible, 0, 0);
     public void SetPokerus(int box, int slot, PokerusStatus status) { }
     public IReadOnlyList<RibbonEntry> GetRibbons(int box, int slot) => [];
+    public bool KeepsRibbons => false;
     public void SetRibbon(int box, int slot, string id, int value) { }
     public AffixedRibbonInfo GetAffixedRibbon(int box, int slot) => new(false, -1, string.Empty, []);
     public void SetAffixedRibbon(int box, int slot, int ribbonIndex) { }
-    public IReadOnlyDictionary<string, int> GetObtainableRibbonMaxima(int box, int slot) =>
-        new Dictionary<string, int>();
     public int AwardAllObtainableRibbons(int box, int slot) => 0;
 
     public bool SupportsCompassSettings => false;
@@ -1198,5 +1194,5 @@ internal sealed class SoulGoldEngineSession : ISaveEngineSession
     public void Dispose() => _disposed = true;
 
     private NotSupportedException NotYet(string what) =>
-        new($"{what} is not available for Pokémon Soul Gold yet.");
+        HackRefusal.NotYet($"{what} is not available for Pokémon Soul Gold yet.");
 }

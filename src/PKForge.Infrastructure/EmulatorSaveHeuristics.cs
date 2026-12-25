@@ -33,11 +33,32 @@ public static class EmulatorSaveHeuristics
         return CandidateExtensions.Contains(extension);
     }
 
-    /// <summary>Dolphin links individual GCI saves, never whole multi-game memory cards.</summary>
+    /// <summary>Dolphin links individual GCI saves, never whole multi-game memory cards, and the one
+    /// file Battle Revolution writes in the Wii's storage.</summary>
     public static bool IsCandidateFileName(string fileName, EmulatorKind kind) =>
         kind == EmulatorKind.Dolphin
-            ? fileName.EndsWith(".gci", StringComparison.OrdinalIgnoreCase)
+            ? fileName.EndsWith(".gci", StringComparison.OrdinalIgnoreCase) || fileName.Equals("PbrSaveData", StringComparison.OrdinalIgnoreCase)
             : IsCandidateFileName(fileName);
+
+    /// <summary>Battle Revolution's disc in the Wii's storage, its code in hexadecimal: RPBE (America),
+    /// RPBP (Europe) or RPBJ (Japan). The save is in data/GeniusPbr below it.</summary>
+    private static readonly string[] BattleRevolutionTitles = ["52504245", "52504250", "5250424A"];
+
+    /// <summary>
+    /// A folder of the Wii's storage (Wii/title/00010000/&lt;disc&gt;) that is another game's or the
+    /// console's own: Dolphin's holds thousands of files, and none of those is a Pokémon save.
+    /// Anywhere else a folder is never left out by its name: a player's own may be a date (20241224).
+    /// </summary>
+    /// <param name="parent">The document id, or the path, of the folder that holds it.</param>
+    public static bool IsOtherWiiTitle(string parent, string folder)
+    {
+        if (folder.Length != 8 || !folder.All(char.IsAsciiHexDigit)) return false;
+        var above = parent.TrimEnd('/').Split('/', ':');
+        bool Ends(params string[] path) =>
+            above.Length >= path.Length && above[^path.Length..].SequenceEqual(path, StringComparer.OrdinalIgnoreCase);
+        return Ends("Wii", "title") ? folder != "00010000"
+            : Ends("Wii", "title", "00010000") && !BattleRevolutionTitles.Contains(folder, StringComparer.OrdinalIgnoreCase);
+    }
 
     public static bool IsDolphinMemoryCard(string fileName) =>
         Path.GetExtension(fileName).Equals(".raw", StringComparison.OrdinalIgnoreCase) ||
@@ -97,14 +118,4 @@ public static class EmulatorSaveHeuristics
     /// <summary>NAND/SD-structured saves are the corruption-prone write path and get extra confirmation.</summary>
     public static bool RequiresExtraCare(EmulatorKind kind) =>
         kind is EmulatorKind.Azahar or EmulatorKind.CitraMmj or EmulatorKind.Eden;
-
-    /// <summary>Newest-first, deduplicated by document id (Eden roots and pinned files can overlap).</summary>
-    public static List<DetectedSave> Normalize(IEnumerable<DetectedSave> saves)
-    {
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-        return saves
-            .Where(save => seen.Add(save.DocumentId))
-            .OrderByDescending(save => save.LastModified ?? DateTimeOffset.MinValue)
-            .ToList();
-    }
 }

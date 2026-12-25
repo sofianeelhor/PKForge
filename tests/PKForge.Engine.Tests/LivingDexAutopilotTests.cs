@@ -57,6 +57,8 @@ public sealed class LivingDexAutopilotTests : IDisposable
     {
         public Dictionary<string, byte[]> Files { get; } = new(StringComparer.Ordinal);
         public string? FailWritesTo { get; set; }
+        /// <summary>The next writes to it that stop halfway.</summary>
+        public (string? Id, int Times) Cut { get; set; }
         public List<string> Writes { get; } = [];
 
         public ValueTask<ReadOnlyMemory<byte>> ReadAsync(string documentId, CancellationToken cancellationToken = default) =>
@@ -67,6 +69,12 @@ public sealed class LivingDexAutopilotTests : IDisposable
             if (documentId == FailWritesTo) throw new IOException("The storage grant was revoked.");
             Writes.Add(documentId);
             Files[documentId] = bytes.ToArray();
+            if (Cut is { Times: > 0 } cut && cut.Id == documentId)
+            {
+                Cut = (cut.Id, cut.Times - 1);
+                Files[documentId] = Files[documentId][..1000];
+                throw new SaveWriteInterruptedException("The save could not be written.");
+            }
             return ValueTask.CompletedTask;
         }
     }
@@ -189,6 +197,27 @@ public sealed class LivingDexAutopilotTests : IDisposable
         Assert.All(result.Outcomes, o => Assert.NotEqual(LivingDexStepStatus.Done, o.Status));
     }
 
+    /// <summary>1: the writer puts it back itself. 2: it could not, and the rollback does. 4: neither could, and it is said.</summary>
+    [Theory]
+    [InlineData(1, true)]
+    [InlineData(2, true)]
+    [InlineData(4, false)]
+    public async Task AWriteCutInTheMiddleOfARunIsPutBackToo(int times, bool whole)
+    {
+        var world = Build();
+        var plan = Plan(world);
+        world.Access.Cut = (SourceId, times);
+
+        var result = await world.Executor.ApplyAsync(plan, world.Saves);
+
+        Assert.True(result.RolledBack);
+        Assert.Equal(world.DestOriginal, world.Access.Files[DestId]);
+        Assert.Equal(whole, world.SourceOriginal.AsSpan().SequenceEqual(world.Access.Files[SourceId]));
+        Assert.Equal(whole, result.Summary.Contains("Every save was put back exactly as it was.", StringComparison.Ordinal));
+        Assert.Equal(!whole, result.Summary.Contains("Restore points", StringComparison.Ordinal));
+        Assert.Contains(await world.Backups.ListAsync(), point => point.DocumentId == SourceId);
+    }
+
     [Fact]
     public async Task AFailedBankReleaseKeepsTheBankWholeAndRollsTheSavesBack()
     {
@@ -211,6 +240,44 @@ public sealed class LivingDexAutopilotTests : IDisposable
         Assert.Contains(new FileBankService(Path.Combine(_root, "bank")).GetAll(), e => e.Id == world.SquirtleId);
     }
 
+    /// <summary>
+    /// Let's Go's boxes close up behind each one that leaves: once the first Kadabra has gone, the second's
+    /// place holds the third, which must not be evolved in its stead.
+    /// </summary>
+    [Fact]
+    public async Task ALetsGoSourceEvolvesTheOneItWasAskedTo()
+    {
+        var world = Build();
+        byte[] source;
+        using (var session = (SaveEngineSession)_engine.OpenSession(LetsGoPartyTests.File(1)))
+        {
+            for (var slot = 1; slot < 4; slot++)
+            {
+                var made = new LegalizerService(new OwnershipSettings()).Generate(session, 0, slot, new GenerationRequest(Kadabra, 30, Shiny: false, Nature: null, Ability: null, Ball: null, Moves: null));
+                Assert.True(made.Success, made.Message);
+            }
+            source = session.Serialize().ToArray();
+        }
+        world.Access.Files[SourceId] = source;
+        world.Access.Files[DestId] = LetsGoPartyTests.File(1, Bulbasaur);
+        foreach (var id in new[] { DestId, SourceId }) world.Saves[id] = new(id, $"{id}.sav", "Pokémon Let's Go, Pikachu!", EmulatorKind.MelonDS, false, null, 7);
+        uint[] Kadabras(string id)
+        {
+            using var session = Open(world, id);
+            return [.. session.Snapshot.Slots.Where(s => s is { Box: >= 0, Species: Kadabra or Alakazam }).Select(s => ((SaveEngineSession)session).SaveFile.GetBoxSlotAtIndex(s.Box, s.Slot).EncryptionConstant)];
+        }
+        var before = Kadabras(SourceId);
+        Assert.Equal(3, before.Distinct().Count());
+
+        var plan = Plan(world);
+        Assert.Contains(plan.Steps, s => s.Kind == LivingDexStepKind.EvolveAndMove);
+        var result = await world.Executor.ApplyAsync(plan, world.Saves);
+
+        Assert.True(result.Committed, result.Summary);
+        Assert.Single(Kadabras(SourceId));
+        Assert.Equal(before.Order(), Kadabras(SourceId).Concat(Kadabras(DestId)).Order());
+    }
+
     [Fact]
     public async Task ACancelBeforeWritingChangesNothing()
     {
@@ -225,7 +292,30 @@ public sealed class LivingDexAutopilotTests : IDisposable
         Assert.False(result.Committed);
         Assert.False(result.RolledBack);
         Assert.Empty(world.Access.Writes);
-        Assert.StartsWith("Cancelled", result.Summary);
+        Assert.StartsWith("Canceled", result.Summary);
+    }
+
+    private sealed class RefusingWriter(string why) : ISafeSaveWriter
+    {
+        public ValueTask<SaveWriteReceipt> WriteAsync(string documentId, SaveSnapshot original, ReadOnlyMemory<byte> candidate, string? changeDescription = null, CancellationToken cancellationToken = default) =>
+            throw new UnsafeSaveWriteException(why);
+    }
+
+    [Theory]
+    [InlineData("PKForge stopped this write: Box 1, slot 4 would have changed too. Nothing was written.",
+        "Stopped: PKForge stopped this write: Box 1, slot 4 would have changed too. Nothing was written.")]
+    [InlineData("The new save didn't pass PKForge's checks, so nothing was written.",
+        "Stopped: The new save didn't pass PKForge's checks, so nothing was written.")]
+    public async Task ARefusedWriteSaysOnceThatNothingWasWritten(string why, string said)
+    {
+        var world = Build();
+        var executor = new LivingDexExecutor(_engine, new RefusingWriter(why), world.Access, world.Bank, new EvolutionService(), new LegalityService());
+
+        var result = await executor.ApplyAsync(Plan(world), world.Saves);
+
+        Assert.False(result.RolledBack);
+        Assert.Equal(said, result.Summary);
+        Assert.Empty(world.Access.Writes);
     }
 
     [Fact]

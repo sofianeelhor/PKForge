@@ -3,9 +3,6 @@ using static PKForge.Chrome.PaintKit;
 
 namespace PKForge.Chrome;
 
-/// <summary>Where a pack stands on this device.</summary>
-public enum SpritePackState { Missing, Partial, Installed }
-
 /// <summary>
 /// One sprite pack: its name, what it brings, its size, how much of it is here, a few of its
 /// sprites to show (null while they load), and its download progress (null when idle).
@@ -14,7 +11,7 @@ public sealed record SpritePackCard(
     string Name,
     string About,
     string Size,
-    SpritePackState State,
+    bool Installed,
     string StateText,
     IReadOnlyList<SKImage?> Samples,
     double? Progress = null,
@@ -41,9 +38,9 @@ public static class SpritePackPaint
     private const float CardHeight = 300f;
     private const float Gap = 22f;
 
-    /// <summary>What A does for <paramref name="card"/> ("Download", "Resume", "Stop", or null when nothing).</summary>
+    /// <summary>What A does for <paramref name="card"/> ("Download", "Stop", or null when nothing).</summary>
     public static string? PrimaryLabel(SpritePackCard card) => card.Progress is not null ? "Stop"
-        : card.State switch { SpritePackState.Missing => "Download", SpritePackState.Partial => "Resume", _ => null };
+        : card.Installed ? null : "Download";
 
     public static SpritePackHits Paint(SKCanvas c, SKImageInfo info, SpritePackScene scene, SKTypeface face)
     {
@@ -95,15 +92,15 @@ public static class SpritePackPaint
         var current = scene.Cursor >= 0 && scene.Cursor < scene.Packs.Count ? scene.Packs[scene.Cursor] : null;
         if (current is not null && PrimaryLabel(current) is { } act)
         {
-            primary = PadMenuPaint.Key(c, "A", act, x, footMid, small, body);
+            primary = PadMenuPaint.Key(c, "A", act, x, footMid, body);
             x = primary.Right + 40f;
         }
-        if (current is { Progress: null, State: not SpritePackState.Missing })
+        if (current is { Progress: null, Installed: true })
         {
-            delete = PadMenuPaint.Key(c, "Y", "Delete", x, footMid, small, body);
+            delete = PadMenuPaint.Key(c, "X", "Delete", x, footMid, body);
             x = delete.Right + 40f;
         }
-        var leave = PadMenuPaint.Key(c, "B", "Back", x, footMid, small, body);
+        var leave = PadMenuPaint.Key(c, "B", "Back", x, footMid, body);
 
         c.Restore();
         SKRect Px(SKRect r) => r.IsEmpty ? r : new(r.Left * unit, r.Top * unit, r.Right * unit, r.Bottom * unit);
@@ -112,10 +109,10 @@ public static class SpritePackPaint
 
     private static void PaintCard(SKCanvas c, SKRect r, SpritePackCard card, bool focused, SKFont name, SKFont body, SKFont small)
     {
-        using (var fill = new SKPaint { Color = T.PanelFill, IsAntialias = true }) c.DrawRoundRect(r, 24f, 24f, fill);
+        using (var fill = new SKPaint { Color = T.PanelFill, IsAntialias = true }) c.DrawRoundRectPx(r, 24f, 24f, fill);
         TrainerCardPaint.Stripes(c, SKRect.Inflate(r, -10f, -10f));
         using (var rim = new SKPaint { Color = focused ? T.Rim : T.Rim.WithAlpha(110), IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = focused ? 5f : 3f })
-            c.DrawRoundRect(SKRect.Inflate(r, -2.5f, -2.5f), 24f, 24f, rim);
+            c.DrawRoundRectPx(SKRect.Inflate(r, -2.5f, -2.5f), 24f, 24f, rim);
 
         // Left: the name on its plate (the cursor's chip when focused), what it brings, size and state.
         const float textWidth = 760f;
@@ -125,7 +122,7 @@ public static class SpritePackPaint
         {
             using var band = new SKPaint { Color = EditorPaint.RowBand(true), IsAntialias = true };
             using var path = Parallelogram(plate, 18f);
-            c.DrawPath(path, band);
+            c.DrawPathPx(path, band);
         }
         Text(c, card.Name, plate.Left + 34f, plate.MidY, name, focused ? T.ChipInk : T.Value, plate.Width - 60f);
 
@@ -141,8 +138,8 @@ public static class SpritePackPaint
         var tx = Tag(c, card.Size, r.Left + 30f, tagY, small, T.ChipTop, T.ChipInk);
         // While it downloads, the state tag says how far along it is.
         tx = Tag(c, card.Progress is not null && card.ProgressText is { Length: > 0 } now ? Fitted(now, small, textWidth - (tx - r.Left) - 60f) : card.StateText,
-            tx + 14f, tagY, small, card.State == SpritePackState.Installed ? T.RimFill : T.Band, T.Value);
-        if (card.State == SpritePackState.Installed && card.Progress is null)
+            tx + 14f, tagY, small, card.Installed ? T.RimFill : T.Band, T.Value);
+        if (card.Installed && card.Progress is null)
             Tag(c, "ACTIVE", tx + 14f, tagY, small, T.Rim, Pksm.Ink);
 
         // Right: the pack's own sprites, large, whole steps, nothing under or around them.
@@ -152,7 +149,7 @@ public static class SpritePackPaint
         {
             var cell = shelf.Width / shown;
             var sampling = new SKSamplingOptions(SKFilterMode.Nearest, SKMipmapMode.None);
-            using var faded = new SKPaint { Color = SKColors.White.WithAlpha(card.State == SpritePackState.Missing ? (byte)120 : (byte)255) };
+            using var faded = new SKPaint { Color = SKColors.White.WithAlpha(!card.Installed ? (byte)120 : (byte)255) };
             for (var i = 0; i < shown; i++)
             {
                 if (card.Samples[i] is not { } image) continue;
@@ -168,14 +165,14 @@ public static class SpritePackPaint
             using (var path = Parallelogram(track, 10f))
             {
                 using var well = new SKPaint { Color = T.Well, IsAntialias = true };
-                c.DrawPath(path, well);
+                c.DrawPathPx(path, well);
             }
             var fill = (float)Math.Clamp(progress, 0, 1);
             if (fill > 0.005f)
             {
                 using var path = Parallelogram(new SKRect(track.Left, track.Top, track.Left + MathF.Max(20f, track.Width * fill), track.Bottom), 10f);
                 using var lit = new SKPaint { Color = T.Rim, IsAntialias = true };
-                c.DrawPath(path, lit);
+                c.DrawPathPx(path, lit);
             }
             using (var path = Parallelogram(track, 10f)) Outline(c, path, Pksm.Ink, 2.5f);
         }
@@ -188,7 +185,7 @@ public static class SpritePackPaint
         using (var path = Parallelogram(SKRect.Create(x, mid - 22f, w, 44f), 12f))
         {
             using var paint = new SKPaint { Color = fill, IsAntialias = true };
-            c.DrawPath(path, paint);
+            c.DrawPathPx(path, paint);
             Outline(c, path, Pksm.Ink, 2f);
         }
         Centered(c, text, x + w / 2f, mid, font, ink);
@@ -204,6 +201,6 @@ public static class SpritePackPaint
         path.LineTo(cx, cy + d * 9f);
         path.Close();
         using var paint = new SKPaint { Color = T.Rim, IsAntialias = true };
-        c.DrawPath(path, paint);
+        c.DrawPathPx(path, paint);
     }
 }

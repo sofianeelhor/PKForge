@@ -84,13 +84,13 @@ public sealed class ItemBankTransferTests
 
         Assert.False(result.Success);
         Assert.Contains("stay banked", result.Message);
-        Assert.Contains("card was removed", result.Message);
+        Assert.EndsWith(ErrorText.Storage, result.Message);
         Assert.Equal(Shape(start), Shape(store.Bank));
         Assert.Equal(2, store.Writes); // written, then put back
     }
 
-    /// <summary>Review finding 16: the save was written, then reopening the open game failed. The bank
-    /// was put back anyway, so a withdrawal was doubled (save and bank both held the items).</summary>
+    /// <summary>The save is written, then reopening the open game fails: the bank must not be put back, or
+    /// a withdrawal is doubled (save and bank both hold the items).</summary>
     [Fact]
     public async Task AFailureAfterTheSaveWasWrittenNeverRollsTheBankBack()
     {
@@ -108,8 +108,8 @@ public sealed class ItemBankTransferTests
         Assert.Equal(3, Held(heartGold, IdOf(heartGold, "Potion")));
     }
 
-    /// <summary>Review finding 16: a failed write put the whole earlier bank back, erasing what the bank
-    /// took meanwhile (a folder sync, a Pokéwalker find). Only this move is undone now.</summary>
+    /// <summary>A failed write undoes only this move: putting the whole earlier bank back would erase what
+    /// the bank took meanwhile (a folder sync, a Pokéwalker find).</summary>
     [Fact]
     public async Task AFailedWriteUndoesOnlyItsOwnMove()
     {

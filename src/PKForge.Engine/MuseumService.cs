@@ -22,10 +22,45 @@ namespace PKForge.Engine;
 /// </summary>
 public static class MuseumService
 {
+    /// <summary>The hall with its party of today, and the types and held items of everyone in it.</summary>
+    public static MuseumHall WithPeople(ISaveEngineSession session, MuseumHall hall)
+    {
+        var party = new List<HallOfFameMember>();
+        foreach (var slot in session.Snapshot.Slots.Where(s => s is { Box: -1, Species: > 0, IsEgg: false }).OrderBy(s => s.Slot))
+        {
+            EntityDetail? own = null;
+            try { own = session.ReadEntity(slot.Box, slot.Slot); }
+            catch (Exception error) when (error is ArgumentException or IndexOutOfRangeException or InvalidOperationException or NotSupportedException) { }
+            var name = own?.SpeciesName ?? slot.Nickname ?? "";
+            party.Add(new HallOfFameMember(party.Count, (ushort)slot.Species!.Value, name, own?.Level, slot.Nickname, slot.Nickname is { } nick && nick != name,
+                own?.OriginalTrainer, null, null, null, null, slot.Form, own?.Gender, slot.IsShiny, own?.HeldItem,
+                own is null ? [] : [.. new[] { own.Move1, own.Move2, own.Move3, own.Move4 }.Where(m => m is > 0 and <= ushort.MaxValue).Select(m => (ushort)m)]));
+        }
+
+        var everyone = hall.Teams.SelectMany(t => t.Members).Concat(party).ToList();
+        var types = new Dictionary<int, IReadOnlyList<int>>();
+        foreach (var species in everyone.Select(m => (int)m.Species).Distinct())
+            try { types[species] = [.. session.GetSpeciesTypes(species).Where(TypeFacts.IsValid).Distinct()]; }
+            catch (Exception error) when (error is ArgumentException or IndexOutOfRangeException or InvalidOperationException) { }
+        var items = new Dictionary<int, string>();
+        var names = everyone.Any(m => m.HeldItem > 0) ? session.GetHeldItemNames() : [];
+        foreach (var item in everyone.Select(m => m.HeldItem ?? 0).Distinct())
+            if (item > 0 && item < names.Count) items[item] = names[item];
+        (int, int)? clock = null;
+        SaveBadges? badges = null;
+        try
+        {
+            if (hall.Reading is { PlayHours: 0, PlayMinutes: 0 } && session.GetTrainerStats() is { SupportsPlayTime: true } stats) clock = (stats.PlayTimeHours, stats.PlayTimeMinutes);
+            if (hall.Reading.Badges.Count == 0 && session.GetBadges() is { Total: > 0 } count) badges = count;
+        }
+        catch (Exception error) when (error is ArgumentException or IndexOutOfRangeException or InvalidOperationException or NotSupportedException) { }
+        return hall with { Party = party, Types = types, Items = items, Clock = clock, BadgeCount = badges };
+    }
+
     public static MuseumReading Read(ISaveEngineSession session)
     {
         if (session is not SaveEngineSession engine)
-            return new MuseumReading(0, null, null, null, null, [], 0, 0, []);
+            return new MuseumReading(0, null, null, null, null, [], 0, 0, [], Unknown: true);
         var save = engine.SaveFile;
         HallOfFameInfo? fame = null;
         if (HallOfFameService.IsSupported(session))
@@ -126,7 +161,8 @@ public static class MuseumService
             firstDate = dated;
 
         return new MuseumReading(save.Generation, fame, clears, firstDate, firstPlayTime, badges,
-            save.PlayedHours, save.PlayedMinutes, records, cleared);
+            save.PlayedHours, save.PlayedMinutes, records, cleared,
+            Unknown: fame is null && firstDate is null && save is not (SAV1 or SAV2 or SAV3 or SAV4 or SAV5 or SAV6 or SAV7 or SAV8SWSH or SAV8BS or SAV9SV));
     }
 
     // Gen 5 "Champion Beaten"; Gen 6 Battle Maison streaks 147-151; Gen 6/7 "Champion Title Defense".

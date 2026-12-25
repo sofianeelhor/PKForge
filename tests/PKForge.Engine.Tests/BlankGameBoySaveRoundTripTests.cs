@@ -4,9 +4,9 @@ using Xunit;
 namespace PKForge.Engine.Tests;
 
 /// <summary>
-/// A blank Game Boy save must reopen as what it was built as. Gen 1 used Blue (Japan),
-/// whose blank save takes the Japanese layout while the session called it English; once
-/// written and reparsed, the international offsets read the boxes and the Pokémon was gone.
+/// A blank Game Boy save must reopen as what it was built as. Gen 1 can't use Blue (Japan):
+/// its blank save takes the Japanese layout while the session calls it English, and once
+/// written and reparsed, the international offsets read the boxes and the Pokémon is gone.
 /// </summary>
 public sealed class BlankGameBoySaveRoundTripTests
 {

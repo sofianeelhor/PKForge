@@ -1,31 +1,13 @@
+using PKForge.App.Services;
+using PKForge.Chrome;
+using SkiaSharp;
 using PKForge.Domain;
 
 namespace PKForge.App.Views;
 
-/// <summary>
-/// The transfer destination sheet: every save by its display name and cartridge color.
-/// Returns the chosen save, or null on cancel.
-/// </summary>
+/// <summary>Asks which save is meant when several are of the same game.</summary>
 public static class SavePickerSheet
 {
-    public static async Task<DetectedSave?> PickAsync(
-        Grid host, IReadOnlyList<DetectedSave> saves, string title, string? message, string? excludeDocumentId = null)
-    {
-        // Live saves first; a backup copy says so in its name and shows its folder and date.
-        var candidates = SaveTargets.LiveFirst(saves.Where(s => s.DocumentId != excludeDocumentId)).ToArray();
-        if (candidates.Length == 0) return null;
-
-        // Each row is the player's own name for the save, in its cartridge color. Twins
-        // (same name) are told apart by trainer, then file and date, then a number.
-        var labels = SaveTargets.Labels(candidates);
-        var options = candidates.Select((s, i) => new PadOption(labels[i], Glyph: "●",
-            Accent: SaveColors.For(s.Identity?.ColorKey, s.Generation), Detail: SaveTargets.Detail(s))).ToArray();
-        var choice = await PadMenu.ShowAsync(host, title, message, options);
-        if (choice is null) return null;
-        var index = Array.FindIndex(options, o => o.Label == choice);
-        return index < 0 ? null : candidates[index];
-    }
-
     /// <summary>
     /// The chooser behind a shared cartridge: one row per save of that game, newest first.
     /// A single save is returned without asking unless <paramref name="allowSingle"/>.
@@ -45,11 +27,45 @@ public static class SavePickerSheet
             var ordinal = Enumerable.Range(0, i + 1).Count(j => labels[j] == labels[i]);
             labels[i] += $" (#{ordinal})";
         }
-        var options = saves.Select((s, i) => new PadOption(labels[i], Glyph: "●",
-            Accent: SaveColors.For(s.Identity?.ColorKey, s.Generation), Detail: RowDetail(s))).ToArray();
+        // Saves of several games show their game's picture. Those of one game would all show the
+        // same: they show their party's lead instead, where it was read.
+        var games = await GameIcons.OfAllAsync(saves);
+        var sprites = saves.Select(s => s.GameLabel).Distinct().Count() == 1 ? await IconsReadyAsync(saves) : null;
+        var options = saves.Select((s, i) => LeadIcon(sprites, s) is { } lead
+            ? new PadOption(labels[i], Detail: RowDetail(s), Mon: lead)
+            : new PadOption(labels[i], IconPath: "game", Detail: RowDetail(s), Game: games[i])).ToArray();
         var choice = await PadMenu.ShowAsync(host, title, message, options);
         var index = choice is null ? -1 : Array.FindIndex(options, o => o.Label == choice);
         return index < 0 ? null : saves[index];
+    }
+
+    // On Home nothing has drawn a box icon yet: the sheet loads once, the menu waits for it a moment.
+    private static async Task<ISpriteService?> IconsReadyAsync(IReadOnlyList<DetectedSave> saves)
+    {
+        var sprites = IPlatformApplication.Current?.Services.GetService<ISpriteService>();
+        if (sprites is null || saves.FirstOrDefault(s => s.Lead is not null)?.Lead is not { } first) return sprites;
+        var loaded = new TaskCompletionSource();
+        if (!sprites.TryGetShowdownIcon(first, () => loaded.TrySetResult(), out _, out _))
+            await Task.WhenAny(loaded.Task, Task.Delay(800));
+        return sprites;
+    }
+
+    private static readonly Dictionary<string, SKImage> LeadIcons = [];
+
+    /// <summary>The lead's box icon cut to its pixels, or null when the save has none or the icon sheet is not loaded yet.</summary>
+    private static SKImage? LeadIcon(ISpriteService? sprites, DetectedSave save)
+    {
+        if (sprites is null || save.Lead is not { } look) return null;
+        lock (LeadIcons)
+        {
+            if (LeadIcons.TryGetValue(look.CacheKey, out var cached)) return cached;
+            if (!sprites.TryGetShowdownIcon(look, () => { }, out var sheet, out var cell) || sheet is null) return null;
+            var bounds = StoragePaint.OpaqueBounds(sheet, cell);
+            using var whole = SKImage.FromBitmap(sheet);
+            var icon = Kit.SubsetOf(whole, bounds.IsEmpty ? cell : bounds);
+            LeadIcons[look.CacheKey] = icon;
+            return icon;
+        }
     }
 
     private static string RowLabel(DetectedSave save)
