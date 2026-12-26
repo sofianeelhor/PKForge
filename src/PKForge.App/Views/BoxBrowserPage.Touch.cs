@@ -581,12 +581,27 @@ public sealed partial class BoxBrowserPage : ISystemBackHandler
     }
 
     /// <summary>The box under a finger: across, it goes; while several are chosen, an area is marked.</summary>
-    private sealed class BoxGrip(BoxBrowserPage page) : ITouchGrip
+    /// <param name="held">The one the finger rested on first, to mark an area from; -1 when it only slid.</param>
+    private sealed class BoxGrip(BoxBrowserPage page, int held = -1) : ITouchGrip
     {
         private bool _marks;
         private int _from;
 
-        public bool Down(SKPoint at) { _marks = false; return false; }
+        public bool Down(SKPoint at)
+        {
+            _marks = false;
+            if (held >= 0) Mark(held);
+            return false;
+        }
+
+        private bool Mark(int slot)
+        {
+            page.CloseMenu();
+            page.PointAt(false, slot);
+            page._viewModel.BeginRectangle(slot);
+            page._canvas.InvalidateSurface();
+            return _marks = true;
+        }
 
         public bool Take(SKPoint from, SKPoint to)
         {
@@ -594,11 +609,7 @@ public sealed partial class BoxBrowserPage : ISystemBackHandler
             if (page._viewModel.SelectMode && !page._groupHeld)
             {
                 if (page._board?.TagAt(from) is not TouchSpot { Over: TouchOver.Slot } spot || spot.Box != page._shownBox) return false;
-                page.CloseMenu();
-                page.PointAt(false, spot.Index);
-                page._viewModel.BeginRectangle(spot.Index);
-                page._canvas.InvalidateSurface();
-                return _marks = true;
+                return Mark(spot.Index);
             }
             if (page.BoxTotal < 2 || MathF.Abs(to.X - from.X) <= MathF.Abs(to.Y - from.Y)) return false;
             page.CloseMenu();

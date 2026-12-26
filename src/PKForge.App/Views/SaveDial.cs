@@ -350,6 +350,7 @@ internal sealed partial class SaveDial(ISpriteService sprites, Action redraw)
     {
         var t = DialTone.Current;
         var top = -MathF.Ceiling(page.Spare / 11) * 11 + 4;
+        ScreenEdge.Grid(page.Unit, 4, 11, t.Page, t.Grid);
         a.Rect(0, -page.Spare - 1, page.Width + 1, 361 + page.Spare, t.Page);
         for (var x = 4f; x < page.Width; x += 11) a.Rect(x, -page.Spare - 1, x + 1, 361 + page.Spare, t.Grid);
         for (var y = top; y < 360 + page.Spare; y += 11) a.Rect(0, y, page.Width + 1, y + 1, t.Grid);

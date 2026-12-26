@@ -129,10 +129,10 @@ internal sealed class PortalOverlay
         _mons = [.. shots.Select(s => s.Mon)];
 
         // The grid's own geometry: its cells, and the icons' scale (one art pixel).
-        var pixels = source.CanvasSize;
-        var density = pixels.Width / (float)source.Width;
+        var pixels = source.PageSize();
+        var density = source.CanvasSize.Width / (float)source.Width;
         var layout = BoxGridRenderer.StorageMetrics(pixels);
-        var offset = OffsetIn(source, host);
+        var offset = OffsetIn(source, host) + new SKPoint(ScreenEdge.Of(source, source.CanvasSize.Width).Left / density, 0);
         var area = grid?.Area ?? layout.Area;
         _artScale = (grid?.IconScale ?? StoragePaint.IconScale * layout.Unit) / density;
         SKPoint IconTopLeft(int cell)

@@ -56,6 +56,27 @@ public sealed class SaveTargetsTests
         Assert.EndsWith("(#2)", labels[1]);
     }
 
+    [Theory]
+    [InlineData("Pokemon JetBlack.sav", "Pokemon BlazeBlack.sav", "JetBlack", "BlazeBlack")]
+    [InlineData("JetBlack.sav", "Pokémon - Vanta Black.sav", "JetBlack", "Vanta Black")]
+    [InlineData("Pokemon Black Version Blaze.sav", "Pokemon Black Version Vanta.sav", "Blaze", "Vanta")]
+    [InlineData("Pokemon Black.sav", "Pokemon Black Version Vanta.sav", "Black", "Black Version Vanta")]
+    [InlineData("Pokemon Boundless Black 2.sav", "Pokemon Boundless Black 2 gap.sav", "Boundless Black 2", "Boundless Black 2 gap")]
+    [InlineData("Pokemon.sav", "PokemonBlack.sav", "Pokemon", "PokemonBlack")]
+    public void HacksOfOneGameAreToldApartByTheirFiles(string first, string second, string says, string other)
+    {
+        var saves = new[] { Save("a", "Black", false, 11, file: first), Save("b", "Black", false, 11, file: second), Save("c", "White", false, 11, file: "white.sav") };
+        Assert.Equal([says, other, null], SaveTargets.FilesApart([.. saves.Select(s => (s.GameLabel, s))]));
+    }
+
+    [Fact]
+    public void FilesOfOneNameAreToldApartByTheirFolders()
+    {
+        var saves = new[] { Save("a", "Black", false, 11, folder: "nds/JetBlack"), Save("b", "Black", false, 11, folder: "nds/BlazeBlack"), Save("c", "Black", true, 11) };
+        Assert.Equal(["JetBlack", "BlazeBlack", null], SaveTargets.FilesApart([.. saves.Select(s => (s.GameLabel, s))]));
+        Assert.Equal([null, null], SaveTargets.FilesApart([("Black", saves[0]), ("Black", saves[0])]));
+    }
+
     [Fact]
     public void ShelfTilesPickTheLiveSaveEvenWhenTheCopyIsNewer()
     {

@@ -131,10 +131,11 @@ internal sealed partial class BankChip
             Ground(c, info, page, scene);
             Lab();
             File();
+            var whole = c.TotalMatrix;
             c.Save();
             page.Enter(c);
             var art = new ChipArt(c, page);
-            Live(c, info, page, art, scene, beat);
+            Live(c, info, page, art, scene, beat, whole);
             if (landed && !settled && there!.Slots.ElementAtOrDefault(there.Cursor) is { } born)
             {
                 // It drops into its slot, and hops once.

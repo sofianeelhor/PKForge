@@ -34,12 +34,16 @@ public sealed class ParkCanvas
         else
         {
             _cpu = new SKCanvasView { EnableTouchEvents = true, HorizontalOptions = LayoutOptions.Fill, VerticalOptions = LayoutOptions.Fill };
-            _cpu.PaintSurface += PaintGuard.Wrap(area, (_, e) => Paint?.Invoke(e.Surface.Canvas, e.Info.Width, e.Info.Height));
+            _cpu.PaintSurface += PaintGuard.WrapWhole(area, (_, e) => Paint?.Invoke(e.Surface.Canvas, e.Info.Width, e.Info.Height));
             _cpu.Touch += TouchGuard.Wrap(area, (sender, e) => Touch?.Invoke(sender, e));
         }
+        View.SizeChanged += (_, _) => View.Dispatcher.Dispatch(() => ScreenEdge.Reach(View));
     }
 
     public View View => (View?)_gpu ?? _cpu!;
+
+    /// <summary>How much of a picture's width stands beside a phone's camera: painted, but nothing to read or touch there.</summary>
+    public (int Left, int Right) Edges(int width) => ScreenEdge.Of(View, width);
 
     public SKSize CanvasSize => _gpu?.CanvasSize ?? _cpu!.CanvasSize;
 

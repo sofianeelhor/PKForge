@@ -440,15 +440,14 @@ public sealed partial class PokeparkPage
         _mapX = Math.Max(0, _mapX);
     }
 
-    private void PaintMap(SKCanvas canvas, int width, int height, long now)
+    private void PaintMap(SKCanvas canvas, int width, int height, int edge, long now)
     {
         var unit = MathF.Min(width / ThumbSheet, height / 360f);
-        _scene.Pass(width, height, now);
         FitMap(width, height, unit);
         canvas.Clear(_pen.T.Deep);
         canvas.Save();
-        canvas.ClipRect(new SKRect(MathF.Round(MapLeft * unit), 0, width, height));
-        _scene.DrawMap(canvas, width, height, _mapCamera, now);
+        canvas.ClipRect(new SKRect(MathF.Round(MapLeft * unit), 0, width + edge, height));
+        _scene.DrawMap(canvas, width + edge, height, _mapCamera, now);
         canvas.Restore();
     }
 
@@ -489,7 +488,7 @@ public sealed partial class PokeparkPage
         var t = _pen.T;
         SKPoint At(float x, float y) => new((x - _mapCamera.Left) * _mapCamera.Scale / _pen.Cloth.Unit, (y - _mapCamera.Top) * _mapCamera.Scale / _pen.Cloth.Unit);
         var c = _scene.Camera;
-        var (a, b) = (At(c.Left, c.Top), At(c.Left + _pen.W * _pen.Cloth.Unit / c.Scale, c.Top + _pen.H * _pen.Cloth.Unit / c.Scale));
+        var (a, b) = (At(c.Left + _edge / c.Scale, c.Top), At(c.Left + (_edge + _pen.W * _pen.Cloth.Unit) / c.Scale, c.Top + _pen.H * _pen.Cloth.Unit / c.Scale));
         _pen.Corners(new SKRect(a.X, a.Y, b.X, b.Y), 14, ParkTone.Air);
         _pen.Rect(0, 0, MapLeft, _pen.H, t.Deep);
         for (var x = 0f; x < MapLeft; x += 16) _pen.Rect(x, 0, 1, _pen.H, t.Line, 0.16f);

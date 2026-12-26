@@ -58,6 +58,7 @@ internal sealed partial class GiftCloth
         (W, H) = (width / Unit, height / Unit);
         (Extra, Down) = (W - design + given, MathF.Round((H - 360) / 2));
         _screen = screen;
+        if (!over) ScreenEdge.Outline(2 * Unit);
         _full = SKMatrix.Concat(screen.TotalMatrix, SKMatrix.CreateScale(Unit, Unit));
         if (Pixel)
         {

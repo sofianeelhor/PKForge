@@ -147,6 +147,7 @@ public sealed partial class BackupHistoryPage
         (_gamesRoom, _gamesMost) = (p.Width - start, MathF.Max(0, (_shelf.Count - 1) * pitch - 6 - (p.Width - start)));
         _gamesGrip ??= new SideGrip(Dispatcher, () => _gamesMost, () => _gamesRoom, Repaint);
         if (_gamesOf != _at) (_gamesOf, _) = (_at, Reset());
+        if (_gamesMost > 0) a.Cut(0, Head - 1);
         var c = a.A.Canvas;
         c.Save();
         c.ClipRect(new SKRect(start - 2, 0, p.Width + 1, Head - 1));

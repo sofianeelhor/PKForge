@@ -273,6 +273,7 @@ public sealed partial class HomePage
         // Few games stand in the middle.
         var start = side + MathF.Max(0, (_shelfRoom - row) / 2) - offset;
         _tiles.Begin(a);
+        a.Cut(top - 2, bottom + 2);
         var within = new SKRect(-1, top - 2, p.Width + 1, bottom + 3);
         for (var i = 0; i < games.Count; i++)
         {

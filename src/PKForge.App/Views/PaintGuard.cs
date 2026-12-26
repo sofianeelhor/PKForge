@@ -12,6 +12,10 @@ public static class PaintGuard
     private static readonly HashSet<string> Reported = [];
 
     public static EventHandler<SKPaintSurfaceEventArgs> Wrap(string area, EventHandler<SKPaintSurfaceEventArgs> paint) =>
+        WrapWhole(area, (sender, args) => ScreenEdge.Paint(sender, args, paint));
+
+    /// <summary>For a page that paints beside the camera itself (the park).</summary>
+    public static EventHandler<SKPaintSurfaceEventArgs> WrapWhole(string area, EventHandler<SKPaintSurfaceEventArgs> paint) =>
         (sender, args) =>
         {
             var probe = PaintClock.Start();

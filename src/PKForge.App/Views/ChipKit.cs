@@ -325,6 +325,7 @@ internal sealed class ChipArt(SKCanvas canvas, ChipPage page)
     public void Ground()
     {
         var (top, bottom) = (-MathF.Ceiling(Page.Spare / 10) * 10, 360 + Page.Spare);
+        ScreenEdge.Grid(Page.Unit, 0, 10, T.Page, T.Grid);
         Rect(0, top, Page.Width + 1, bottom + 1, T.Page);
         for (var x = 0f; x < Page.Width; x += 10) Rect(x, top, x + 1, bottom + 1, T.Grid);
         for (var y = top; y < bottom; y += 10) Rect(0, y, Page.Width + 1, y + 1, T.Grid);
@@ -425,6 +426,9 @@ internal sealed class ChipLayer
     /// <summary>Forces the next draw to paint again (a sprite arrived).</summary>
     public void Drop() => _key = null;
 
+    // The page's grid, when this layer painted it: a phone's edge goes on with it.
+    private (float Unit, float From, float Step, SKColor Page, SKColor Line)? _grid;
+
     /// <param name="area">The part of the canvas this layer covers, in screen pixels.</param>
     /// <param name="ink">How the finished picture is laid down: faded, while it comes in.</param>
     public void Draw(SKCanvas canvas, SKImageInfo info, ChipPage page, SKRectI area, object key, Action<ChipArt> paint, SKPaint? ink = null)
@@ -438,11 +442,16 @@ internal sealed class ChipLayer
             surface.Canvas.Translate(-area.Left, -area.Top);
             page.Enter(surface.Canvas);
             var art = new ChipArt(surface.Canvas, page);
+            var under = ScreenEdge.Ground;
+            ScreenEdge.Ground = null;
             paint(art);
+            _grid = ScreenEdge.Ground;
+            ScreenEdge.Ground = under;
             _image?.Dispose();
             _image = surface.Snapshot();
             (_key, _made, Hits) = (key, made, art.Hits);
         }
+        if (_grid is not null) ScreenEdge.Ground = _grid;
         canvas.DrawImage(_image, area.Left, area.Top, ink);
     }
 
@@ -456,6 +465,8 @@ internal sealed class ChipLayer
     /// <summary>What was painted last, as it was.</summary>
     public void Again(SKCanvas canvas)
     {
-        if (_image is not null) canvas.DrawImage(_image, _made.Area.Left, _made.Area.Top);
+        if (_image is null) return;
+        if (_grid is not null) ScreenEdge.Ground = _grid;
+        canvas.DrawImage(_image, _made.Area.Left, _made.Area.Top);
     }
 }

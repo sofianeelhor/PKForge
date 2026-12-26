@@ -63,14 +63,21 @@ internal sealed partial class TouchArt
 
     // ── The page ───────────────────────────────────────────────────────────
 
+    /// <summary>Between these heights a row runs off the right side: beside a phone's camera it isn't carried on.</summary>
+    public void Cut(float top, float foot) => ScreenEdge.Cut(top * page.Unit, foot * page.Unit);
+
     /// <summary>The page's own ground, to every edge of the screen.</summary>
-    public void Ground() => Layer("ground", 0, b =>
+    public void Ground()
     {
-        var (w, h) = (b.P.Width, b.P.Height);
-        b.A.Rect(0, 0, w + 1, h + 1, T.Page);
-        for (var x = 4f; x < w; x += 11) b.A.Rect(x, 0, x + 1, h + 1, T.Grid);
-        for (var y = 4f; y < h; y += 11) b.A.Rect(0, y, w + 1, y + 1, T.Grid);
-    });
+        ScreenEdge.Grid(page.Unit, 4, 11, T.Page, T.Grid);
+        Layer("ground", 0, b =>
+        {
+            var (w, h) = (b.P.Width, b.P.Height);
+            b.A.Rect(0, 0, w + 1, h + 1, T.Page);
+            for (var x = 4f; x < w; x += 11) b.A.Rect(x, 0, x + 1, h + 1, T.Grid);
+            for (var y = 4f; y < h; y += 11) b.A.Rect(0, y, w + 1, y + 1, T.Grid);
+        });
+    }
 
     /// <summary>The way back, in the corner.</summary>
     public void Back(Action act)

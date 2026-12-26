@@ -17,6 +17,14 @@ public sealed class VersionRouteTests
     public void AHackIsNotTheOldGameItsNameHolds(string source, int generation, string game) =>
         Assert.Equal(game, VersionSprites.Own(source, generation)!.Key);
 
+    [Theory]
+    [InlineData(925, 0, "10257")] // the family of three
+    [InlineData(925, 1, "925")] // the family of four
+    [InlineData(585, 0, "585")] // a first form with only a named file elsewhere keeps the species' own
+    [InlineData(6, 0, "6")]
+    public void AFirstFormWithItsOwnPictureIsNotShownAsAnother(int species, int form, string stem) =>
+        Assert.Equal(stem, VersionSprites.Stem(new SpriteLook(species, form, false, new SpriteTraits())));
+
     private static string Keys(string from, string to) =>
         string.Join(" ", VersionSprites.Route(VersionSprites.ByKey(from)!, VersionSprites.ByKey(to)!).Select(g => g.Key));
 

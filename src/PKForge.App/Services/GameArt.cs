@@ -51,6 +51,8 @@ public static class GameArt
     {
         const string prefix = "Pokémon ";
         var name = gameLabel.StartsWith(prefix, StringComparison.Ordinal) ? gameLabel[prefix.Length..] : gameLabel;
+        // The Japanese Green and the Blue sold elsewhere are one game to the save, and share their art.
+        if (name is "Green (JP)" or "Green" or "Blue (INT)") name = "Blue [INT]/Green [JP]";
         // A pair the save cannot split ("FireRed / LeafGreen") uses its own art when bundled,
         // else the first game's, so an unchosen edition never loses its cartridge.
         return await GetBySlugAsync(folder, HeroFocus.SlugOf(name))

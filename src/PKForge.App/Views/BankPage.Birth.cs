@@ -48,7 +48,7 @@ public sealed partial class BankPage
         StopPicking();
         (_cardTab, _menu) = (0, null);
         RepaintGrid();
-        var page = _chip.Page ?? new ChipPage(new SKImageInfo((int)_canvas.CanvasSize.Width, (int)_canvas.CanvasSize.Height));
+        var page = _chip.Page ?? new ChipPage(new SKImageInfo((int)_canvas.PageSize().Width, (int)_canvas.PageSize().Height));
         var birth = new BankBirth(it, Scene(page) with { Shown = null, Empty = null, HasCry = false, Tab = 0, Menu = null }) { From = sheet.Leave };
         Task<GenerationRefusal?>? making = null;
         SecondScreenClaim? claim = null;

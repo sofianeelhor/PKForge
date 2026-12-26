@@ -70,9 +70,35 @@ public sealed partial class PokeparkPage
         canvas.DrawPicture(_sheet);
     }
 
+    // The two plates that lean on the screen's sides go on beside a phone's camera: how solid, and how high.
+    private float? _backStands;
+    private (float Solid, float Top)? _cornerStands;
+
+    private void CarryOnPlates(SKCanvas canvas, int left, int width, int right)
+    {
+        if (left + right == 0) return;
+        var unit = _pen.Cloth.Unit;
+        using var ink = new SKPaint { IsAntialias = false };
+        if (left > 0 && _backStands is { } back)
+        {
+            ink.Color = _pen.T.Body.WithAlpha((byte)(255 * back));
+            canvas.DrawRect(new SKRect(-left, 0, 0, MathF.Round(38 * unit)), ink);
+            ink.Color = _pen.T.Line;
+            canvas.DrawRect(new SKRect(-left, MathF.Round(38 * unit), 0, MathF.Round(39 * unit)), ink);
+        }
+        if (right > 0 && _cornerStands is { } corner)
+        {
+            ink.Color = _pen.T.Body.WithAlpha((byte)(255 * corner.Solid));
+            canvas.DrawRect(new SKRect(width, MathF.Round(corner.Top * unit), width + right, _pen.H * unit), ink);
+            ink.Color = _pen.T.Line;
+            canvas.DrawRect(new SKRect(width, MathF.Round(corner.Top * unit), width + right, MathF.Round((corner.Top + 1) * unit)), ink);
+        }
+    }
+
     private void LayThumbs(SKCanvas canvas, int width, int height, long now)
     {
         _rolls.Clear();
+        (_backStands, _cornerStands) = (null, null);
         _pen.Begin(canvas, width, height, now, ThumbSheet);
         _pen.Margin = 46;
         try { if (_asleep) DrawAsleep(); else if (!_menuOpen) DrawThumbs(); }
@@ -149,6 +175,7 @@ public sealed partial class PokeparkPage
     {
         if (_lesson is not null || _window is EvolveWindow) return;
         var t = _pen.T;
+        _backStands = a;
         _pen.Poly(t.Body, a, new(0, 0), new(50, 0), new(44, 38), new(0, 38));
         _pen.Rect(0, 38, 44, 1, t.Line);
         _pen.Poly(t.Text, 1, new(12, 19), new(22, 9), new(22, 15), new(33, 15), new(33, 23), new(22, 23), new(22, 29));
@@ -167,6 +194,7 @@ public sealed partial class PokeparkPage
         const float wide = 57, high = 52;
         var t = _pen.T;
         var (x, y) = (_pen.W - wide * all.Length - 9, _pen.H - high);
+        _cornerStands = (a, y);
         _pen.Poly(t.Body, a, new(x - 5 + high * ParkPen.Lean, y), new(_pen.W, y), new(_pen.W, _pen.H), new(x - 5, _pen.H));
         _pen.Rect(x - 5 + high * ParkPen.Lean, y, _pen.W, 1, t.Line);
         for (var i = 0; i < all.Length; i++)
@@ -459,7 +487,7 @@ public sealed partial class PokeparkPage
                 {
                     var (middle, spread) = Pinch();
                     viewport.Drag(middle.X - _pinchMiddle.X, middle.Y - _pinchMiddle.Y);
-                    if (_pinchSpread > 0) viewport.Pinch(spread / _pinchSpread, middle.X, middle.Y);
+                    if (_pinchSpread > 0) viewport.Pinch(spread / _pinchSpread, middle.X + _edge, middle.Y);
                     _pinchMiddle = middle;
                 }
                 else if (e.Id == _finger) ThumbMoved(last, e.Location, now);

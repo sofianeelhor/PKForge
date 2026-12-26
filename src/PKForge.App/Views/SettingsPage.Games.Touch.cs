@@ -58,6 +58,7 @@ internal sealed partial class SettingsPage
         var off = _shelf.Off = Math.Clamp(_shelf.Off, 0, _shelf.Most);
         var bar = _shelf.Most > 0;
         if (bar) a.Grip([.. s.Para(X, s.Out, y0, y1)], _shelf);
+        if (bar) a.Cut(s.V(y0 - 2), s.V(y1 + 2));
         _shelf.Moved = Board.Redraw;
         a.Layer("linked", (_version, off), b =>
         {

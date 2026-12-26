@@ -113,7 +113,7 @@ public sealed partial class PokeparkPage
     /// <summary>The nearest one under a point of the screen, in pixels.</summary>
     private string? ActorAt(SKPoint at, float reach = 24)
     {
-        var p = _scene.Camera.ToMap(at.X, at.Y);
+        var p = _scene.Camera.ToMap(at.X + _edge, at.Y);
         return _scene.Life.Actors.Where(Outside)
             .Select(a => (a.Resident.Id, Far: MathF.Pow(a.X - p.X, 2) + MathF.Pow(a.Y - a.Altitude - 11 - p.Y, 2)))
             .Where(a => a.Far < reach * reach).OrderBy(a => a.Far).Select(a => a.Id).FirstOrDefault();
@@ -124,7 +124,7 @@ public sealed partial class PokeparkPage
     private SKPoint U(float x, float y)
     {
         var c = _scene.Camera;
-        return new((x - c.Left) * c.Scale / _pen.Cloth.Unit, (y - c.Top) * c.Scale / _pen.Cloth.Unit);
+        return new(((x - c.Left) * c.Scale - _edge) / _pen.Cloth.Unit, (y - c.Top) * c.Scale / _pen.Cloth.Unit);
     }
 
     /// <summary>What a Pokémon covers of the interface.</summary>
@@ -555,6 +555,9 @@ public sealed partial class PokeparkPage
         || _notes.Count > 0 && Clock - _notes[0].At < 2200 || _mode is ParkMode.Throw or ParkMode.Race or ParkMode.Hide or ParkMode.Brush or ParkMode.Spar
         || _mode == ParkMode.Photo && Clock - _shotAt < 2800 || _window?.Moving == true || _runs != 0;
 
+    // The strip beside a phone's camera, at the left: the park is there too, nothing of the interface.
+    private int _edge;
+
     private void PaintPark(SKCanvas canvas, int width, int height)
     {
         var asked = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -582,13 +585,24 @@ public sealed partial class PokeparkPage
                 ParkMode.Carry when _thumbs => _carryTo is { } fed ? new HashSet<string> { fed } : NoOne,
                 _ => _aim is null ? NoOne : new HashSet<string> { _aim },
             };
-            if (_thumbs && _mode == ParkMode.Map && !bare) PaintMap(canvas, width, height, now);
+            var (left, right) = _canvas.Edges(width);
+            var room = width - left - right;
+            _edge = left;
+            var map = _thumbs && _mode == ParkMode.Map && !bare;
+            if (map) _scene.Pass(width, height, now);
             else _scene.Draw(canvas, width, height, now);
-            if (!_menuOpen) _window?.Backdrop(canvas, width, height);
-            if (_thumbs) { PaintThumbs(canvas, width, height, now); return; }
-            _pen.Begin(canvas, width, height, now);
-            try { if (_asleep) DrawAsleep(); else if (!_menuOpen) DrawHud(); }
-            finally { _pen.End(); }
+            canvas.Save();
+            canvas.Translate(left, 0);
+            try
+            {
+                if (map) PaintMap(canvas, room, height, right, now);
+                if (!_menuOpen) _window?.Backdrop(canvas, room, height);
+                if (_thumbs) { PaintThumbs(canvas, room, height, now); CarryOnPlates(canvas, left, room, right); return; }
+                _pen.Begin(canvas, room, height, now);
+                try { if (_asleep) DrawAsleep(); else if (!_menuOpen) DrawHud(); }
+                finally { _pen.End(); }
+            }
+            finally { canvas.Restore(); }
         }
     }
 

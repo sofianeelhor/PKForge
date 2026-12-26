@@ -121,9 +121,13 @@ public static class VersionSprites
         return route;
     }
 
-    /// <summary>The PokeAPI file stem of a look: the species, or the form's own Pokémon id.</summary>
+    /// <summary>
+    /// The PokeAPI file stem of a look: the species, or the form's own Pokémon id. A first form can
+    /// have an id of its own too: Maushold's plain 925 is the family of four, its first form the three.
+    /// </summary>
     public static string Stem(SpriteLook look) =>
-        look.Form != 0 && SpriteCatalog.Entries.TryGetValue(SpriteCatalog.TableKey(look), out var entry) && entry.HomeStem is { } stem
+        SpriteCatalog.Entries.TryGetValue(SpriteCatalog.TableKey(look), out var entry) && entry.HomeStem is { } stem
+        && (look.Form != 0 || stem.All(char.IsAsciiDigit))
             ? stem
             : look.Species.ToString(System.Globalization.CultureInfo.InvariantCulture);
 

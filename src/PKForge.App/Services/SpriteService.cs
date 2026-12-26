@@ -116,14 +116,19 @@ public sealed class SpriteService : ISpriteService
             return _cache.GetValueOrDefault(look.CacheKey);
     }
 
+    /// <summary>The first two generations never wrote the ball down: it is told as a Poké Ball, and drawn as one.</summary>
+    private static int BallShown(int ball) => ball == 0 ? 4 : ball;
+
     public SKBitmap? GetBall(int ball)
     {
+        ball = BallShown(ball);
         lock (_gate)
             return _cache.GetValueOrDefault($"ball-{ball}");
     }
 
     public void WarmBall(int ball, Action onLoaded)
     {
+        ball = BallShown(ball);
         var key = $"ball-{ball}";
         var ready = false;
         lock (_gate)

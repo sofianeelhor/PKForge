@@ -10,8 +10,8 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <ApplicationId>org.pkforge.app</ApplicationId>
     <ApplicationTitle>PKForge</ApplicationTitle>
-    <ApplicationVersion>330</ApplicationVersion>
-    <ApplicationDisplayVersion>3.3.0</ApplicationDisplayVersion>
+    <ApplicationVersion>331</ApplicationVersion>
+    <ApplicationDisplayVersion>3.3.1</ApplicationDisplayVersion>
     <RuntimeIdentifiers>android-arm64</RuntimeIdentifiers>
     <!-- The music is read straight from the APK, which needs it stored, not compressed. -->
     <AndroidStoreUncompressedFileExtensions>.ogg;$(AndroidStoreUncompressedFileExtensions)</AndroidStoreUncompressedFileExtensions>

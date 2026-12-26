@@ -391,8 +391,10 @@ public static class DsChrome
     public static SKCanvasView GridBackground(bool scene = false)
     {
         var view = new SKCanvasView { InputTransparent = true };
-        view.PaintSurface += PaintGuard.Wrap("DsKit view", (_, a) =>
+        view.PaintSurface += PaintGuard.WrapWhole("DsKit view", (_, a) =>
         {
+            // Only a ground: it goes on beside a phone's camera by itself.
+            ScreenEdge.Reach(view);
             var c = a.Surface.Canvas;
             var page = new SKRect(0, 0, a.Info.Width, a.Info.Height);
             if (scene && ThemeArt(ColorTheme.Current.BackdropIn(BackdropMonth())) is { } art) PksmPaint.Backdrop(c, page, art, ColorTheme.Current.Sky);

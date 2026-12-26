@@ -421,6 +421,9 @@ internal sealed partial class TouchArt(TouchBoard board, ChipArt art, TouchPage 
     public TouchPage P => page;
     private static DialTone T => DialTone.Current;
 
+    /// <summary>How several are chosen at once, on every page that has boxes.</summary>
+    public const string SlideHint = "Slide a finger to choose several";
+
     internal void Add(TouchHit hit) => hits.Add(hit);
 
     /// <summary>
@@ -455,6 +458,9 @@ internal sealed partial class TouchArt(TouchBoard board, ChipArt art, TouchPage 
         foreach (var hit in hits) hit.Shape.Dispose();
         hits.Clear();
         grips?.Clear();
-        if (dark > 0) art.Rect(0, 0, page.Width + 1, page.Height + 1, new SKColor(4, 8, 22, (byte)(255 * dark)));
+        if (dark <= 0) return;
+        var night = new SKColor(4, 8, 22, (byte)(255 * dark));
+        ScreenEdge.Veil(night);
+        art.Rect(0, 0, page.Width + 1, page.Height + 1, night);
     }
 }

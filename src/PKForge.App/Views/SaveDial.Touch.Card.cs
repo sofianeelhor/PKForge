@@ -774,7 +774,7 @@ internal sealed partial class SaveDial
         var p = a.P;
         a.Panel(58);
         a.NamePlate(title ?? (marks.Count == 0 ? "None chosen" : $"{marks.Count} chosen"), p.Card + 14, p.Before(20, 20) - p.Card);
-        if (title is null) a.A.Text(marks.Count == 0 ? "Slide over the box to choose" : "Slide over the box to add more", p.Card + 14 + p.E(76), 76, TouchArt.Soft);
+        if (title is null) a.A.Text(TouchArt.SlideHint, p.Card + 14 + p.E(76), 76, DialTone.Current.Rim, shade: DialTone.Current.Shade);
         var foot = p.Height - 20;
         var many = MathF.Min(1.5f, (foot - 74) / 266);
         for (var i = 0; i < Math.Min(6, marks.Who.Count); i++)

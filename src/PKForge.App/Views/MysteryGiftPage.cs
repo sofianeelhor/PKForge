@@ -537,7 +537,11 @@ internal sealed partial class MysteryGiftPage : ISystemBackHandler
     {
         var g = _cloth;
         args.Surface.Canvas.Clear(SKColors.Black);
-        if (_touch) g.Begin(args.Surface.Canvas, args.Info.Width, args.Info.Height, 800, given: 160);
+        if (_touch)
+        {
+            g.Begin(args.Surface.Canvas, args.Info.Width, args.Info.Height, 800, given: 160);
+            ScreenEdge.Lean(-GiftCloth.Slope, 44 * g.Unit);
+        }
         else g.Begin(args.Surface.Canvas, args.Info.Width, args.Info.Height);
         _touches.Clear();
         if (_motion is { } motion)

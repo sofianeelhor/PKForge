@@ -257,7 +257,7 @@ public sealed class MainActivity : MauiAppCompatActivity
             window.Attributes = attributes;
         }
         if (window.DecorView is not { } decor) return;
-        // The strip left by the padding reads as the screen's own black edge, not a white band.
+        // Seen beside the camera under what doesn't reach that far (ScreenEdge); black until the theme is known.
         decor.SetBackgroundColor(Android.Graphics.Color.Black);
         AndroidX.Core.View.ViewCompat.SetOnApplyWindowInsetsListener(decor, new SafeAreaListener());
     }
@@ -280,6 +280,8 @@ public sealed class MainActivity : MauiAppCompatActivity
                 {
                     Services.AppLog.Info("insets", $"Safe area {safe.Left},{safe.Top},{safe.Right},{bottom}");
                     view.SetPadding(safe.Left, safe.Top, safe.Right, bottom);
+                    if (safe.Left + safe.Right > 0) view.SetBackgroundColor(new Android.Graphics.Color((int)(uint)Views.DialTone.Current.Page));
+                    Views.ScreenEdge.Set(safe.Left, safe.Right);
                 }
             }
             // The pages below are inside the padding already: they get no inset of their own.

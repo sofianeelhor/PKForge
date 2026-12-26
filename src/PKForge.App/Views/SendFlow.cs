@@ -42,19 +42,34 @@ internal static class SendFlow
             places.Add(Place(transfer, save, NameOf(save), here));
         }
         if (open && current is not null && !places.Exists(place => place.Open)) places.Insert(0, new(null, OpenName(), "", true));
+        // Hacks of one game read as that game: their files say which is which, before the player's name.
+        var known = Enumerable.Range(0, places.Count).Where(i => places[i].Save is not null).ToArray();
+        var files = SaveTargets.FilesApart([.. known.Select(i => (places[i].Name, places[i].Save!))]);
+        for (var k = 0; k < known.Length; k++)
+            if (files[k] is { } file)
+            {
+                var place = places[known[k]];
+                var who = string.IsNullOrEmpty(place.Save!.TrainerName) ? file : $"{file}, {WhoOf(place.Save)}";
+                places[known[k]] = place with { Who = place.Backup ? $"Backup, {who}" : who };
+            }
         // Twins, one player at one moment: their files tell them apart.
         return [.. places.Select(place => place.Save is { } save && places.Count(other => (other.Name, other.Who) == (place.Name, place.Who)) > 1
             ? place with { Who = save.IsCopy ? $"Backup, {save.FileName}" : save.FileName } : place)];
     }
 
-    /// <param name="here">It is the save open in PKForge.</param>
-    public static SendPlace Place(TransferService transfer, DetectedSave save, string name, bool here)
+    /// <summary>Its player and time; which of a Battle Revolution file's trainers receives.</summary>
+    private static string WhoOf(DetectedSave save)
     {
         var who = string.IsNullOrEmpty(save.TrainerName) ? save.FileName
             : string.IsNullOrEmpty(save.PlayTime) ? save.TrainerName : $"{save.TrainerName}, {save.PlayTime}";
-        // Several trainers share a Battle Revolution file: which one receives is said.
-        if (save.Guess?.Family == SaveLayoutFamily.BattleRevolution && save.TrainerId is null)
-            who = SaveIdentityRules.TrainerNumberOf(save.EngineHint) is { } number ? $"To trainer {number} of {who}" : $"To the first of {who}";
+        if (save.Guess?.Family != SaveLayoutFamily.BattleRevolution || save.TrainerId is not null) return who;
+        return SaveIdentityRules.TrainerNumberOf(save.EngineHint) is { } number ? $"To trainer {number} of {who}" : $"To the first of {who}";
+    }
+
+    /// <param name="here">It is the save open in PKForge.</param>
+    public static SendPlace Place(TransferService transfer, DetectedSave save, string name, bool here)
+    {
+        var who = WhoOf(save);
         return new(save, name, save.IsCopy ? $"Backup, {who}" : who, here, SaveTargets.Detail(save),
             here ? null : SaveCautions.Of(save, SaveDescriptions.EmulatorName(save.Emulator), DateTimeOffset.UtcNow, transfer.WrittenAt(save.DocumentId)));
     }

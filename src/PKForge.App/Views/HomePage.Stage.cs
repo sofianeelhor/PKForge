@@ -102,6 +102,15 @@ public sealed partial class HomePage
 
     // ── The ground ──
 
+    /// <summary>How the pad's ground goes on beside a phone's camera; said at each picture, the ground itself is kept.</summary>
+    internal static void StageEdge()
+    {
+        if (TouchMode.On) return;
+        // The grid's lines: three pixels thick, thirty-two apart, the first in the middle of the page's side.
+        ScreenEdge.Outline(3);
+        ScreenEdge.Grid(3, -1 / 3f, 32 / 3f, Pksm.Housing, Pksm.HousingLine.WithAlpha(0xD0));
+    }
+
     internal void StageGround(SKCanvas c, SKImageInfo info)
     {
         if (TouchMode.On)

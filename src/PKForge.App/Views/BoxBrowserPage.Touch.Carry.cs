@@ -18,7 +18,7 @@ public sealed partial class BoxBrowserPage
         /// <summary>Where the one under the finger came from (box -1: the party), and the box that was on show.</summary>
         public (int Box, int Slot) Home => (box, slot);
         public int Shown => shown;
-        /// <summary>The one under the finger joined the chosen ones as it was taken.</summary>
+        /// <summary>The one of the party under the finger joined the chosen ones as it was taken.</summary>
         public bool Joined { get; init; }
 
         public TouchSpot? Over { get; private set; }
@@ -56,7 +56,10 @@ public sealed partial class BoxBrowserPage
     // The file of the one in hand: the card shows it wherever nobody else is under the finger.
     private MonSummary? _heldFile;
 
-    private Func<SKPoint, ITouchGrip?>? HoldOf(bool team, int slot, bool occupied) => occupied ? _ => PickUp(team, slot) : null;
+    private Func<SKPoint, ITouchGrip?>? HoldOf(bool team, int slot, bool occupied) => occupied ? _ => Marks(team, slot) ? new BoxGrip(this, slot) : PickUp(team, slot) : null;
+
+    /// <summary>While several are chosen, a finger that rests on one of the box that isn't goes on choosing: only a chosen one is taken, with all the others.</summary>
+    private bool Marks(bool team, int slot) => !team && _viewModel.SelectMode && !_groupHeld && _hand is null && !_viewModel.IsMarked(_shownBox, slot);
 
     private Hand? PickUp(bool team, int slot)
     {

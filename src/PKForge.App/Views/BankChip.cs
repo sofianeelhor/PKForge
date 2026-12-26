@@ -186,10 +186,11 @@ internal sealed partial class BankChip(ISpriteService sprites, Action redraw)
             a => _fileWaits = Waits(() => File(a, scene)));
 
         if (slide is { } by) Slide(c, info, page, scene, by);
+        var whole = c.TotalMatrix;
         c.Save();
         page.Enter(c);
         var art = new ChipArt(c, page);
-        Live(c, info, page, art, scene, beat, slide is not null);
+        Live(c, info, page, art, scene, beat, whole, slide is not null);
         if (Pressed?.Invoke() is { } pressed) Press(art, pressed);
         c.Restore();
     }
@@ -231,6 +232,8 @@ internal sealed partial class BankChip(ISpriteService sprites, Action redraw)
     {
         c.Save();
         c.Save();
+        // From the page's units to its pixels, wherever the page begins on the canvas.
+        c.ResetMatrix();
         page.Enter(c);
         var toScreen = c.TotalMatrix;
         c.Restore();
@@ -506,7 +509,7 @@ internal sealed partial class BankChip(ISpriteService sprites, Action redraw)
     private static readonly int[] Breath = [0, 0, 1, 2, 2, 2, 1, 0];
     private static readonly int[] Hop = [0, 3, 4, 3, 0, 0, 0, 0];
 
-    private void Live(SKCanvas c, SKImageInfo info, ChipPage page, ChipArt a, BankScene s, int beat, bool sliding = false)
+    private void Live(SKCanvas c, SKImageInfo info, ChipPage page, ChipArt a, BankScene s, int beat, SKMatrix whole, bool sliding = false)
     {
         var t = a.T;
         var inBox = s.Zone == BankZone.Box;
@@ -516,7 +519,7 @@ internal sealed partial class BankChip(ISpriteService sprites, Action redraw)
         if (ring.Count > 0)
         {
             c.Save();
-            c.ResetMatrix();
+            c.SetMatrix(whole);
             var area = new SKRectI((int)(page.L(ChipPage.Bottom) * page.Unit) - 40, (int)((ChipPage.Top - 6 + page.Spare) * page.Unit),
                 (int)(page.R(ChipPage.Top) * page.Unit) + 40, (int)((ChipPage.Bottom + 6 + page.Spare) * page.Unit));
             _rings.Draw(c, info, page, area, string.Join(',', ring), r => Rings(r, ring));
@@ -746,7 +749,7 @@ internal sealed partial class BankChip(ISpriteService sprites, Action redraw)
 
     // ── The Pokémon, before its types' colours ─────────────────────────────
 
-    private const int Feet = 224;
+    private const int Feet = 206;
 
     private void Stage(ChipArt a, BankScene s, float? cry)
     {
@@ -799,7 +802,7 @@ internal sealed partial class BankChip(ISpriteService sprites, Action redraw)
     /// <summary>Six screen pixels to one of a sprite's own, less for a large one; a modern game's model is fitted.</summary>
     internal static float Step(SKRectI sprite, ChipPage page)
     {
-        var fit = MathF.Min((page.Width - page.Window(170) - 6) * 3 / sprite.Width, 200 * 3f / sprite.Height);
+        var fit = MathF.Min((page.Width - page.Window(170) - 6) * 3 / sprite.Width, 186 * 3f / sprite.Height);
         return sprite.Width > 180 || sprite.Height > 180 ? MathF.Min(fit, 6) * 0.92f : Math.Clamp(MathF.Floor(fit), 2, 6);
     }
 
@@ -1050,7 +1053,20 @@ internal sealed partial class BankChip(ISpriteService sprites, Action redraw)
         var y = FileTop + 13;
         a.Text($"Total {s.Stats.Take(6).Sum()}", page.File(y) + 16, y);
         var known = s.EVs.Count >= 6 && s.IVs.Count >= 6;
-        if (known) a.Text(s.ClassicTraining ? "DV / Exp" : $"EV {s.EVs.Take(6).Sum()} / 510", page.Width - 10, y, t.Soft, align: SKTextAlign.Right);
+        var told = page.File(y) + 16 + ChipArt.Measure($"Total {s.Stats.Take(6).Sum()}") + 10;
+        if (known && !s.ClassicTraining)
+        {
+            a.Stars(told, y - 5, IvRank.Stars(s.IVs));
+            told += 54;
+        }
+        if (s.HiddenPowerType is { } hidden)
+        {
+            a.Text("Hidden", told, y, t.Soft);
+            told = a.TypeTag(hidden, told + ChipArt.Measure("Hidden") + 5, y - 8) + 10;
+        }
+        var sums = $"EV {s.EVs.Take(6).Sum()} / 510";
+        if (known && told + ChipArt.Measure($"IV {s.IvTotal}   {sums}") <= page.Width - 10) sums = $"IV {s.IvTotal}   {sums}";
+        if (known) a.Text(s.ClassicTraining ? "DV / Exp" : sums, page.Width - 10, y, t.Soft, align: SKTextAlign.Right);
         const float foot = FileTop + 76, most = 36;
         var x = page.File(foot) + 20;
         var best = MathF.Max(1, s.Stats.Take(6).Max());

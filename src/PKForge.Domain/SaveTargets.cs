@@ -51,6 +51,55 @@ public static class SaveTargets
         return save.LastModified is { } modified ? $"{place} · {modified:yyyy-MM-dd}" : place;
     }
 
+    // Longer than this, a file is told by the words after those it shares with the others.
+    private const int LongFile = 18;
+
+    /// <summary>
+    /// What tells each save from the others of its name: hacks of one game all read as that game, and often
+    /// have the same player. The file without "Pokemon" in front, else its folder; null when its name is
+    /// enough, or when neither says more. Copies are only told from copies.
+    /// </summary>
+    public static IReadOnlyList<string?> FilesApart(IReadOnlyList<(string Name, DetectedSave Save)> saves)
+    {
+        ArgumentNullException.ThrowIfNull(saves);
+        var told = new string?[saves.Count];
+        foreach (var group in Enumerable.Range(0, saves.Count).GroupBy(i => (saves[i].Name, saves[i].Save.IsCopy)))
+        {
+            int[] twins = [.. group];
+            if (twins.Length < 2) continue;
+            string[] files = [.. twins.Select(i => Path.GetFileNameWithoutExtension(saves[i].Save.FileName))];
+            string[] folders = [.. twins.Select(i => (saves[i].Save.FolderHint ?? "").Split('/', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).LastOrDefault() ?? "")];
+            var shorter = Shorter(files);
+            for (var k = 0; k < twins.Length; k++)
+                told[twins[k]] = Alone(files, k) ? shorter[k] : Alone(folders, k) ? folders[k] : null;
+        }
+        return told;
+
+        static bool Alone(string[] all, int k) => all[k].Length > 0 && all.Count(other => string.Equals(other, all[k], StringComparison.OrdinalIgnoreCase)) == 1;
+
+        static string[] Shorter(string[] files)
+        {
+            string[] bare = [.. files.Select(WithoutPokemon)];
+            if (bare.Max(file => file.Length) <= LongFile) return bare;
+            var same = 0;
+            while (bare.All(file => file.Length > same && char.ToUpperInvariant(file[same]) == char.ToUpperInvariant(bare[0][same]))) same++;
+            if (same == 0) return bare;
+            var word = bare[0].LastIndexOfAny([' ', '_', '-'], same - 1) + 1;
+            string[] ends = [.. bare.Select(file => file[word..].Trim(' ', '_', '-'))];
+            // "2" and "2 gap" would say nothing.
+            return ends.All(end => end.Length > 3) ? ends : bare;
+        }
+
+        static string WithoutPokemon(string file)
+        {
+            var name = file.Normalize(System.Text.NormalizationForm.FormC);
+            foreach (var word in (string[])["Pokemon", "Pokémon"])
+                if (name.StartsWith(word, StringComparison.OrdinalIgnoreCase) && name[word.Length..] is [' ' or '_' or '-', ..] rest && rest.Trim(' ', '_', '-') is { Length: > 0 } bare)
+                    return bare;
+            return name;
+        }
+    }
+
     /// <summary>What a copy an emulator or the player set aside is called beside the save itself.</summary>
     public const string Backup = "Backup";
 

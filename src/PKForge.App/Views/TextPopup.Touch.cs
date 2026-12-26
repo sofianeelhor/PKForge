@@ -56,7 +56,7 @@ public static partial class TextPopup
             if (_full.Width != info.Width || _full.Height < info.Height)
             {
                 _full = info;
-                if (_under is { CanvasSize: { Width: > 0, Height: > 0 } size } && (int)size.Width == info.Width && size.Height > info.Height) _full = info.WithSize(info.Width, (int)size.Height);
+                if (_under?.PageSize() is { Width: > 0, Height: > 0 } size && (int)size.Width == info.Width && size.Height > info.Height) _full = info.WithSize(info.Width, (int)size.Height);
                 _again = true;
             }
             if (!_again) return;

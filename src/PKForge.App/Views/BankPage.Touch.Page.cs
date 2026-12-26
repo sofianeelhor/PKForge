@@ -127,7 +127,7 @@ public sealed partial class BankPage : ISystemBackHandler
             var aimed = _grasp is not null ? over is { Over: TouchOver.Slot } slot ? slot.Index : -1
                 : _hand.Count > 0 || _padded && _zone == BankZone.Box ? s.Cursor : -1;
             _chip.TouchSlots(a, l, s, box, aimed, _hand.Count > 0 || many || _map ? -1 : s.Cursor, shift != 0, TapSlot,
-                i => s.Slots[i] is null || _hand.Count > 0 ? null : _ => s.Box == _boxIndex ? PickUp(i) : null);
+                i => s.Slots[i] is null || _hand.Count > 0 ? null : _ => s.Box != _boxIndex ? null : Many && !_marked.Contains((_boxIndex, i)) ? new BoxPull(this, i) : PickUp(i));
             PaintCard(a, l, s);
             BankChip.TouchHalls(a, l, 0, s.Total, s.Items, _hand.Count > 0 || Choosing ? null : i => Next(() => OpenSection(i)), _padded && _zone == BankZone.Sections ? _zoneAt : -1);
             BankChip.TouchTools(a, l, ToolsNow(over?.Over), _padded && _zone == BankZone.Tools ? _zoneAt : -1);
@@ -200,13 +200,29 @@ public sealed partial class BankPage : ISystemBackHandler
     }
 
     /// <summary>The box under a finger: across, it goes; while several are chosen, an area is marked.</summary>
-    private sealed class BoxPull(BankPage page) : ITouchGrip
+    /// <param name="held">The one the finger rested on first, to mark an area from; -1 when it only slid.</param>
+    private sealed class BoxPull(BankPage page, int held = -1) : ITouchGrip
     {
         private bool _marks;
         private int _from;
         private float _start;
 
-        public bool Down(SKPoint at) { _marks = false; return false; }
+        public bool Down(SKPoint at)
+        {
+            _marks = false;
+            if (held >= 0) Mark(held);
+            return false;
+        }
+
+        private bool Mark(int slot)
+        {
+            page.CloseMenu();
+            page.CloseMap();
+            (page._selecting, page._selectedSlot) = (true, slot);
+            page._sweep = (slot, !page._marked.Contains((page._boxIndex, slot)), [.. page._marked]);
+            page.Sweep();
+            return _marks = true;
+        }
 
         public bool Take(SKPoint from, SKPoint to)
         {
@@ -214,12 +230,7 @@ public sealed partial class BankPage : ISystemBackHandler
             if (page.Many)
             {
                 if (page._board?.TagAt(from) is not TouchSpot { Over: TouchOver.Slot } spot || spot.Box != page._boxIndex) return false;
-                page.CloseMenu();
-                page.CloseMap();
-                (page._selecting, page._selectedSlot) = (true, spot.Index);
-                page._sweep = (spot.Index, !page._marked.Contains((page._boxIndex, spot.Index)), [.. page._marked]);
-                page.Sweep();
-                return _marks = true;
+                return Mark(spot.Index);
             }
             if (MathF.Abs(to.X - from.X) <= MathF.Abs(to.Y - from.Y)) return false;
             page.CloseMenu();
@@ -345,7 +356,6 @@ public sealed partial class BankPage : ISystemBackHandler
         }
         if (button == PadButton.A && _menu is null && !_map && !_selecting && !_picking && _zone == BankZone.Box && (_marked.Count > 0 || EntryAt(_selectedSlot) is not null))
         {
-            _joined = false;
             if (_marked.Count > 0 || !RefuseLocked(_boxIndex)) Lift(_selectedSlot);
             return true;
         }
@@ -486,7 +496,7 @@ public sealed partial class BankPage : ISystemBackHandler
             [
                 Of("Copy", "px_copy", () => ActOnMarked("Duplicate"), If(some && Allowed(SaveAction.Duplicate))),
                 Page("Export", "art_export", "export many", _ => ExportArchiveAsync(), some),
-                Of("Move", "px_move", () => { _joined = false; Lift(_selectedSlot); }, If(some)),
+                Of("Move", "px_move", () => Lift(_selectedSlot), If(some)),
                 Of("Send", "px_send", () => ActOnMarked("Send to a game…"), If(some)),
                 Of("Done", "art_legal", Done),
                 Page("More", "px_all", "more many", _ => OpenManyAsync(), some),
@@ -509,7 +519,7 @@ public sealed partial class BankPage : ISystemBackHandler
         [
             Of("Edit", "art_edit", () => Act("Edit"), If(Allowed(SaveAction.EditMon))),
             Of("Summary", "art_info", () => Act("Summary")),
-            Of("Move", "px_move", () => { _joined = false; if (!RefuseLocked(entry.Box)) Lift(entry.Slot); }),
+            Of("Move", "px_move", () => { if (!RefuseLocked(entry.Box)) Lift(entry.Slot); }),
             Page("Send", "px_send", "send", OpenOneAsync),
             Of("Select", "select", SelectTouched),
             Page("More", "px_all", "more", OpenOneAsync),

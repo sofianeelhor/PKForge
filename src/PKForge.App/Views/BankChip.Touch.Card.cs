@@ -282,18 +282,21 @@ internal sealed partial class BankChip
     {
         if (mon.Stats.Count < 6) return;
         var known = mon.EVs.Count >= 6 && mon.IVs.Count >= 6;
-        var y = l.Split + 54;
-        a.Text($"Total {mon.Stats.Take(6).Sum()}", l.E(y) + 14, y, D.Rim, shade: D.Shade);
+        var first = l.Split + 52f;
+        var y = first;
+        var total = $"Total {mon.Stats.Take(6).Sum()}";
+        a.Text(total, l.E(y) + 14, y, D.Rim, shade: D.Shade);
+        if (known && !mon.ClassicTraining) a.Stars(l.E(y) + 24 + ChipArt.Measure(total), y - 5, IvRank.Stars(mon.IVs));
         if (known)
         {
             a.Text(mon.ClassicTraining ? "DV" : "IV", l.Limit - 34, y, Tint, align: SKTextAlign.Right, shade: D.Shade);
             a.Text(mon.ClassicTraining ? "Exp" : "EV", l.Limit, y, Tint, align: SKTextAlign.Right, shade: D.Shade);
         }
         var best = MathF.Max(1, mon.Stats.Take(6).Max());
-        var pitch = MathF.Min(24, (l.Height - 14 - y - 8) / 6);
+        var pitch = MathF.Min(24, (l.Height - 10 - y) / 7);
         for (var i = 0; i < 6; i++)
         {
-            y = ChipArt.Round(l.Split + 54 + pitch * (i + 1));
+            y = ChipArt.Round(first + pitch * (i + 1));
             var x = l.E(y);
             var (up, down) = (mon.NatureUp == i && mon.NatureUp != mon.NatureDown, mon.NatureDown == i && mon.NatureUp != mon.NatureDown);
             a.Text(StatNames[i], x + 14, y, up ? D.Rim : Tint, shade: D.Shade);
@@ -313,6 +316,16 @@ internal sealed partial class BankChip
             a.Text($"{mon.IVs[i]}", l.Limit - 34, y, mon.IVs[i] >= mon.Caps.IvMax ? D.Best : D.Value, align: SKTextAlign.Right, shade: D.Shade);
             a.Text($"{mon.EVs[i]}", l.Limit, y, mon.EVs[i] > 0 ? D.Value : D.Faint, align: SKTextAlign.Right, shade: D.Shade);
         }
+        // Under them: its Hidden Power, and what its columns come to.
+        y = ChipArt.Round(first + pitch * 7);
+        if (mon.HiddenPowerType is { } hidden)
+        {
+            a.Text("Hidden Power", l.E(y) + 14, y, Tint, shade: D.Shade);
+            a.TypeTag(hidden, l.E(y) + 22 + ChipArt.Measure("Hidden Power"), y - 8);
+        }
+        if (!known) return;
+        a.Text($"{mon.IvTotal}", l.Limit - 34, y, D.Rim, align: SKTextAlign.Right, shade: D.Shade);
+        if (mon.EvTotal <= 9999) a.Text($"{mon.EvTotal}", l.Limit, y, D.Rim, align: SKTextAlign.Right, shade: D.Shade);
     }
 
     private static void Moves(ChipArt a, BankLean l, MonSummary mon)
@@ -435,6 +448,8 @@ internal sealed partial class BankChip
                 Body(b.A, who[i], at.X, at.Y, l.Grain);
                 if (who[i].IsShiny) b.A.Glyph(DialArt.Star, at.X + 14, at.Y - 22, Pksm.ShinyGold);
             }
+            // In the last row, while nobody needs it.
+            if (ways is not null && count <= Math.Max(0, room - 4)) b.A.Text(TouchArt.SlideHint, l.E(line - 14) + 14, line - 14, D.Rim, shade: D.Shade);
             if (count > shown) b.A.Text($"+{count - shown}", Spot(shown).X, Spot(shown).Y, D.Rim, 24, SKTextAlign.Center, D.Shade);
 
             SKPoint Spot(int i)

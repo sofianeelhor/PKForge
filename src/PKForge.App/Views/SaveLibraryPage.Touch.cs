@@ -211,6 +211,9 @@ public sealed partial class SaveLibraryPage
 
     // ── The save the cursor is on ──────────────────────────────────────────
 
+    // Where the save's Pokémon stand, up to the page's side.
+    private (float Top, float Foot) _portraits;
+
     private void PaintSave(TouchArt a, Func<float, float> edge, float lean, SaveLibraryRow row)
     {
         // What was read is only shown with the save it was read from.
@@ -235,6 +238,7 @@ public sealed partial class SaveLibraryPage
             var top = foot - 5 - lines * 20;
             var tall = (top - 6 - 92 - 3) / 2;
             var note = insight is not null ? null : unread ? "This file couldn't be read for more." : "Reading the save…";
+            _portraits = (92, 92 + 2 * tall + 3);
             for (var i = 0; i < 6; i++) Portrait(b, edge, lean, i, 92 + i / 3 * (tall + 3), tall, insight?.PartyMembers is { } party && i < party.Count ? MemberOf(party[i]) : null, insight is not null);
             if (note is not null)
             {
@@ -264,6 +268,7 @@ public sealed partial class SaveLibraryPage
             start += card + snapshot + 8;
             b.Button([new(start, foot, 2), new(right - 4, foot, 2), new(right - 4, bottom, 2), new(start - 11, bottom, 2)], "Open", "px_game", () => OpenAsync(save).Observe("saves", ReportError), TouchLook.Lit, 24, scale: 2);
         });
+        a.Cut(_portraits.Top, _portraits.Foot);
     }
 
     /// <summary>Its name as Home says it.</summary>

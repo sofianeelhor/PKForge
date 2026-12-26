@@ -576,6 +576,7 @@ public static class Kit
         var tap = new TapGestureRecognizer();
         tap.Tapped += (_, _) => { if (onTap is not null) TouchGuard.Run("Kit.Scrim", onTap); };
         scrim.GestureRecognizers.Add(tap);
+        scrim.SizeChanged += (_, _) => scrim.Dispatcher.Dispatch(() => ScreenEdge.Reach(scrim));
         return scrim;
     }
 

@@ -17,7 +17,7 @@ public static class TouchGuard
     public static EventHandler<SKTouchEventArgs> Wrap(string area, EventHandler<SKTouchEventArgs> touch) =>
         (sender, args) =>
         {
-            try { touch(sender, args); }
+            try { ScreenEdge.Touch(sender, args, touch); }
             catch (Exception error) when (error is not OutOfMemoryException)
             {
                 // Without it Android stops sending this finger, and its end is never known.

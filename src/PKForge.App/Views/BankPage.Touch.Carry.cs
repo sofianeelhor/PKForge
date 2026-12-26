@@ -50,7 +50,7 @@ public sealed partial class BankPage
     private Grasp? _grasp;
     /// <summary>Where those in hand were taken, and the group the boxes were then kept to; whether they were chosen ones, the one under the finger the last of them.</summary>
     private (int Box, int Slot, string? Scope) _home;
-    private bool _manyHeld, _joined;
+    private bool _manyHeld;
     // The held one's file: the card shows it wherever nobody else is under the finger.
     private (Guid Id, MonSummary Summary)? _heldFile;
 
@@ -59,7 +59,6 @@ public sealed partial class BankPage
         if (_grasp is not null || _hand.Count > 0 || EntryAt(slot) is not { } entry) return null;
         if (RefuseLocked(entry.Box)) return null;
         CloseMenu();
-        _joined = Many && _marked.Add((entry.Box, entry.Slot));
         if (!Lift(slot)) return null;
         CloseMap();
         return _grasp = new(this);
@@ -74,12 +73,12 @@ public sealed partial class BankPage
         if (_panelFor is { } id && _panelSummary is { } known) _heldFile = (id, known);
         _boxViewModel.Status = _quietStatus ?? "";
         Grab(_manyHeld ? Selection() : EntryAt(slot) is { } one ? [one] : []);
-        if (_hand.Count == 0) (_manyHeld, _joined) = (false, false);
+        if (_hand.Count == 0) _manyHeld = false;
         return _hand.Count > 0;
     }
 
     /// <summary>What is only known of those in hand while they are.</summary>
-    private void ForgetHand() => (_manyHeld, _joined, _heldFile) = (false, false, null);
+    private void ForgetHand() => (_manyHeld, _heldFile) = (false, null);
 
     private void LookAtHand()
     {
@@ -217,12 +216,10 @@ public sealed partial class BankPage
     // ── Letting go ─────────────────────────────────────────────────────────
 
     /// <summary>Everything in hand goes back, and the page to where it was taken.</summary>
-    /// <param name="cut">The touch was cut short: one that only joined the others as it was taken leaves them again.</param>
-    private void PutBack(string? why = null, bool cut = false)
+    private void PutBack(string? why = null)
     {
         if (_hand.Count == 0) return;
         _hand.Clear();
-        if (cut && _joined) _marked.Remove((_home.Box, _home.Slot));
         if (_manyHeld) _selecting = true;
         ForgetHand();
         CloseMap();
@@ -236,7 +233,7 @@ public sealed partial class BankPage
     {
         // Something else took it out of the hand meanwhile.
         if (_hand.Count == 0) { RepaintGrid(); return; }
-        if (over is not { } at) { PutBack(cut: true); return; }
+        if (over is not { } at) { PutBack(); return; }
         switch (at.Over)
         {
             case TouchOver.Slot when at.Box == _boxIndex && (uint)at.Index < IBankService.SlotsPerBox:

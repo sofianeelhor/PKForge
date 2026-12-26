@@ -51,7 +51,7 @@ internal sealed partial class MysteryGiftPage
             g.On(GiftPlane.Lean);
             Band(g, from, right, v, 28, Mix(Dyes[r], Dark, Lit(0) ? 0 : 0.45f), cutStart: true);
             g.On(GiftPlane.Flat);
-            for (var i = 0; i * 39 + from + 32 < g.W + 20 && _parade.Count > 0; i++)
+            for (var i = 0; i * 39 + from + 32 < g.W + (ScreenEdge.OnRight ? -18 : 20) && _parade.Count > 0; i++)
                 Mini(g, _parade[(r * _parade.Count / 2 + i) % _parade.Count], from + 32 + i * 39, g.Y(from + 32 + i * 39, v) - 1, Lit(0) ? 1 : 0.6f);
         }
         g.On(GiftPlane.Lean);

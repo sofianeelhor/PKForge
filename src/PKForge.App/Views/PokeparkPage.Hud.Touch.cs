@@ -29,7 +29,7 @@ public sealed partial class PokeparkPage
     private int? _heldBerry;
 
     private SKPoint InUnits(SKPoint px) => new(px.X / _pen.Cloth.Unit, px.Y / _pen.Cloth.Unit);
-    private ParkPoint OnMap(SKPoint px) { var p = _scene.Camera.ToMap(px.X, px.Y); return new(p.X, p.Y); }
+    private ParkPoint OnMap(SKPoint px) { var p = _scene.Camera.ToMap(px.X + _edge, px.Y); return new(p.X, p.Y); }
 
     /// <summary>Whether a finger on the ground moves the park.</summary>
     private bool CameraFree => _mode is ParkMode.Explore or ParkMode.Photo or ParkMode.Carry;
@@ -62,7 +62,7 @@ public sealed partial class PokeparkPage
                     if (!CameraFree && _mode != ParkMode.Throw && _mode != ParkMode.Hide) break;
                     var (middle, spread) = Pinch();
                     viewport.Drag(middle.X - _pinchMiddle.X, middle.Y - _pinchMiddle.Y);
-                    if (_pinchSpread > 0) viewport.Pinch(spread / _pinchSpread, middle.X, middle.Y);
+                    if (_pinchSpread > 0) viewport.Pinch(spread / _pinchSpread, middle.X + _edge, middle.Y);
                     _pinchMiddle = middle;
                     break;
                 }
@@ -343,7 +343,7 @@ public sealed partial class PokeparkPage
             // Whoever comes under the middle of the view is the one aimed at.
             _stickWay = -1;
             if (far < 0.05f || _mode == ParkMode.Photo) return;
-            var under = ActorAt(new SKPoint(_canvas.CanvasSize.Width / 2, _canvas.CanvasSize.Height / 2), 34);
+            var under = ActorAt(new SKPoint(_canvas.CanvasSize.Width / 2 - _edge, _canvas.CanvasSize.Height / 2), 34);
             if (under is not null && under == _aim) _handAt = now;
             else if (under is not null && (_mode != ParkMode.Carry || !ParkLife.IsVisitor(under))) Aim(under, false);
             return;
