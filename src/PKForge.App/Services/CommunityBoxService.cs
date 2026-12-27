@@ -19,7 +19,7 @@ public sealed class CommunityBoxService
 
     private static readonly string[] EntityExtensions =
         [".pkm", ".pk1", ".pk2", ".pk3", ".pk4", ".pk5", ".pk6", ".pk7", ".pk8", ".pk9",
-         ".pb7", ".pb8", ".pa8", ".ck3", ".xk3", ".bk4"];
+         ".pb7", ".pb8", ".pa8", ".pa9", ".ck3", ".xk3", ".bk4"];
 
     private readonly HttpClient _http;
     private readonly string _cacheRoot;

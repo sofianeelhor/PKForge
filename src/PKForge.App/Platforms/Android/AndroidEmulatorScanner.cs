@@ -67,6 +67,7 @@ public sealed class AndroidEmulatorScanner(ISaveEngine engine) : IEmulatorDetect
                 EmulatorKind.MyBoy or EmulatorKind.MyOldBoy or EmulatorKind.PokeDaisy =>
                     ScanFlatFolder(treeUri, rootDocId, kind, cancellationToken, state),
                 EmulatorKind.Eden => ScanEden(treeUri, rootDocId, cancellationToken, state),
+                EmulatorKind.PeanutsNative => ScanPeanuts(treeUri, rootDocId, cancellationToken, state),
                 EmulatorKind.Azahar or EmulatorKind.CitraMmj => ScanThreeDs(treeUri, rootDocId, kind, cancellationToken, state),
                 _ => [],
             };
@@ -276,6 +277,26 @@ public sealed class AndroidEmulatorScanner(ISaveEngine engine) : IEmulatorDetect
         return results;
     }
 
+    /// <summary>Peanuts Native (Switch): one folder per game and user, the save's files directly in it (see <see cref="PeanutsSaveLayout"/>).</summary>
+    private List<DetectedSave> ScanPeanuts(AndroidUri treeUri, string rootDocId, CancellationToken cancellationToken,
+        ScanState state)
+    {
+        var results = state.Found;
+        IEnumerable<TreeEntry<ChildDocument>> List(ChildDocument doc) =>
+            ListChildren(treeUri, doc.DocId).Select(x => new TreeEntry<ChildDocument>(x.Name, x.IsDirectory, x));
+        var root = new ChildDocument(rootDocId, ThreeDsSaveLayout.LastSegment(rootDocId), true, null);
+        foreach (var file in PeanutsSaveLayout.FindSaves(root, List, state.Trace, cancellationToken))
+        {
+            state.FilesSeen++;
+            var label = EmulatorSaveHeuristics.GuessSwitchGameLabel(file.DocId);
+            if (TryDetect(treeUri, file, EmulatorKind.PeanutsNative, label, state) is { } save)
+                results.Add(save);
+            else
+                state.Rejected.Add(file.Name);
+        }
+        return results;
+    }
+
     /// <summary>
     /// Citra-family 3DS (Azahar, Lime3DS, Citra MMJ): sdmc/Nintendo 3DS/&lt;ID0&gt;/&lt;ID1&gt;/title/00040000/&lt;game&gt;/data/00000001/main,
     /// with the root resolved from whichever level the user granted (see <see cref="ThreeDsSaveLayout"/>).
@@ -394,7 +415,7 @@ public sealed class AndroidEmulatorScanner(ISaveEngine engine) : IEmulatorDetect
                 description.PlayTime,
                 guess,
                 romName,
-                EmulatorSaveHeuristics.FolderHint(child.DocId),
+                kind == EmulatorKind.PeanutsNative ? PeanutsSaveLayout.ShortFolder(EmulatorSaveHeuristics.FolderHint(child.DocId)) : EmulatorSaveHeuristics.FolderHint(child.DocId),
                 Language: description.Language,
                 IsCopy: isCopy,
                 TrainerId: description.TrainerId,

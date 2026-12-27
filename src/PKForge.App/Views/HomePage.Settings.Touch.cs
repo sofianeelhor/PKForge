@@ -70,6 +70,7 @@ public sealed partial class HomePage
             "Azahar / Lime3DS" => _viewModel.AddAzaharCommand,
             "Citra MMJ" => _viewModel.AddCitraMmjCommand,
             "Eden" => _viewModel.AddEdenCommand,
+            "Peanuts Native" => _viewModel.AddPeanutsNativeCommand,
             "Dolphin" => _viewModel.AddDolphinCommand,
             "DraStic" => _viewModel.AddDraSticCommand,
             "Pizza Boy A (GBA)" => _viewModel.AddPizzaBoyGbaCommand,

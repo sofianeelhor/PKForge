@@ -169,6 +169,10 @@ public sealed class SafeSaveWriter(
             await RefuseIfBehindAsync(documentId, original.OriginalBytes, cancellationToken).ConfigureAwait(false);
         }
 
+        // Also before a restore: the owner's unfinished write would undo it just the same.
+        if (await access.WhyWriteIsUnsafeAsync(documentId, cancellationToken).ConfigureAwait(false) is { } unsafeNow)
+            throw new UnsafeSaveWriteException(unsafeNow);
+
         var backup = await backups.CreateAsync(original, changeDescription, documentId, cancellationToken).ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
         // Logged before the write: a write that fails halfway still counts as PKForge's.

@@ -46,6 +46,10 @@ public sealed partial class PokeparkPage
         public virtual int Inside => 0;
         /// <summary>What the lower screen shows with it; false for the park's own map or Pokémon.</summary>
         public virtual bool DrawLower(ParkPen pen) => false;
+        /// <summary>The line it opens on.</summary>
+        public virtual int Opens => 0;
+        /// <summary>It hides the whole park, which goes on without being drawn.</summary>
+        public virtual bool Covers => false;
         /// <summary>Whether it has a lower screen of its own.</summary>
         public virtual bool OwnLower => false;
 
@@ -76,7 +80,7 @@ public sealed partial class PokeparkPage
         }
 
         protected IReadOnlyList<SKImage?> Faces(ParkNewsItem item, int most = 2) =>
-            [.. item.Faces.Take(most).Select(f => page._walking.GetPortrait(f.Species, f.Form, f.Shiny, f.Emotion) is { } face ? SpriteImages.Of(face) : null)];
+            [.. item.Faces.Take(most).Select(f => page.Portrait(f.Species, f.Form, f.Shiny, f.Emotion))];
 
         protected void Back(string where, int sel) => page.OpenPark(where, sel);
         protected void Look(float x, float y, float scale) => page._scene.Viewport.Frame(x, y, page.ScaleFor(scale));
@@ -314,7 +318,7 @@ public sealed partial class PokeparkPage
 
         public override void Draw()
         {
-            var face = P._walking.GetPortrait(_caught.Species, 0, _caught.Shiny, "Joyous") is { } p ? SpriteImages.Of(p) : null;
+            var face = P.Portrait(_caught.Species, 0, _caught.Shiny, "Joyous");
             if (_done is { } done)
             {
                 if (done.Length > 0) Plate(P._modeAt, [face], _caught.Name, done);
@@ -646,6 +650,7 @@ public sealed partial class PokeparkPage
 
         public override void Press(PadButton button, int way)
         {
+            if (button == PadButton.X && Age >= Over) { P._scene.Guise = null; P.Go(ParkMode.Photo); return; }
             if (button is not (PadButton.A or PadButton.B)) return;
             if (Age < Shown) P._modeAt = Clock - Shown;
             else Close();
@@ -678,7 +683,8 @@ public sealed partial class PokeparkPage
             Pen.Plate(x, 270, Pen.W + 80, 46, Paper);
             Pen.Plate(x, 311, Pen.W + 80, 3, T.Mid);
             Pen.Text(Pen.MidX - (1 - q) * Pen.W, 291, _what.StopsEvolving ? $"Huh? {_from} stopped evolving!" : $"{_from} evolved into {_into}!", PaperInk, 2, SKTextAlign.Center);
-            P.Keys(true, Key(KeyB, "Close", PadButton.B));
+            if (Age >= Over) P.Keys(true, Key(KeyX, "Photo", PadButton.X), Key(KeyB, "Close", PadButton.B));
+            else P.Keys(true, Key(KeyB, "Close", PadButton.B));
         }
     }
 }

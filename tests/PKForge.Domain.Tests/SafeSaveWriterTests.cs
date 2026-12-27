@@ -377,9 +377,30 @@ public sealed class SafeSaveWriterTests
         public ValueTask<ReadOnlyMemory<byte>> ReadAsync(string backupId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
     }
 
+    [Fact]
+    public async Task AWriteTheSavesOwnerWouldUndoIsRefusedBeforeAnythingHappensEvenForARestore()
+    {
+        var backup = new FakeBackupService();
+        var access = new FakeFileAccess(1, 2, 3) { Unsafe = "The game has not finished saving." };
+        var writer = new SafeSaveWriter(new FakeSaveEngine(valid: true), backup, access);
+
+        var edit = await Assert.ThrowsAsync<UnsafeSaveWriteException>(() =>
+            writer.WriteAsync("content://save", Snapshot([1, 2, 3]), new byte[] { 4, 5, 6 }).AsTask());
+        await Assert.ThrowsAsync<UnsafeSaveWriteException>(() =>
+            writer.WriteScopedAsync("content://save", Snapshot([1, 2, 3]), new byte[] { 4, 5, 6 }, WriteScope.Everything).AsTask());
+
+        Assert.Equal("The game has not finished saving.", edit.Message);
+        Assert.False(edit.RequiresConfirmation);
+        Assert.Equal(0, backup.Calls);
+        Assert.Equal(0, access.Writes);
+    }
+
     /// <summary>A file, and what can go wrong with it.</summary>
     private sealed class FakeFileAccess(params byte[] held) : ISaveFileAccess
     {
+        public string? Unsafe { get; init; }
+        public ValueTask<string?> WhyWriteIsUnsafeAsync(string documentId, CancellationToken cancellationToken = default) => ValueTask.FromResult(Unsafe);
+
         public byte[] Held { get; set; } = held;
         public int Writes { get; private set; }
         public int WriteOrder { get; private set; } = -1;

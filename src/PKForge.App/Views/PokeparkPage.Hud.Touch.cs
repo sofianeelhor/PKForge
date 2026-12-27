@@ -8,7 +8,7 @@ namespace PKForge.App.Views;
 /// <summary>The fingers and the sticks: what is under the finger comes first, then the Pokémon, then the park itself.</summary>
 public sealed partial class PokeparkPage
 {
-    // The PKForge statue in the middle of the home park (art pixels): tapping it shows the credits.
+    // The PKForge statue in the middle of the home park (art pixels): tapping it shows its ranks and the credits.
     private static readonly SKRect StatueArea = new(482, 845, 526, 902);
     // The snowman someone built at the edge of the lava lake, on the volcano.
     private static readonly SKRect SnowmanArea = new(170, 2, 198, 34);
@@ -224,7 +224,7 @@ public sealed partial class PokeparkPage
             case ParkMode.Explore:
                 if (_words is not null) { PressNow(PadButton.A); return; }
                 if (actor is not null) { Open(actor); _lastTapTime = 0; return; }
-                if (StatueArea.Contains(point.X, point.Y)) { Go(ParkMode.Window, new CreditsWindow(this, false)); return; }
+                if (StatueArea.Contains(point.X, point.Y)) { Go(ParkMode.Window, new StatueWindow(this, false)); return; }
                 if (SnowmanArea.Contains(point.X, point.Y))
                 {
                     Speak(null, Random.Shared.Next(10) == 0

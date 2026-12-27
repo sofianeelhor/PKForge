@@ -123,6 +123,7 @@ public static class SaveDescriptions
         EmulatorKind.MyBoy => "My Boy!",
         EmulatorKind.MyOldBoy => "My OldBoy!",
         EmulatorKind.LinkedFile => "Linked file",
+        EmulatorKind.PeanutsNative => "Peanuts Native",
         _ => kind.ToString(),
     };
 }
@@ -282,6 +283,9 @@ public partial class SavePickerViewModel : ObservableObject
 
     [RelayCommand]
     private Task AddEdenAsync() => AddRootAndScanAsync(EmulatorKind.Eden);
+
+    [RelayCommand]
+    private Task AddPeanutsNativeAsync() => AddRootAndScanAsync(EmulatorKind.PeanutsNative);
 
     [RelayCommand]
     private Task AddLinkboyAsync() => AddRootAndScanAsync(EmulatorKind.Linkboy);

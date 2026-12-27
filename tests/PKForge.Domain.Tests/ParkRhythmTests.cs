@@ -37,8 +37,15 @@ public sealed class ParkRhythmTests
     {
         var life = new ParkLife(ParkMap.Park, [Mon("Hoothoot", 163, ParkType.Normal, ParkType.Flying)], seed: 2)
             { Today = new DateOnly(2026, 10, 15), Phase = ParkDayPhase.Day };
-        var (_, labels) = Run(life, 1.1);
-        Assert.Contains("Hooting the hour", labels);
+        // Asleep at the hour, it lets that one go by: it has four to be heard.
+        var heard = new List<long>();
+        for (long t = 0; t <= 250 * 60_000L; t += 250)
+        {
+            life.Advance(t);
+            if (life["hoothoot"]!.Activity == "Hooting the hour" && (heard.Count == 0 || t - heard[^1] > 60_000)) heard.Add(t);
+        }
+        Assert.NotEmpty(heard);
+        Assert.All(heard, t => Assert.InRange(t % (60 * 60_000L), 0, 60_000));
     }
 
     [Fact]

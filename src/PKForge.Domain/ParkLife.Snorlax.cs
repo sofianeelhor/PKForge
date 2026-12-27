@@ -42,7 +42,7 @@ public sealed partial class ParkLife
         var where = PassName(pass);
         Add(snorlax, new Label("Looking for a comfy spot", "Sleepy"), new GoTo(new(pass.X, pass.Y)),
             new Label($"Fast asleep in {where}", "Sleepy"), new Act(ParkPose.Lie, 1500, pass.Facing, ParkEmote.Ellipsis), new LieAcross(true), new Tally($"bridge:{snorlax.Resident.Id}"),
-            new Spotlight($"{snorlax.Resident.Name} fell asleep across {(pass.Y > 600 ? "the bridge" : "the shrine's stairs")}! Talk to it to play the Poké Flute", 3, 150_000, "The Sleeping Giant"),
+            new Spotlight($"{snorlax.Resident.Name} fell asleep across {(pass.Y > 600 ? "the bridge" : "the shrine's stairs")}! Talk to it to play the Poké Flute", 3, 150_000, "The Sleeping Giant", Scene: "sleeping-giant"),
             new Act(ParkPose.Sleep, random.Next(150_000, 300_000), pass.Facing, ParkEmote.Sleep), new LieAcross(false),
             new Act(ParkPose.Wake, 1400), new Act(ParkPose.DeepBreath, 1800), new Label("Ambling off, still yawning", "Sleepy"));
         if (FreePoint(snorlax.Navigator, random, snorlax, land: true) is { } away) Add(snorlax, new GoTo(away, .7f));
@@ -81,7 +81,7 @@ public sealed partial class ParkLife
                     if (sleepers.Length >= 2)
                     {
                         _bellyTold[told.SnorlaxId] = Today;
-                        Highlight(bed, $"{Names(sleepers)} {(sleepers.Length == 1 ? "is" : "are")} asleep on {bed.Resident.Name}!", 2, 120_000);
+                        Highlight(bed, $"{Names(sleepers)} {(sleepers.Length == 1 ? "is" : "are")} asleep on {bed.Resident.Name}!", 2, 120_000, scene: "best-bed");
                         _moments.Add(new ParkMoment(ParkSocialEventKind.Bond, sleepers[0].Resident.Id, told.SnorlaxId,
                             $"{Names(sleepers)} fell asleep on and around {bed.Resident.Name}. {bed.Resident.Name} did not notice."));
                     }

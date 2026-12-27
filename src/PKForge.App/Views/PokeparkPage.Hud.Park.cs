@@ -78,7 +78,8 @@ public sealed partial class PokeparkPage
                 var goals = Goals();
                 var rows = goals.Goals.Select((g, i) => new ParkRow(g.Text, goals.Done(i) ? "Done" : $"{goals.Progress[i]}/{g.Count}", Fill: Math.Min(1, goals.Progress[i] / (float)g.Count))).ToList();
                 rows.Add(new ParkRow("Park news", _counts.News == 0 ? null : _counts.News.ToString(), "art_tickets", Open: () => Go(ParkMode.Window, new NewsWindow(this))));
-                rows.Add(new ParkRow("Photo album", _counts.Photos.ToString(), "px_show", Open: () => Go(ParkMode.Window, new AlbumWindow(this))));
+                rows.Add(new ParkRow("Notebook", $"{_notebook.Filled} of {ParkNotebook.Scenes.Count}", "px_show", Open: () => Go(ParkMode.Window, new NotebookWindow(this))));
+                rows.Add(new ParkRow("Photo album", _counts.Photos.ToString(), "px_all", Open: () => Go(ParkMode.Window, new AlbumWindow(this))));
                 rows.Add(new ParkRow("Treasures", $"{_counts.Kinds}", "art_underground", Open: () => Go(ParkMode.Window, new TreasureWindow(this))));
                 return rows;
             case PageSky:
@@ -111,6 +112,7 @@ public sealed partial class PokeparkPage
                 [
                     new("Pokéwalker", null, "art_origin", Open: () => Go(ParkMode.Window, new WalkerWindow(this, false))),
                     new("Home-screen widgets", null, "px_box", Open: () => Outside(() => WidgetMenu.ShowAsync(_host, HomeWidgetTab.Pokepark))),
+                    new("Statue", _notebook.Statue.ToString(), "px_rarity", Open: () => Go(ParkMode.Window, new StatueWindow(this, true)), See: () => new ParkPoint(505, 880)),
                     new("How to play", null, "art_info", Open: () => Go(ParkMode.Window, new HelpWindow(this))),
                     new("Credits", null, "art_records", Open: () => Go(ParkMode.Window, new CreditsWindow(this, true)), See: () => new ParkPoint(505, 880)),
                 ];

@@ -209,6 +209,16 @@ public sealed partial class ParkLife
         }
         foreach (var a in cast) script.Then(a, new Gain(ParkNeed.Social, 12), new Gain(ParkNeed.Fun, 6));
         script.Then(lead, new Journal(journal, other.Resident.Id, ParkSocialEventKind.Bond));
+        var scene = meeting switch
+        {
+            Meeting.ShinyMirror => "odd-one-out",
+            Meeting.Shinies => "sparkles",
+            Meeting.Elder => "looking-up",
+            Meeting.Cousins => "cousins",
+            Meeting.Dittos => "dittos",
+            Meeting.Psyducks => "headache",
+            _ => "copycats"
+        };
         var (spotlight, priority) = meeting switch
         {
             Meeting.ShinyMirror => ($"{shiny.Resident.Name} and {plain.Resident.Name} can't work out why they look different!", 3),
@@ -223,7 +233,7 @@ public sealed partial class ParkLife
         Cast(lead, cast, 2, now, (member, i, troupe) =>
         [
             new Label(member == lead ? $"Going over to {them}" : $"{me} is coming over", "Curious"), new GoTo(places[i]), new Muster(troupe),
-            .. member == lead ? new Step[] { new Spotlight(spotlight, priority, 20_000) } : [],
+            .. member == lead ? new Step[] { new Spotlight(spotlight, priority, 20_000, Scene: scene) } : [],
             new Face(cast[1 - i].Resident.Id), new Label(label(member), "Curious"), .. script.For(member)
         ]);
         return true;
@@ -256,7 +266,7 @@ public sealed partial class ParkLife
             [
                 new Label(member == skitty ? "Going down to the water" : "Swimming toward the shore", "Curious"),
                 new GoTo(places[i], member == wailord ? .8f : 1), new Muster(troupe),
-                .. member == actor ? new Step[] { new Spotlight($"{skitty.Resident.Name} and {wailord.Resident.Name} are making friends!", 3, 25_000, "An Unlikely Friendship", Secret: true) } : [],
+                .. member == actor ? new Step[] { new Spotlight($"{skitty.Resident.Name} and {wailord.Resident.Name} are making friends!", 3, 25_000, "An Unlikely Friendship", Secret: true, Scene: "skitty-wailord") } : [],
                 new Label(member == skitty ? $"Making friends with {wailord.Resident.Name}" : $"Making friends with {skitty.Resident.Name}", "Happy"),
                 .. script.For(member)
             ]);

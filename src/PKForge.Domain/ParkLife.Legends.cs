@@ -84,6 +84,18 @@ public static class ParkLegends
         _ => phase != ParkDayPhase.Night
     };
 
+    /// <summary>Its page in the notebook, once settled.</summary>
+    public static string SceneOf(ParkLegend legend) => legend switch
+    {
+        ParkLegend.WeatherClash => "rayquaza",
+        ParkLegend.CreationClash => "distortion",
+        ParkLegend.TaoClash => "three-dragons",
+        ParkLegend.MewAndMewtwo => "mew-mewtwo",
+        ParkLegend.RegiAwakening => "regigigas",
+        ParkLegend.BurnedTower => "burned-tower",
+        _ => "lake-spirits"
+    };
+
     /// <summary>The event's name, as announced.</summary>
     public static string Title(ParkLegend legend, bool settled = true) => legend switch
     {
@@ -325,8 +337,8 @@ public sealed partial class ParkLife
     private int Standoff(ParkLegend legend) => PlayedToday(legend) ? 0 : AnnouncedFor;
 
     private Spotlight Fanfare(ParkLegend legend, string text, bool settled = true) => PlayedToday(legend)
-        ? new Spotlight(text, 3, 40_000)
-        : new Spotlight(text, 3, 40_000, ParkLegends.Title(legend, settled), Secret: true);
+        ? new Spotlight(text, 3, 40_000, Scene: ParkLegends.SceneOf(legend))
+        : new Spotlight(text, 3, 40_000, ParkLegends.Title(legend, settled), Secret: true, Scene: ParkLegends.SceneOf(legend));
 
     // Where a flyer can come down near a point: the first place it can stand, round about.
     private static ParkPoint? LandingNear(ParkActor flyer, ParkPoint near, params (float Dx, float Dy)[] around)
@@ -431,7 +443,7 @@ public sealed partial class ParkLife
             var places = new Dictionary<ParkActor, ParkPoint> { [groudon] = land, [kyogre] = front };
             var legend = ParkLegend.WeatherClash;
             var fanfare = judge is null
-                ? new Spotlight($"{g} and {k} are fighting at the shore!", 2, 30_000)
+                ? new Spotlight($"{g} and {k} are fighting at the shore!", 2, 30_000, Scene: "land-sea")
                 : Fanfare(legend, $"{judge.Resident.Name} came down from the sky to stop {g} and {k}!");
             Cast(groudon, cast, cast.Length, now, (member, _, troupe) => member == judge
                 ?

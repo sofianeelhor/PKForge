@@ -50,6 +50,7 @@ public sealed partial class ParkLife
                 if (Beside(troll, victim) is not { } spot) return false;
                 victim.PartnerId = troll.Resident.Id; troll.PartnerId = victim.Resident.Id;
                 Add(troll, new Label($"Up to something, looking like {innocent.Resident.Name}", "Mischievous"), new Copy(innocent.Resident.Id),
+                    new Spotlight($"Is that really {innocent.Resident.Name}?", 1, 20_000, Scene: "not-me"),
                     new GoTo(spot, .8f), new Face(victim.Resident.Id), new Spark(ParkEffectKind.Scare),
                     new Engage(victim.Resident.Id, [new Act(ParkPose.Hurt, 600, Emote: ParkEmote.Exclaim), new Face(troll.Resident.Id),
                         new Label($"Furious at {innocent.Resident.Name}", "Grumpy"), new Act(ParkPose.Idle, 2000, Emote: ParkEmote.Anger)]),
@@ -269,7 +270,7 @@ public sealed partial class ParkLife
               (supporters.Length > 0 ? $" {Names(supporters)} stood by {poor} until it felt better." : "")
             : $"{hero} stood up for {poor} and chased {rascal} off. The park cheered, quietly.";
         Add(defender, new Label($"Standing up for {poor}", "Determined"), new Act(ParkPose.Idle, 400, Emote: ParkEmote.Exclaim), new GoTo(spot, 1.6f),
-            new Face(troll.Resident.Id), new Spotlight($"{hero} is standing up for {poor}!", 2, 15_000),
+            new Face(troll.Resident.Id), new Spotlight($"{hero} is standing up for {poor}!", 2, 15_000, Scene: "standing-up"),
             new Engage(troll.Resident.Id, [new Act(ParkPose.Hurt, 700, Emote: ParkEmote.Sweat), new Act(ParkPose.Tumble, 1100),
                 new Label($"Told off by {hero}", "Embarrassed"), new Act(ParkPose.Idle, 1500, Emote: ParkEmote.Ellipsis)]),
             new Act(ParkPose.Attack, 900, Emote: ParkEmote.Anger), new Act(ParkPose.Pose, 1400, Emote: ParkEmote.Sparkle),

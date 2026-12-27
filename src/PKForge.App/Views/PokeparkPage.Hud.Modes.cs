@@ -696,6 +696,7 @@ public sealed partial class PokeparkPage
             _pen.Rect(x - 4, y - 4, w + 8, h + 8, Paper);
             _pen.Cloth.Detailed(print, x + w / 2, y + h / 2, w, 1, true);
         }
+        else if (BestShot() is { } shot) DrawJudged(shot);
         else _pen.Air(margin + 12, _pen.H - 54, _scene.Region.Name);
         Keys(false, K(KeyA, "Take it", PadButton.A), K(Upright, "Zoom"), K(KeyB, "Close", PadButton.B));
     }

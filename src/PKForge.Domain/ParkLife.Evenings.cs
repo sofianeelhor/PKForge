@@ -102,6 +102,7 @@ public sealed partial class ParkLife
         if (Campfire is null && !Wet)
         {
             Campfire = new ParkCampfire { At = FirePlace, LitAt = now, Until = now + 4 * 60_000, LighterId = actor.Resident.Id };
+            Highlight(actor, $"{actor.Resident.Name} lit a campfire", 1, 60_000, scene: "campfire");
             _moments.Add(new ParkMoment(ParkSocialEventKind.Rest, actor.Resident.Id, "", $"{actor.Resident.Name} lit a campfire, and one by one the others came to sit round it."));
         }
         return true;

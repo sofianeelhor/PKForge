@@ -604,7 +604,7 @@ public sealed partial class ParkLife
                 {
                     _moments.Add(new ParkMoment(ParkSocialEventKind.Rest, actor.Resident.Id, "",
                         $"{actor.Resident.Name}, the red Gyarados, rose out of the sea. Everyone on the shore went quiet."));
-                    Highlight(actor, $"The red Gyarados rose out of the sea!", 3, 20_000, "The Red Gyarados", secret: true);
+                    Highlight(actor, $"The red Gyarados rose out of the sea!", 3, 20_000, "The Red Gyarados", secret: true, scene: "red-gyarados");
                 }
                 actor.Submerged = submerge.Under;
                 return true;

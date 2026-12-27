@@ -45,6 +45,20 @@ public sealed class ParkArt
         return (ground, pieces);
     }
 
+    /// <summary>A part of the map by daylight, everything standing on it included.</summary>
+    public SKBitmap Crop(SKRectI part)
+    {
+        var bitmap = new SKBitmap(new SKImageInfo(part.Width, part.Height, SKColorType.Rgba8888, SKAlphaType.Premul));
+        using var canvas = new SKCanvas(bitmap);
+        canvas.Clear(SKColors.Transparent);
+        canvas.Translate(-part.Left, -part.Top);
+        canvas.DrawBitmap(Ground, 0, 0);
+        canvas.DrawBitmap(Shadows, 0, 0);
+        foreach (var piece in Pieces.Where(p => p.Left < part.Right && p.Top < part.Bottom && p.Left + p.Bitmap.Width > part.Left && p.Top + p.Bitmap.Height > part.Top).OrderBy(p => p.Base))
+            canvas.DrawBitmap(piece.Bitmap, piece.Left, piece.Top);
+        return bitmap;
+    }
+
     private (SKColor Light, SKImage Image)? _whole;
 
     /// <summary>The whole map in the day's light as one picture, everything standing on it included: for a view
@@ -109,7 +123,9 @@ public sealed class ParkArt
             if (alpha[i] is > 0 and < 255)
                 Array.Copy(source, i / width * stride + i % width * 4, shadows, i * 4, 4);
         ground.SetImmutable();
-        return new() { Ground = ground, Shadows = Bitmap(width, height, alphaType, shadows), Pieces = pieces };
+        var shade = Bitmap(width, height, alphaType, shadows);
+        shade.SetImmutable();
+        return new() { Ground = ground, Shadows = shade, Pieces = pieces };
     }
 
     // The pixels as bytes, four per pixel with alpha last (straight RGBA for depth, whatever the decoder chose).

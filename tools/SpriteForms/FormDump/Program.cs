@@ -14,6 +14,8 @@ EntityContext[] contexts =
 [
     EntityContext.Gen9, EntityContext.Gen9a, EntityContext.Gen8, EntityContext.Gen8a,
     EntityContext.Gen8b, EntityContext.Gen7, EntityContext.Gen7b, EntityContext.Gen6,
+    // Spiky-eared Pichu never left its games.
+    EntityContext.Gen5, EntityContext.Gen4,
 ];
 using var writer = new StreamWriter(args[0]);
 foreach (var context in contexts)

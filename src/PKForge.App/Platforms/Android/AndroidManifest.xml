@@ -33,6 +33,7 @@
     <package android:name="com.retroarch.aarch64" />
     <package android:name="com.retroarch.ra32" />
     <package android:name="dev.eden.eden_emulator" />
+    <package android:name="dev.nxnative.android.peanuts" />
     <package android:name="io.afterplay.app" />
     <package android:name="io.github.lime3ds.android" />
     <package android:name="it.dbtecno.pizzaboy" />

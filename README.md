@@ -190,7 +190,7 @@ Link an emulator's folder and PKForge finds your saves:
 - **Nintendo DS:** melonDS, DraStic, RetroArch
 - **GameCube and Wii:** Dolphin
 - **Nintendo 3DS:** Azahar, Lime3DS, Citra MMJ
-- **Nintendo Switch:** Eden
+- **Nintendo Switch:** Eden, Peanuts Native
 - **All in one:** PokeDaisy (Game Boy, Game Boy Advance and Nintendo DS)
 
 You can also open a single save file directly, like one exported from Afterplay.

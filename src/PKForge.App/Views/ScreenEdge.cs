@@ -45,7 +45,10 @@ internal static class ScreenEdge
         {
             Known.RemoveAll(k => !k.TryGetTarget(out _));
             foreach (var known in Known.ToArray())
-                if (known.TryGetTarget(out var view)) { Reach(view); (view as SKCanvasView)?.InvalidateSurface(); }
+                if (known.TryGetTarget(out var view))
+                    // A page closed since: its canvas is gone, and nothing is left to carry on.
+                    try { Reach(view); (view as SKCanvasView)?.InvalidateSurface(); }
+                    catch (ObjectDisposedException) { Known.Remove(known); }
         });
     }
 
@@ -174,6 +177,8 @@ internal static class ScreenEdge
         var stride = pixels.RowBytes / 4;
         var end = left + width;
         var (page, line) = it.Grid is { } g ? Shades(info, g.Page, g.Line, it.Veils) : (0u, 0u);
+        var plainLeft = left > 0 ? Plain(all, stride, info.Height, left + it.Inside, 1, page) : null;
+        var plainRight = end < info.Width ? Plain(all, stride, info.Height, end - 1 - it.Inside, -1, page) : null;
         for (var y = 0; y < info.Height; y++)
         {
             var row = all.Slice(y * stride, info.Width);
@@ -191,12 +196,13 @@ internal static class ScreenEdge
                 if (row[first] == line && row[first + thick] == page) first += thick;
                 if (row[last] == line && row[last - thick] == page) last -= thick;
             }
-            row[..left].Fill(row[first]);
-            row[end..].Fill(row[last]);
+            // A picture or a line of text at the side is not spread: the ground goes on instead.
+            row[..left].Fill(plainLeft?[y] ?? row[first]);
+            row[end..].Fill(plainRight?[y] ?? row[last]);
             if (it.Grid is not { } grid) continue;
-            if (left > 0 && row[first] == page)
+            if (left > 0 && (plainLeft?[y] ?? row[first]) == page)
                 for (var x = grid.From - grid.Step; (x + 1) * grid.Unit > -left; x -= grid.Step) Upright(row[..left], left, x, grid.Unit, line);
-            if (end < info.Width && row[last] == page)
+            if (end < info.Width && (plainRight?[y] ?? row[last]) == page)
                 for (var x = grid.From + MathF.Ceiling((width / grid.Unit - grid.From - 1) / grid.Step) * grid.Step; x * grid.Unit < info.Width - left; x += grid.Step) Upright(row[end..], left - end, x, grid.Unit, line);
         }
 
@@ -226,6 +232,41 @@ internal static class ScreenEdge
             var to = Math.Clamp(origin + (int)MathF.Round((x + 1) * unit), from, strip.Length);
             strip[from..to].Fill(line);
         }
+    }
+
+    // What the strip beside one side shows: the page's ground, the colour its side is most made of when no grid is told.
+    private static uint[] Plain(Span<uint> all, int stride, int height, int x, int inward, uint page)
+    {
+        // Wider and taller than any block of scaled-up pixel art: only a real band counts.
+        const int Across = 32, Tall = 16;
+        var own = new uint?[height];
+        for (var y = 0; y < height; y++)
+        {
+            var c = all[y * stride + x];
+            var flat = true;
+            for (var i = 1; i <= Across && flat; i++) flat = all[y * stride + x + i * inward] == c;
+            if (flat) own[y] = c;
+        }
+        // A band only a few lines tall is a hairline.
+        for (var y = 0; y < height;)
+        {
+            var to = y;
+            while (to < height && own[to] is { } c && c == own[y]) to++;
+            if (to == y) { y++; continue; }
+            if (to - y < Tall) for (var k = y; k < to; k++) own[k] = null;
+            y = to;
+        }
+        uint ground = page;
+        if (ground == 0)
+        {
+            var count = new Dictionary<uint, int>();
+            foreach (var c in own) if (c is { } v) count[v] = count.GetValueOrDefault(v) + 1;
+            ground = count.Count == 0 ? all[x] : count.MaxBy(k => k.Value).Key;
+        }
+        // Only the ground: a picture, a tab or a line carried on would be stretched, and art has wide plain patches too.
+        var result = new uint[height];
+        result.AsSpan().Fill(ground);
+        return result;
     }
 
     // The grid's two colours as they come out of this canvas, under what darkened the page.

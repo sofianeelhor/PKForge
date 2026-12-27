@@ -162,7 +162,7 @@ public sealed partial class ParkLife
         if (resident.Has(ParkQuirk.Lullaby) && awake.Any(o => Distance(o.X, o.Y, actor.X, actor.Y) < 70))
         {
             var audience = awake.OrderBy(o => Distance(o.X, o.Y, actor.X, actor.Y)).First();
-            Add(actor, new Label("Singing a lullaby", "Joyful"), new GoTo(new(audience.X + 20, audience.Y)), new Spotlight($"{name} is singing its lullaby…", 2, 15_000),
+            Add(actor, new Label("Singing a lullaby", "Joyful"), new GoTo(new(audience.X + 20, audience.Y)), new Spotlight($"{name} is singing its lullaby…", 2, 15_000, Scene: "lullaby"),
                 new Act(ParkPose.Sing, 4500, 0, ParkEmote.Note, ParkProp.Notes), new Lull(48), new Act(ParkPose.Idle, 1200, 0, ParkEmote.Ellipsis),
                 new Label("Furious that everyone fell asleep", "Grumpy"), new Act(ParkPose.Attack, 900, Emote: ParkEmote.Anger),
                 // Jigglypuff's revenge: a marker on every sleeping face.

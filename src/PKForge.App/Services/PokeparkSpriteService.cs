@@ -30,6 +30,10 @@ public sealed class PokeparkSpriteService
     private readonly HashSet<string> _portraitLoads = new();
     private readonly ParkRetry _retry = new();
 
+    // Two sheets load at once, and the runtime can crash when two threads open the same library for the first
+    // time together: the first one here opens the XML library, the other waits for it.
+    private static readonly Lazy<bool> XmlReady = new(static () => XDocument.Parse("<a><b>1</b></a>").Root?.Element("b") is not null);
+
     private sealed record Animation(SKBitmap Bitmap, int Width, int Height, int[] Durations, int TotalDurationMs, SKPoint[] Feet, SKRect Bounds)
     {
         public int Rows => Bitmap.Height / Height;
@@ -239,6 +243,7 @@ public sealed class PokeparkSpriteService
             Directory.CreateDirectory(directory);
             Touch(directory);
             var xml = await ReadAsync("sprite/" + key, directory, "AnimData.xml", 256 * 1024).ConfigureAwait(false);
+            _ = XmlReady.Value;
             var document = XDocument.Parse(Encoding.UTF8.GetString(xml));
             var elements = document.Root?.Element("Anims")?.Elements("Anim").ToArray() ?? [];
             var definitions = new Dictionary<string, XElement>(StringComparer.Ordinal);

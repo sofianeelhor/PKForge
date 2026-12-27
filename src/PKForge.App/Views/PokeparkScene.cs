@@ -41,6 +41,32 @@ public sealed class PokeparkScene(ISpriteService sprites, PokeparkSpriteService 
     /// <summary>Where the one followed stands in the view, from its middle, in views (0.25: a quarter to the right).</summary>
     public SKPoint Shift { get; set; }
 
+    /// <summary>The metal the statue is in.</summary>
+    public ParkRank Statue { get; set; }
+    /// <summary>One metal giving way to another, 0 to 1.</summary>
+    public (ParkRank From, ParkRank To, float Part)? StatueTurn { get; set; }
+    /// <summary>The statue's pictures; null until the park's art is there.</summary>
+    public PokeparkStatue? StatueArt { get; private set; }
+
+    /// <summary>A part of the map by daylight, with nobody on it; null until the art is there.</summary>
+    public SKBitmap? Crop(SKRectI part)
+    {
+        ParkArt? art;
+        lock (_artGate) art = _art;
+        return art?.Crop(part);
+    }
+
+    // Just in front of the statue the map has.
+    private float _statueFoot = PokeparkStatue.Foot;
+
+    private void DrawStatue(SKCanvas c, SKPaint p)
+    {
+        if (StatueArt is not { } statue) return;
+        p.Color = SKColors.White;
+        if (StatueTurn is { } turn) statue.Draw(c, p, turn.From, turn.To, turn.Part);
+        else statue.Draw(c, p, Statue);
+    }
+
     /// <summary>The camera of the last frame.</summary>
     public ParkCamera Camera => _camera;
 
@@ -139,6 +165,13 @@ public sealed class PokeparkScene(ISpriteService sprites, PokeparkSpriteService 
                     var color = LightAhead();
                     art.LitBy(color);
                     if (PrepareWhole) art.Whole(color);
+                    if (StatueArt is null)
+                    {
+                        using var place = art.Crop(PokeparkStatue.Area);
+                        _statueFoot = art.Pieces.Where(s => s.Left <= PokeparkStatue.Area.MidX && s.Left + s.Bitmap.Width > PokeparkStatue.Area.MidX && s.Top < 865 && s.Top + s.Bitmap.Height > 865)
+                            .Select(s => (float)s.Base).DefaultIfEmpty(PokeparkStatue.Foot).Max() + 0.1f;
+                        StatueArt = new PokeparkStatue(place);
+                    }
                     return color;
                 }).ConfigureAwait(false);
                 await routes.ConfigureAwait(false);
@@ -225,6 +258,9 @@ public sealed class PokeparkScene(ISpriteService sprites, PokeparkSpriteService 
         using var p = new SKPaint { IsAntialias = false, Color = SKColors.White };
         c.DrawImage(art.Whole(_lightNow), visible, visible, SKSamplingOptions.Default, p);
         using var light = _lightNow == SKColors.White ? null : SKColorFilter.CreateBlendMode(_lightNow, SKBlendMode.Modulate);
+        p.ColorFilter = light;
+        DrawStatue(c, p);
+        p.ColorFilter = null;
         if (ParkSky.Window(c, p, map, _life.Phase) is { } window) window.Item2();
         if (ParkSky.Campfire(c, p, _life.Campfire, _life.Now, time) is { } fire) fire.Item2();
         if (_life.Chronicle.Dam > 0 && _life.DamSpot is { } dam) ParkProps.DrawDam(c, p, dam.X + 12, dam.Y + 10, _life.Chronicle.Dam);
@@ -282,9 +318,8 @@ public sealed class PokeparkScene(ISpriteService sprites, PokeparkSpriteService 
         }
         else if ((bitmap = StandIn(mon, species, form, shiny)) is not null)
         {
-            source = VisibleBounds(bitmap, new SKRect(0, 0, bitmap.Width, bitmap.Height));
-            var scale = Math.Min(.5f, 32 / source.Height);
-            dest = SKRect.Create(MathF.Round(actor.X - source.Width * scale / 2), MathF.Round(actor.Y - lift - source.Height * scale), source.Width * scale, source.Height * scale);
+            (bitmap, source) = Standing(bitmap);
+            dest = SKRect.Create(MathF.Round(actor.X - source.Width / 2), MathF.Round(actor.Y - lift - source.Height), source.Width, source.Height);
             head = dest.Top;
         }
         else return actor.Y - 12;
@@ -383,6 +418,7 @@ public sealed class PokeparkScene(ISpriteService sprites, PokeparkSpriteService 
             layers.Add((diver.Y, () => DrawUnderwater(c, p, diver, time)));
         foreach (var flyer in actors.Where(a => a.InFlight))
             layers.Add((flyer.Y, () => DrawFlightShadow(c, p, flyer)));
+        layers.Add((_statueFoot, () => DrawStatue(c, p)));
         if (ParkSky.Window(c, p, map, _life.Phase) is { } window) layers.Add(window);
         if (ParkSky.Campfire(c, p, _life.Campfire, _life.Now, time) is { } fire) layers.Add(fire);
         if (_life.Chronicle.Dam > 0 && _life.DamSpot is { } dam)
@@ -584,11 +620,10 @@ public sealed class PokeparkScene(ISpriteService sprites, PokeparkSpriteService 
             // The frame has air round the Pokémon: what it covers is the Pokémon itself.
             if (boxes is not null) boxes[actor.Resident.Id] = new SKRect(middleX + frame.Bounds.Left * scale, head, middleX + frame.Bounds.Right * scale, middleY + frame.Bounds.Bottom * scale);
         }
-        else if (StandIn(mon, species, form, shiny) is { } bitmap)
+        else if (StandIn(mon, species, form, shiny) is { } still)
         {
-            var source = VisibleBounds(bitmap, new SKRect(0, 0, bitmap.Width, bitmap.Height));
-            var scale = Math.Min(.5f, 32 / source.Height);
-            var w = source.Width * scale; var h = source.Height * scale;
+            var (bitmap, source) = Standing(still);
+            var w = source.Width; var h = source.Height;
             var bob = actor.IsWalking ? MathF.Round((float)Math.Sin(time / 140d)) : 0;
             var bottom = actor.Y - lift + (swimming ? 4 : 0);
             Sprite(bitmap, source, SKRect.Create(MathF.Round(actor.X - w / 2), MathF.Round(bottom - h + bob), w, h));
@@ -681,6 +716,31 @@ public sealed class PokeparkScene(ISpriteService sprites, PokeparkSpriteService 
     {
         public SKColor[] Pixels { get; } = pixels;
         public Dictionary<SKRect, SKRect> Frames { get; } = new();
+    }
+
+    private readonly System.Runtime.CompilerServices.ConditionalWeakTable<SKBitmap, SKBitmap> _shrunk = [];
+
+    // A still picture as it stands in the park. A box sprite keeps its own pixels, like the walking ones; a large
+    // picture is brought down to their size, smoothly and once: with pixels skipped, it would be unrecognisable.
+    internal (SKBitmap Bitmap, SKRect Source) Standing(SKBitmap bitmap)
+    {
+        var source = VisibleBounds(bitmap, new SKRect(0, 0, bitmap.Width, bitmap.Height));
+        return source.Height > 56 ? Shrunk(bitmap, source) : (bitmap, source);
+    }
+
+    // A large still picture, cut to what is drawn and brought down to the walking sprites' height.
+    private (SKBitmap, SKRect) Shrunk(SKBitmap bitmap, SKRect source)
+    {
+        if (!_shrunk.TryGetValue(bitmap, out var small))
+        {
+            var k = 40 / source.Height;
+            var size = new SKSizeI(Math.Max(1, (int)MathF.Round(source.Width * k)), 40);
+            using var cut = new SKBitmap();
+            small = bitmap.ExtractSubset(cut, SKRectI.Round(source)) && cut.Resize(new SKImageInfo(size.Width, size.Height, SKColorType.Rgba8888, SKAlphaType.Premul), new SKSamplingOptions(SKCubicResampler.Mitchell)) is { } done
+                ? done : bitmap;
+            _shrunk.AddOrUpdate(bitmap, small);
+        }
+        return small == bitmap ? (bitmap, source) : (small, new SKRect(0, 0, small.Width, small.Height));
     }
 
     private SKRect VisibleBounds(SKBitmap bitmap, SKRect cell)

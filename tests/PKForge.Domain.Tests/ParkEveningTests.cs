@@ -186,6 +186,33 @@ public sealed class ParkWildsTests
         }
     }
 
+    [Theory]
+    [InlineData("Magikarp", 129, new[] { ParkType.Water })]
+    [InlineData("Gyarados", 130, new[] { ParkType.Water, ParkType.Flying })]
+    [InlineData("Tentacool", 72, new[] { ParkType.Water, ParkType.Poison })]
+    public void One_that_never_leaves_the_water_swims_in_from_the_sea_and_goes_back(string name, int species, int[] types)
+    {
+        var life = new ParkLife(ParkMap.Park, [new("eevee", "Eevee", 133, [ParkType.Normal], ParkPersonality.Calm)], 5)
+            { OldFriends = [Friend(types: types) with { Name = name, Species = species, Shiny = true }], Today = Today };
+        ParkActor? Back() => life.Actors.FirstOrDefault(a => life.OldFriendOf(a.Resident.Id) is not null);
+        long t = 0;
+        for (; t <= 6 * 60 * 60 * 1000 && Back() is null; t += 250) life.Advance(t);
+        var back = Back();
+        Assert.NotNull(back);
+        Assert.True(back!.Resident.Shiny);
+        var (id, farthest) = (back.Resident.Id, back.Y);
+        // It comes closer to the shore, always in the water, then leaves.
+        var end = t + 30 * 60 * 1000;
+        for (; t <= end && life.Actors.Any(a => a.Resident.Id == id); t += 250)
+        {
+            life.Advance(t);
+            farthest = Math.Min(farthest, back.Y);
+            Assert.Equal(ParkTerrain.Water, ParkMap.Park.TerrainAt(back.X, back.Y));
+        }
+        Assert.True(farthest < ParkMap.Park.Height - 60, $"{name} stayed at the edge: {farthest}");
+        Assert.DoesNotContain(life.Actors, a => a.Resident.Id == id);
+    }
+
     [Fact]
     public void Lines_follow_time_types_and_closeness()
     {

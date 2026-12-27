@@ -143,6 +143,7 @@ public sealed partial class PokeparkPage : ContentPage, IPadHandler, IPadStickHa
         {
             PerfTrace.Park($"moment ({highlight.Priority}): {highlight.Text}");
             if (highlight.Event is not null && !highlight.Secret) NewsOf(highlight);
+            if (highlight.Priority >= 2) See(highlight, highlight.Event is not null);
             if (highlight.EvolvesInto > 0 && !_menuOpen && !_asleep && _lesson is null && _mode is ParkMode.Explore or ParkMode.Watch or ParkMode.Rose)
             {
                 _words = null;
@@ -155,6 +156,7 @@ public sealed partial class PokeparkPage : ContentPage, IPadHandler, IPadStickHa
             if (_spectating && (_watching is null || _watching.Until <= _scene.Life.Now || highlight.Priority > _watching.Priority)) Watch(highlight);
             if (big || highlight.Priority >= 2 && !_spectating) Tell(highlight, big);
         }
+        WatchScenes();
         if (_spectating && (_watching is null || _watching.Until <= _scene.Life.Now) && now - _watchingSince > IdleSpectate)
         {
             // Nothing big going on: whatever is still worth a look, else someone at random.
@@ -196,6 +198,9 @@ public sealed partial class PokeparkPage : ContentPage, IPadHandler, IPadStickHa
         if (width <= 0 || height <= 0) return;
         var takenAt = DateTime.Now;
         string caption;
+        PrintWindow? window = null;
+        ParkPage? page = null;
+        var keep = false;
         using (var surface = SKSurface.Create(new SKImageInfo(width, height)))
         {
             lock (_renderGate)
@@ -210,6 +215,20 @@ public sealed partial class PokeparkPage : ContentPage, IPadHandler, IPadStickHa
                     : Aimed is { } actor
                         ? $"{actor.Resident.Name}: {actor.Activity}"
                         : "The Poképark";
+                // One of the notebook's scenes: its photo develops on its page.
+                if (_mode == ParkMode.Photo && BestShot() is { } shot)
+                {
+                    See(shot.What, quiet: true);
+                    _tell = null;
+                    var before = _notebook.Page(shot.Scene.Id);
+                    keep = before?.Photo is null || ParkNotebook.Count(shot.Stars) >= ParkNotebook.Count(before.Stars);
+                    caption = shot.Scene.Name;
+                    page = new ParkPage(shot.Scene.Id, before?.SeenAt ?? takenAt)
+                    {
+                        Stars = shot.Stars, TakenAt = takenAt, Text = shot.What.Text, Faces = FacesOf(shot.What), FocusX = shot.Focus.X, FocusY = shot.Focus.Y
+                    };
+                    Go(ParkMode.Window, window = new PrintWindow(this, shot, _print, before, keep));
+                }
             }
             try
             {
@@ -218,17 +237,30 @@ public sealed partial class PokeparkPage : ContentPage, IPadHandler, IPadStickHa
                     // From the surface's own pixels: the next photo disposes the print, maybe before this is done.
                     using var pixels = surface.PeekPixels();
                     using var data = pixels.Encode(SKEncodedImageFormat.Jpeg, 88) ?? throw new IOException("The picture could not be encoded.");
-                    PokeparkAlbum.Save(data.ToArray(), caption, takenAt);
+                    var jpeg = data.ToArray();
+                    PokeparkAlbum.Save(jpeg, caption, takenAt);
+                    if (page is null) return;
+                    var had = _notebook.Statue;
+                    var rank = keep ? _notebook.Keep(page, jpeg) : null;
+                    lock (_renderGate)
+                    {
+                        window?.Saved(jpeg, page);
+                        if (rank is { } reached) _rankDue = (had, reached);
+                    }
                 });
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException)
             {
                 AppLog.Warn("album", $"Keeping a photo: {error.Message}");
-                lock (_renderGate) Speak(null, "The photo couldn't be saved. Check your storage, then take it again.", "Normal", _words?.Then);
+                lock (_renderGate)
+                {
+                    if (window is not null && _window == window) Shut();
+                    Speak(null, "The photo couldn't be saved. Check your storage, then take it again.", "Normal", _words?.Then);
+                }
                 return;
             }
         }
-        _scene.Notify("Saved in the photo album.");
+        if (page is null) _scene.Notify("Saved in the photo album.");
     }
 
     // ── Screensaver: the park alone on the screen after a while with no input ──────────
@@ -314,6 +346,7 @@ public sealed partial class PokeparkPage : ContentPage, IPadHandler, IPadStickHa
         // The persisted roster is cheap and gives the first paint immediately.
         // Initialization only scans on first use and refreshes this view afterwards.
         Reload();
+        OpenNotebook();
         _scene.PrepareWhole = TouchMode.On || IPlatformApplication.Current?.Services.GetService<PKForge.Domain.ISecondaryDisplayHost>()?.IsAvailable == true;
         _ = LoadParkAsync();
         UpdateMusic();

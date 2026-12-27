@@ -880,15 +880,20 @@ public sealed partial class HomePage : ContentPage, ISystemBackHandler
                     new PadOption("Azahar / Lime3DS", IconPath: "azahar"),
                     new PadOption("Citra MMJ", IconPath: "azahar"),
                 },
-                _ => new[] { new PadOption("Eden", IconPath: "eden") },
+                _ => new[]
+                {
+                    new PadOption("Eden", IconPath: "eden"),
+                    new PadOption("Peanuts Native", IconPath: "storage"),
+                },
             };
             var choice = await PadMenu.ShowAsync(_hostGrid, platform, null, options);
             if (choice is null) continue;
             var guidance = choice == "Afterplay"
                 ? "Export the game's own save from Afterplay, not a save state, then choose it. After editing, import it back."
+                : choice == "Peanuts Native" ? $"Save in the game and close it first.\n\nFolder: {AddGamesPage.FolderOf(choice)}"
                 : $"Save in the game and close it first.\n\nFolder: {AddGamesPage.FolderOf(choice)}\n\nAfter editing, start the game normally: loading an old save state would undo your edits.";
             var proceed = await PadMenu.ShowAsync(_hostGrid, $"Link {choice}",
-                guidance + (choice == "Afterplay" ? "" : " If Android hides the folder, export the save and pick it with Single save file."),
+                guidance + (choice is "Afterplay" or "Peanuts Native" ? "" : " If Android hides the folder, export the save and pick it with Single save file."),
                 choice == "Afterplay" ? new PadOption("Choose file", IconPath: "file") : new PadOption("Choose folder", IconPath: "folder"),
                 new PadOption("Back", IconPath: "back"));
             if (proceed == "Choose file") { await LinkFileAsync(); return; }
@@ -902,6 +907,7 @@ public sealed partial class HomePage : ContentPage, ISystemBackHandler
                 case "Azahar / Lime3DS": await _viewModel.AddAzaharCommand.ExecuteAsync(null); break;
                 case "Citra MMJ": await _viewModel.AddCitraMmjCommand.ExecuteAsync(null); break;
                 case "Eden": await _viewModel.AddEdenCommand.ExecuteAsync(null); break;
+                case "Peanuts Native": await _viewModel.AddPeanutsNativeCommand.ExecuteAsync(null); break;
                 case "Dolphin": await _viewModel.AddDolphinCommand.ExecuteAsync(null); break;
                 case "DraStic": await _viewModel.AddDraSticCommand.ExecuteAsync(null); break;
                 case "Pizza Boy A (GBA)": await _viewModel.AddPizzaBoyGbaCommand.ExecuteAsync(null); break;

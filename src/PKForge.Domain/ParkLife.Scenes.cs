@@ -229,7 +229,7 @@ public sealed partial class ParkLife
                 new GoTo(spot), new Muster(troupe), new Act(ParkPose.Idle, 500, 0)
             };
             if (member == lead)
-                steps.Add(new Spotlight(magneton ? "Three Magnemite are forming a Magneton!" : "Three Diglett are pretending to be a Dugtrio!", 3, 15_000, magneton ? "Magneton Assembles" : "Dugtrio?"));
+                steps.Add(new Spotlight(magneton ? "Three Magnemite are forming a Magneton!" : "Three Diglett are pretending to be a Dugtrio!", 3, 15_000, magneton ? "Magneton Assembles" : "Dugtrio?", Scene: magneton ? "magneton" : "dugtrio"));
             if (magneton)
             {
                 steps.AddRange([
@@ -286,7 +286,7 @@ public sealed partial class ParkLife
                 new Label("Off to the family picnic", "Happy"), new GoTo(spot), new Muster(troupe),
                 new Label("Having a picnic with the family", "Happy")
             };
-            if (member == lead) steps.Add(new Spotlight("The Eevee family is having a picnic!", 2, 30_000));
+            if (member == lead) steps.Add(new Spotlight("The Eevee family is having a picnic!", 2, 30_000, Scene: "eevee-picnic"));
             if (member == eevee)
             {
                 for (var k = 1; k < count; k++)
@@ -368,7 +368,7 @@ public sealed partial class ParkLife
         [
             new Label(member == eevee ? "Off to watch the family show off" : "Off to show off for the family", "Excited"),
             new GoTo(places[member]), new Muster(troupe),
-            .. member == lead ? new Step[] { new Spotlight(eevee is not null ? $"The Eevee family is showing {eevee.Resident.Name} what it could become!" : "The Eevee family is showing off!", 2, 25_000) } : [],
+            .. member == lead ? new Step[] { new Spotlight(eevee is not null ? $"The Eevee family is showing {eevee.Resident.Name} what it could become!" : "The Eevee family is showing off!", 2, 25_000, Scene: "eight-ways") } : [],
             new Label(member == eevee ? "Watching the family show off" : "Showing off for the family", "Excited"),
             .. script.For(member)
         ]);
@@ -393,7 +393,7 @@ public sealed partial class ParkLife
         Cast(lead, order, 2, now, (member, i, troupe) =>
         [
             new Label("Off to sleep with the family", "Sleepy"), new GoTo(Place(stage, i)), new Muster(troupe),
-            .. member == lead ? new Step[] { new Spotlight("The Eevee family is curling up together for the night", 1, 30_000) } : [],
+            .. member == lead ? new Step[] { new Spotlight("The Eevee family is curling up together for the night", 1, 30_000, Scene: "curled-up") } : [],
             new Label("Curled up with the family", "Sleepy"), new Act(ParkPose.Idle, 900, Toward(Place(stage, i), stage), ParkEmote.Heart),
             new Act(ParkPose.Sleep, 60_000 + member.Random.Next(30_000), Toward(Place(stage, i), stage), ParkEmote.Sleep),
             new Gain(ParkNeed.Energy, 25), new Gain(ParkNeed.Social, 12),
@@ -491,7 +491,7 @@ public sealed partial class ParkLife
         [
             new Label(InRing(member) ? $"Off to spar with {(member == lead ? rival : lead).Resident.Name}" : "Going to watch the sparring", "Excited"),
             new GoTo(places[member], 1.2f), new Muster(troupe),
-            .. member == lead ? new Step[] { new Spotlight($"{lead.Resident.Name} and {rival.Resident.Name} are sparring{(crowd.Length > 0 ? " in front of a crowd" : "")}!", 2, 25_000) } : [],
+            .. member == lead ? new Step[] { new Spotlight($"{lead.Resident.Name} and {rival.Resident.Name} are sparring{(crowd.Length > 0 ? " in front of a crowd" : "")}!", 2, 25_000, Scene: crowd.Length > 0 ? "sparring" : null) } : [],
             new Label(InRing(member) ? $"Sparring with {(member == lead ? rival : lead).Resident.Name}" : "Cheering at the sparring", "Excited"),
             .. script.For(member)
         ]);
@@ -526,7 +526,7 @@ public sealed partial class ParkLife
         Cast(lead, cast, 2, now, (member, _, troupe) =>
         [
             new Label("Off to train with the others", "Determined"), new GoTo(places[member]), new Muster(troupe),
-            .. member == lead ? new Step[] { new Spotlight("The Hitmons are training together!", 2, 20_000) } : [],
+            .. member == lead ? new Step[] { new Spotlight("The Hitmons are training together!", 2, 20_000, Scene: "dojo") } : [],
             new Label("Training with the Hitmons", "Determined"), .. script.For(member)
         ]);
         return true;
@@ -557,7 +557,7 @@ public sealed partial class ParkLife
         var where = _map.RegionAt(spot.X, spot.Y).Name;
         var at = new ParkPoint(spot.X, spot.Y);
         Add(lead, new Label($"Heading up to {where}", "Determined"), new GoTo(at), new Act(ParkPose.Idle, 1000, spot.Facing),
-            new Label($"Striking a dramatic pose at {where}", "Proud"), new Spotlight($"{name} is striking a dramatic pose at {where}", 1, 15_000), new Act(ParkPose.Pose, 2000, spot.Facing, ParkEmote.Sparkle),
+            new Label($"Striking a dramatic pose at {where}", "Proud"), new Spotlight($"{name} is striking a dramatic pose at {where}", 1, 15_000, Scene: "dramatic-pose"), new Act(ParkPose.Pose, 2000, spot.Facing, ParkEmote.Sparkle),
             new Spark(ParkEffectKind.Gust), new Act(ParkPose.Idle, lead.Random.Next(7000, 12_000), spot.Facing),
             new Spark(ParkEffectKind.Gust), new Act(ParkPose.LookUp, 1800, spot.Facing));
         // Self-aware: now and then the pose ends in a stumble.
@@ -614,7 +614,7 @@ public sealed partial class ParkLife
         Cast(lead, cast, 2, now, (member, i, troupe) =>
         [
             new Label($"Heading up to {where}", "Determined"), new GoTo(places[i]), new Muster(troupe),
-            .. member == lead ? new Step[] { new Spotlight($"{lead.Resident.Name} and {other.Resident.Name} are staring each other down at {where}", 2, 15_000) } : [],
+            .. member == lead ? new Step[] { new Spotlight($"{lead.Resident.Name} and {other.Resident.Name} are staring each other down at {where}", 2, 15_000, Scene: "staring") } : [],
             new Label($"Staring down {(member == lead ? other : lead).Resident.Name}", "Proud"), .. script.For(member)
         ]);
         return true;

@@ -42,7 +42,7 @@ public sealed partial class PokeparkPage
         if (_window is { } left && left != window) { left.Closed(); _scene.Guise = null; }
         _window = mode == ParkMode.Window ? window : null;
         (_mode, _modeAt, _keysAt, _lastInput) = (mode, Clock, Clock, Clock);
-        (_sel, _over, _pressed) = (0, -1, -1);
+        (_sel, _over, _pressed) = (_window?.Opens ?? 0, -1, -1);
     }
 
     private long Clock => _clock.ElapsedMilliseconds;
@@ -542,6 +542,11 @@ public sealed partial class PokeparkPage
         if (_goalShown is { } goal && now - goal.At > 3200) _goalShown = null;
         StepPlaying(now);
         _window?.Step(now);
+        if (_rankDue is { } due && _mode == ParkMode.Explore && !_menuOpen && !_asleep && _words is null && _lesson is null)
+        {
+            _rankDue = null;
+            Go(ParkMode.Window, new RankWindow(this, due.From, due.To));
+        }
         // Something happens out of sight and nobody is at the pad: the camera goes and looks.
         if (_mode == ParkMode.Explore && NoteLive && !_menuOpen && !_asleep && _touches.Count == 0 && _words is null && _lesson is null
             && now - _lastInput > 4500 && now - _notes[0].At > (_notes[0].Big ? BandStays : 0) + 2600 && _aim != _notes[0].What.ActorId)
@@ -589,14 +594,14 @@ public sealed partial class PokeparkPage
             var room = width - left - right;
             _edge = left;
             var map = _thumbs && _mode == ParkMode.Map && !bare;
-            if (map) _scene.Pass(width, height, now);
+            if (map || !bare && _window?.Covers == true) _scene.Pass(width, height, now);
             else _scene.Draw(canvas, width, height, now);
             canvas.Save();
             canvas.Translate(left, 0);
             try
             {
                 if (map) PaintMap(canvas, room, height, right, now);
-                if (!_menuOpen) _window?.Backdrop(canvas, room, height);
+                if (!_menuOpen && !_asleep) _window?.Backdrop(canvas, room, height);
                 if (_thumbs) { PaintThumbs(canvas, room, height, now); CarryOnPlates(canvas, left, room, right); return; }
                 _pen.Begin(canvas, room, height, now);
                 try { if (_asleep) DrawAsleep(); else if (!_menuOpen) DrawHud(); }
@@ -678,6 +683,8 @@ public sealed partial class PokeparkPage
 
     private void DrawTells()
     {
+        // A photo has the whole screen while it develops.
+        if (_window is PrintWindow) { if (_goalShown is { } waiting) _goalShown = waiting with { At = _pen.Now }; return; }
         if (_thumbs && (_window is not null || _mode is ParkMode.Park or ParkMode.Map or ParkMode.About)) { ThumbTells(); return; }
         var y = _pen.H - (_thumbs ? 44 : 68);
         if (_goalShown is { } g)
@@ -863,7 +870,34 @@ public sealed partial class PokeparkPage
     // ── Words, gauges rising, things thrown ────────────────────────────────
 
     private SKImage? Portrait(string? id, string emotion) =>
-        id is not null && LookOf(id) is { } look && _walking.GetPortrait(look.Species, look.Form, look.Shiny, emotion) is { } face ? SpriteImages.Of(face) : null;
+        id is not null && LookOf(id) is { } look ? Portrait(look.Species, look.Form, look.Shiny, emotion) : null;
+
+    /// <summary>Its portrait; while there is none, the picture it has in the boxes, in a portrait's square.</summary>
+    private SKImage? Portrait(int species, int form, bool shiny, string emotion)
+    {
+        if (_walking.GetPortrait(species, form, shiny, emotion) is { } face) return SpriteImages.Of(face);
+        if (_sprites.GetSprite(species, form, shiny) is not { } still) { _sprites.Warm(species, form, shiny, AssetsLoaded); return null; }
+        return SpriteImages.Of(_faces.GetValue(still, Squared));
+    }
+
+    private readonly System.Runtime.CompilerServices.ConditionalWeakTable<SKBitmap, SKBitmap> _faces = [];
+
+    private SKBitmap Squared(SKBitmap still)
+    {
+        const int side = 40;
+        var (picture, drawn) = _scene.Standing(still);
+        var k = Math.Min(1, side / Math.Max(drawn.Width, drawn.Height));
+        var (wide, high) = (MathF.Round(drawn.Width * k), MathF.Round(drawn.Height * k));
+        var square = new SKBitmap(new SKImageInfo(side, side, SKColorType.Rgba8888, SKAlphaType.Premul));
+        using var canvas = new SKCanvas(square);
+        canvas.Clear(SKColors.Transparent);
+        using var image = SKImage.FromBitmap(picture);
+        canvas.DrawImage(image, drawn, SKRect.Create(MathF.Floor((side - wide) / 2), MathF.Floor((side - high) / 2), wide, high),
+            k < 1 ? new SKSamplingOptions(SKCubicResampler.Mitchell) : SKSamplingOptions.Default);
+        canvas.Flush();
+        square.SetImmutable();
+        return square;
+    }
 
     private static readonly SKColor Paper = SKColors.White, PaperInk = new(14, 24, 64), PaperSoft = new(40, 74, 152);
 

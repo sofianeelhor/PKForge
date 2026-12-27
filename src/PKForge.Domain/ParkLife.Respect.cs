@@ -106,7 +106,7 @@ public sealed partial class ParkLife
         script.Then(lead, new Gain(ParkNeed.Social, 10), new Gain(ParkNeed.Fun, 8), new Journal(journal, great.Resident.Id, ParkSocialEventKind.Bond));
         Cast(lead, cast, 2, now, (member, _, troupe) => member == lead
             ? [new Label($"Wandering over to {them}", "Curious"), new GoTo(spot, .8f), new Muster(troupe),
-               new Spotlight($"{me} walked right up to {them}!", 2, 20_000), new Label($"Staring at {them}", "Curious"), .. script.For(member)]
+               new Spotlight($"{me} walked right up to {them}!", 2, 20_000, Scene: "too-close"), new Label($"Staring at {them}", "Curious"), .. script.For(member)]
             : [new Label($"{me} is coming over", "Calm"), new Muster(troupe), new Face(lead.Resident.Id), new Label($"Being stared at by {me}", "Calm"), .. script.For(member)]);
         // Everyone close enough to see it stops and holds its breath.
         foreach (var onlooker in _actors.Values.Where(o => o != lead && o != great && Free(o) && InAwe(o, great) &&

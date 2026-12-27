@@ -1,11 +1,13 @@
 using Android.Content;
 using Android.OS;
+using Android.Provider;
 using PKForge.Domain;
+using PKForge.Infrastructure;
 
 namespace PKForge.App;
 
 /// <summary>Reads and writes save documents exclusively through Android's Storage Access Framework.</summary>
-public sealed class AndroidSafFileAccess : ISaveFileAccess
+public sealed class AndroidSafFileAccess(IWatchedRootStore roots) : ISaveFileAccess
 {
     private static ContentResolver Resolver => Platform.AppContext.ContentResolver
         ?? throw new InvalidOperationException("Android ContentResolver is unavailable.");
@@ -61,6 +63,94 @@ public sealed class AndroidSafFileAccess : ISaveFileAccess
             }
         }
         return ValueTask.CompletedTask;
+    }
+
+    /// <summary>
+    /// Only a save found through a Peanuts Native link is checked: the lock its running game holds and
+    /// its recovery journal, both beside the save folder.
+    /// </summary>
+    public ValueTask<string?> WhyWriteIsUnsafeAsync(string documentId, CancellationToken cancellationToken = default)
+        => new(Task.Run(() =>
+        {
+            var uri = Parse(documentId);
+            if (uri.PathSegments?.FirstOrDefault() != "tree" || !IsPeanutsTree(uri)) return null;
+            // "primary:Peanuts/Sword/main": the save folder is Sword, its journal is beside it in Peanuts.
+            var saveFolder = ParentOf(DocumentsContract.GetDocumentId(uri));
+            if (saveFolder is null || NamesIn(uri, ParentOf(saveFolder)) is not { } siblings)
+                return "Peanuts Native's save folder could not be checked. Link it again in PKForge.";
+            if (siblings.Any(name => name.Equals(PeanutsSaveLayout.LockFile(ThreeDsSaveLayout.LastSegment(saveFolder)), StringComparison.OrdinalIgnoreCase))
+                && IsLocked(DocumentsContract.BuildDocumentUriUsingTree(uri, PeanutsSaveLayout.LockFile(saveFolder))))
+                return "The game is running in Peanuts Native. Stop it there, then open this save again.";
+            if (PeanutsSaveLayout.HasPendingJournal(ThreeDsSaveLayout.LastSegment(saveFolder), siblings))
+                return "Peanuts Native has not finished its last save. Start the game there, stop it, then open this save again.";
+            return null;
+        }, cancellationToken));
+
+    /// <summary>
+    /// True when another app holds the file's lock. Not every storage passes locks on: false then says
+    /// nothing, and the question asked when the save is opened is what is left.
+    /// </summary>
+    private static bool IsLocked(Android.Net.Uri? uri)
+    {
+        if (uri is null) return false;
+        try
+        {
+            using var descriptor = Resolver.OpenFileDescriptor(uri, "rw");
+            if (descriptor is null) return false;
+            using var stream = new Java.IO.FileOutputStream(descriptor.FileDescriptor);
+            using var held = stream.Channel?.TryLock();
+            held?.Release();
+            return held is null;
+        }
+        catch (Exception error) when (error is Java.Lang.Exception or IOException)
+        {
+            return false;
+        }
+    }
+
+    private bool IsPeanutsTree(Android.Net.Uri uri)
+    {
+        var tree = DocumentsContract.GetTreeDocumentId(uri);
+        return roots.GetRoots().Any(root => root.Kind == EmulatorKind.PeanutsNative
+            && Android.Net.Uri.Parse(root.TreeId) is { } linked
+            && linked.Authority == uri.Authority
+            && DocumentsContract.GetTreeDocumentId(linked) == tree);
+    }
+
+    /// <summary>The folder of a path-like document id ("primary:a/b" → "primary:a" → "primary:"), or null at the top.</summary>
+    private static string? ParentOf(string? documentId)
+    {
+        if (documentId is null) return null;
+        var slash = documentId.LastIndexOf('/');
+        if (slash > 0) return documentId[..slash];
+        var colon = documentId.IndexOf(':');
+        return colon > 0 && colon < documentId.Length - 1 ? documentId[..(colon + 1)] : null;
+    }
+
+    /// <summary>The names in a folder of the grant, or null when it cannot be listed.</summary>
+    private static List<string>? NamesIn(Android.Net.Uri tree, string? folder)
+    {
+        if (folder is null || DocumentsContract.BuildChildDocumentsUriUsingTree(tree, folder) is not { } children) return null;
+        try
+        {
+            var cursor = Resolver.Query(children, [DocumentsContract.Document.ColumnDisplayName], null, null, null);
+            if (cursor is null) return null;
+            try
+            {
+                var names = new List<string>();
+                while (cursor.MoveToNext())
+                    if (cursor.GetString(0) is { } name) names.Add(name);
+                return names;
+            }
+            finally
+            {
+                ContentCursors.Release(cursor);
+            }
+        }
+        catch (Exception error) when (error is Java.Lang.Exception or IOException)
+        {
+            return null;
+        }
     }
 
     public static void PersistPermission(Android.Net.Uri uri, Intent intent)

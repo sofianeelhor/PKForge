@@ -89,7 +89,7 @@ public sealed partial class ParkLife
                 if (_actors.TryGetValue(jab.VictimId, out var victim) && !victim.Indoors)
                 {
                     Burst(ParkEffectKind.Poison, victim);
-                    Highlight(actor, $"{actor.Resident.Name} Poison-jabbed {victim.Resident.Name}!", 2, 15_000);
+                    Highlight(actor, $"{actor.Resident.Name} Poison-jabbed {victim.Resident.Name}!", 2, 15_000, scene: "jab");
                     Interrupt(victim);
                     Add(victim, new Label($"Poison-jabbed by {actor.Resident.Name}", "Embarrassed"), new Act(ParkPose.Hurt, 700, Emote: ParkEmote.Exclaim),
                         new Act(ParkPose.Tumble, 1400, Emote: ParkEmote.Sweat), new Label($"Being dragged off by {actor.Resident.Name}", "Embarrassed"),
@@ -112,7 +112,7 @@ public sealed partial class ParkLife
             case Doodle doodle:
                 var marked = Near(actor, doodle.Radius).Where(o => o.IsAsleep && !o.Indoors).ToArray();
                 foreach (var sleeper in marked) sleeper.DoodledUntil = now + 15 * 60_000;
-                if (marked.Length > 0) Highlight(actor, $"{actor.Resident.Name} is drawing on sleeping faces!", 2, 20_000);
+                if (marked.Length > 0) Highlight(actor, $"{actor.Resident.Name} is drawing on sleeping faces!", 2, 20_000, scene: "drawing");
                 if (marked.Length > 0)
                     _moments.Add(new ParkMoment(ParkSocialEventKind.Conflict, actor.Resident.Id, marked[0].Resident.Id,
                         $"{actor.Resident.Name} drew all over {Names(marked)}'s {(marked.Length == 1 ? "face" : "faces")} while they slept through its song. They have no idea yet."));
@@ -190,7 +190,7 @@ public sealed partial class ParkLife
                 ?
                 [
                     new Label($"Swimming over to {them}", "Friendly"), new GoTo(pickup, .9f), new Muster(troupe), new Carry(passenger.Resident.Id),
-                    new Spotlight(little ? $"{them} is riding across the water on {me}'s leaf!" : $"{me} is ferrying {them} across the water!", 3, 45_000),
+                    new Spotlight(little ? $"{them} is riding across the water on {me}'s leaf!" : $"{me} is ferrying {them} across the water!", 3, 45_000, Scene: "crossing"),
                     new Act(ParkPose.Float, 1200, Emote: ParkEmote.Note), new Label($"Carrying {them} across the water", "Happy"),
                     new GoTo(dropoff, little ? .5f : .7f), new Unload(passenger.Resident.Id, new(to.Shore.X, to.Shore.Y), line),
                     new Tally($"ferry:{ferry.Resident.Id}:{passenger.Resident.Id}", passenger.Resident.Id),
@@ -217,7 +217,7 @@ public sealed partial class ParkLife
         var land = new ParkPoint(shore.X, shore.Y);
         psyduck.RescueShore = land;
         Add(psyduck, new Label("Wading into the water", "Curious"), new GoTo(land), new GoTo(water, .6f),
-            new Act(ParkPose.Float, 1000), new Label("Forgot it cannot swim", "Scared"), new Spotlight($"{name} forgot it can't swim! Talk to it to pull it out", 3, 25_000, "Overboard!"),
+            new Act(ParkPose.Float, 1000), new Label("Forgot it cannot swim", "Scared"), new Spotlight($"{name} forgot it can't swim! Talk to it to pull it out", 3, 25_000, "Overboard!", Scene: "overboard"),
             new Act(ParkPose.Hurt, 800, Emote: ParkEmote.Exclaim), new Spark(ParkEffectKind.Splash), new Act(ParkPose.Cringe, 900, Emote: ParkEmote.Sweat),
             new Spark(ParkEffectKind.Splash));
         // A swimmer that swims to it (a flyer would just fly, which is no rescue).
@@ -304,7 +304,7 @@ public sealed partial class ParkLife
         string name = diglett.Resident.Name, them = sleeper.Resident.Name;
         sleeper.PartnerId = diglett.Resident.Id; diglett.PartnerId = sleeper.Resident.Id;
         Add(diglett, new Label("Tunneling along underground", "Mischievous"), new GoTo(spot, .8f), new Face(sleeper.Resident.Id),
-            new Spark(ParkEffectKind.Dirt), new Spotlight($"{name} popped up under {them}'s nap!", 1, 12_000), new Act(ParkPose.Hop, 900, Emote: ParkEmote.Note),
+            new Spark(ParkEffectKind.Dirt), new Spotlight($"{name} popped up under {them}'s nap!", 1, 12_000, Scene: "wake-up-dig"), new Act(ParkPose.Hop, 900, Emote: ParkEmote.Note),
             new Engage(sleeper.Resident.Id, [new Act(ParkPose.Wake, 900, Emote: ParkEmote.Exclaim), new Label($"Woken by {name} popping up", "Grumpy"),
                 new Face(diglett.Resident.Id), new Act(ParkPose.Idle, 1800, Emote: ParkEmote.Anger)]),
             new Act(ParkPose.Idle, 1200, Emote: ParkEmote.Sweat),
@@ -323,7 +323,7 @@ public sealed partial class ParkLife
         if (host is null || Beside(gengar, host) is not { } spot) return false;
         string name = gengar.Resident.Name, them = host.Resident.Name;
         Add(gengar, new Label($"Slipping into {them}'s shadow", "Mischievous"), new GoTo(spot, .8f), new Spark(ParkEffectKind.Ghost),
-            new Mount(host.Resident.Id, 0, 1, 0, Hidden: true), new Spotlight($"{name} is hiding in {them}'s shadow", 1, 30_000), new Label($"Hiding in {them}'s shadow", "Mischievous"), new Act(ParkPose.Idle, gengar.Random.Next(20_000, 40_000)),
+            new Mount(host.Resident.Id, 0, 1, 0, Hidden: true), new Spotlight($"{name} is hiding in {them}'s shadow", 1, 30_000, Scene: "shadow"), new Label($"Hiding in {them}'s shadow", "Mischievous"), new Act(ParkPose.Idle, gengar.Random.Next(20_000, 40_000)),
             new GetOff(new(host.X + 14, host.Y)), new Spark(ParkEffectKind.Scare), new Act(ParkPose.Hop, 1500, Emote: ParkEmote.Note),
             new Journal($"{name} spent a while hiding in {them}'s shadow. {them} kept shivering and could not work out why.", host.Resident.Id, ParkSocialEventKind.Play));
         return true;

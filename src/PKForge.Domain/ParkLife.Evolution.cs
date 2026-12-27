@@ -66,6 +66,7 @@ public sealed partial class ParkLife
             stops ? $"{name} stopped evolving" : $"{name} evolved into {into.Name}!")
         {
             Cast = [actor.Resident.Id],
+            Scene = stops ? "not-today" : "growing-up",
             EvolvesInto = into.Species,
             EvolvesIntoName = into.Name,
             StopsEvolving = stops,

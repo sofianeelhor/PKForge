@@ -56,6 +56,12 @@ ALIASES = {
     (718, "10%-C"): "10",
     (774, "C-Red"): "Red", (774, "C-Orange"): "Orange", (774, "C-Yellow"): "Yellow", (774, "C-Green"): "Green",
     (774, "C-Blue"): "Blue", (774, "C-Indigo"): "Indigo", (774, "C-Violet"): "Violet",
+    (925, "Family of Three"): "Three",
+    (649, "Water"): "Douse", (649, "Electric"): "Shock", (649, "Fire"): "Burn", (649, "Ice"): "Chill",
+    # As it stands outside battle; the base sprite is its battle look.
+    (716, ""): "Neutral",
+    # The only Ting-Lu drawn so far: to remove once the base sprite walks.
+    (1003, ""): "Temp",
 }
 
 # Forms that PMDCollab draws as the species' base sprite (its 0000 folder).
@@ -73,11 +79,18 @@ BASE = {
 # Species whose form names in BASE would be wrong outside them (Genesect's drives, Rockruff's
 # Dusk, Xerneas' Active): BASE applies to these names only for these species.
 BASE_ONLY = {"Water": {649}, "Electric": {649}, "Fire": {649}, "Ice": {649}, "Dusk": {744}, "Active": {716},
-             "Starter": {133}, "Legend": {493}, "Large": {20, 105, 735, 738, 743, 752, 754, 758, 777, 778, 784},
+             "Starter": {25, 133}, "Legend": {493}, "Large": {20, 105, 735, 738, 743, 752, 754, 758, 777, 778, 784},
              "Sandy": {414}, "Trash": {414}, "Lord": {900}, "Sprinting": {1007}, "Swimming": {1007}, "Gliding": {1007}, "Drive": {1008}, "Aquatic": {1008}, "Glide": {1008}}
 # Female forms PKHeX counts as forms: PMDCollab keeps them as the female of the base sprite.
 FEMALE = {(678, "F"), (876, "F"), (902, "F"), (916, "F")}
 PATTERNED = {664, 665}
+# Battle Bond Greninja, which PKHeX names after Ash's: it only looks like Ash's in battle.
+SAME_LOOK = {(658, 1)}
+
+
+def drawn_at(group):
+    """It walks: all the park needs. The tracker calls a sprite complete only once every animation is there."""
+    return "Walk" in group.get("sprite_files", {})
 
 
 def norm(name):
@@ -86,7 +99,7 @@ def norm(name):
 
 
 def is_base(species, form, name):
-    if form == 0 or species in PATTERNED:
+    if form == 0 or species in PATTERNED or (species, form) in SAME_LOOK:
         return True
     return name in BASE and species in BASE_ONLY.get(name, {species})
 
@@ -113,7 +126,7 @@ def main():
             continue
         groups = entry.get("subgroups", {})
         wanted = ALIASES.get((species, name), name)
-        folder = next((k for k, g in groups.items() if k != "0000" and norm(g["name"]) == norm(wanted)), None)
+        folder = None if (species, form) in SAME_LOOK else next((k for k, g in groups.items() if k != "0000" and norm(g["name"]) == norm(wanted)), None)
         female = (species, name) in FEMALE
         if folder is None and (female or is_base(species, form, name)):
             folder = "0000"
@@ -121,12 +134,12 @@ def main():
             unmatched.append(f"{species}-{form} {entry['name']} {name!r}")
             continue
         group = groups.get(folder, {})
-        drawn = (entry if folder == "0000" else group).get("sprite_complete", 0) >= 1
-        shiny = group.get("subgroups", {}).get("0001", {}).get("sprite_complete", 0) >= 1
+        drawn = drawn_at(entry if folder == "0000" else group)
+        shiny = drawn_at(group.get("subgroups", {}).get("0001", {}))
         if female:
             # sprite/<species>/0000/<shiny 0000|0001>/0002
-            drawn = group.get("subgroups", {}).get("0000", {}).get("subgroups", {}).get("0002", {}).get("sprite_complete", 0) >= 1
-            shiny = group.get("subgroups", {}).get("0001", {}).get("subgroups", {}).get("0002", {}).get("sprite_complete", 0) >= 1
+            drawn = drawn_at(group.get("subgroups", {}).get("0000", {}).get("subgroups", {}).get("0002", {}))
+            shiny = drawn_at(group.get("subgroups", {}).get("0001", {}).get("subgroups", {}).get("0002", {}))
         if not drawn:
             continue
         rows.append((species, form, folder, 1 | (2 if shiny else 0) | (4 if female else 0)))

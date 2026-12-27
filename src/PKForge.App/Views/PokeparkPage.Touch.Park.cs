@@ -381,6 +381,7 @@ public sealed partial class PokeparkPage
             _pen.A = 1;
             _pen.Cloth.Detailed(print, x + wide / 2, y + high / 2, wide, g, true);
         }
+        else if (BestShot() is { } shot) DrawJudged(shot);
         else _pen.Air(frame.Left + 12, frame.Bottom - 16, _scene.Region.Name);
         for (var i = 0; i < 2; i++)
         {
@@ -528,7 +529,7 @@ public sealed partial class PokeparkPage
         "Feed it" => "Drag a berry onto it. Its nature decides which one it likes, and Picnic feeds everyone at once.",
         "Look around" => "One finger moves the park, two fingers zoom. The map takes you anywhere.",
         "Go where it happens" => "When something happens, it waits on the edge: tap it to go there. Do nothing for a while and the camera goes by itself.",
-        "Take a photo" => "Photo lines it up, then take it. The pictures are in Park, Today, Photo album.",
+        "Take a photo" => "Photo lines it up, then take it. The pictures are in Park, Today: special scenes fill the Notebook too.",
         "Know it" => "About says everything about it and its friends. Talk, Snack and Relax raise your bond a little each day, up to five hearts.",
         "They need you" => "A Snorlax asleep in the way: tap it and play the Poké Flute. A Psyduck in trouble in the water: pull it out.",
         "Every day" => "Park, Today gives three things to do. Do all three to find something rare.",

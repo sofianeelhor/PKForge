@@ -26,6 +26,11 @@ public enum EmulatorKind
     MyOldBoy = 12,
     /// <summary>PokeDaisy (mGBA and melonDS front end): standard .sav/.srm saves in the folder chosen at its setup.</summary>
     PokeDaisy = 13,
+    /// <summary>
+    /// Peanuts Native (dev.nxnative.android.peanuts): Switch games rebuilt to run natively. Its default save
+    /// folder is in Android/data, out of reach; since 0.2.1 the player can pick one for every game on shared storage.
+    /// </summary>
+    PeanutsNative = 14,
 }
 
 /// <summary>A persistable SAF folder grant, opaque to the domain layer.</summary>
@@ -50,7 +55,7 @@ public sealed record PickedFolder(string TreeId, string DisplayName)
 
 /// <summary>
 /// A save file discovered inside a granted emulator folder. <see cref="RequiresExtraCare"/>
-/// flags NAND/SD-structured saves (Azahar/Citra MMJ/Eden) whose in-place writes are the delicate path.
+/// flags console-storage saves (Azahar/Citra MMJ/Eden/Peanuts Native) whose in-place writes are the delicate path.
 /// </summary>
 public sealed record DetectedSave(
     string DocumentId,

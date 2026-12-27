@@ -78,7 +78,7 @@ public sealed partial class PokeparkPage
     {
         public override void DrawTouch()
         {
-            var face = P._walking.GetPortrait(_caught.Species, 0, _caught.Shiny, "Joyous") is { } p ? SpriteImages.Of(p) : null;
+            var face = P.Portrait(_caught.Species, 0, _caught.Shiny, "Joyous");
             if (_done is { } done)
             {
                 if (done.Length == 0) return;

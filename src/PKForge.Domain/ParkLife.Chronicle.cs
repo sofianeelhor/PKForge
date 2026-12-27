@@ -67,7 +67,7 @@ public sealed partial class ParkLife
                     _ => null
                 };
                 if (line is not null) _moments.Add(new ParkMoment(ParkSocialEventKind.Rest, actor.Resident.Id, "", line));
-                if (Chronicle.Dam == DamFull) Highlight(actor, $"{name} finished its dam!", 3, 60_000, "The Great Dam");
+                if (Chronicle.Dam == DamFull) Highlight(actor, $"{name} finished its dam!", 3, 60_000, "The Great Dam", scene: "great-dam");
                 return true;
         }
         return false;
@@ -108,7 +108,7 @@ public sealed partial class ParkLife
         actor.PartnerId = trollId; troll.PartnerId = actor.Resident.Id;
         Add(troll, new Act(ParkPose.Idle, 20_000), new Release());
         Add(actor, new Label($"Getting its own back on {them}", "Mischievous"), new GoTo(spot, 1.2f), new Face(trollId),
-            new Spotlight($"{me} is getting its own back on {them}!", 2, 15_000), new Act(ParkPose.Attack, 700), new Spark(ParkEffectKind.Scare),
+            new Spotlight($"{me} is getting its own back on {them}!", 2, 15_000, Scene: "getting-even"), new Act(ParkPose.Attack, 700), new Spark(ParkEffectKind.Scare),
             new Engage(trollId, [new Act(ParkPose.Trip, 1100, Emote: ParkEmote.Exclaim), new Label($"Tripped by {me}, for once", "Embarrassed"),
                 new Act(ParkPose.Idle, 1500, Emote: ParkEmote.Sweat)]),
             new Act(ParkPose.Hop, 1400, Emote: ParkEmote.Note),
@@ -121,8 +121,16 @@ public sealed partial class ParkLife
 
     private bool PlanDamWork(ParkActor bidoof)
     {
-        if (Chronicle.Dam >= DamFull || DamSpot is not { } dam || Wet) return false;
+        if (DamSpot is not { } dam || Wet) return false;
         var random = bidoof.Random;
+        if (Chronicle.Dam >= DamFull)
+        {
+            // Finished, it still needs admiring now and then.
+            if (random.Next(4) != 0 || !bidoof.Navigator.Connected(new(bidoof.X, bidoof.Y), new(dam.X, dam.Y))) return false;
+            Add(bidoof, new Label("Admiring its dam", "Joyful"), new GoTo(new(dam.X - 10, dam.Y)), new Spotlight($"{bidoof.Resident.Name} is admiring its dam.", 1, 20_000, Scene: "great-dam"),
+                new Act(ParkPose.Pose, 5000, dam.Facing, ParkEmote.Sparkle), new Act(ParkPose.Idle, 10_000, dam.Facing));
+            return true;
+        }
         if (Spot(bidoof, ParkSpotKind.Nap) is not { } trees || !bidoof.Navigator.Connected(new(bidoof.X, bidoof.Y), new(dam.X, dam.Y))) return false;
         Add(bidoof, new Label("Fetching a stick", "Determined"), new GoTo(new(trees.X, trees.Y)), new Act(ParkPose.Pull, 1600), new Spark(ParkEffectKind.Rustle),
             new Label("Carrying a stick to its dam", "Determined"), new GoTo(new(dam.X - 10, dam.Y), .8f), new Act(ParkPose.Pull, 1400, dam.Facing),

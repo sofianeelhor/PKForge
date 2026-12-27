@@ -133,6 +133,13 @@ public interface ISaveFileAccess
     /// <exception cref="SaveWriteInterruptedException">It stopped once the file was open for writing: the file may be cut.
     /// Any other failure left the file alone.</exception>
     ValueTask WriteAtomicallyAsync(string documentId, ReadOnlyMemory<byte> bytes, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Why the app that owns this save would undo a write made now, as a sentence for the player;
+    /// null when nothing stands in the way.
+    /// </summary>
+    ValueTask<string?> WhyWriteIsUnsafeAsync(string documentId, CancellationToken cancellationToken = default)
+        => ValueTask.FromResult<string?>(null);
 }
 
 /// <summary>Selects a document through the host platform without exposing platform types.</summary>

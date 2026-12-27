@@ -220,7 +220,7 @@ public sealed partial class PokeparkPage
         private readonly Dictionary<string, SKImage> _whole = [], _thumbs = [];
         private readonly HashSet<string> _reading = [];
         private List<ParkAlbumStore.Photo> _photos;
-        private bool _asking, _closed, _sharing;
+        private bool _asking, _closed;
         private long _slideAt = -10_000;
         private int _slideWay = 1, _was;
 
@@ -290,7 +290,7 @@ public sealed partial class PokeparkPage
             if (button == PadButton.B)
             {
                 if (_asking) _asking = false;
-                else P.OpenPark(PageToday, P.Goals().Goals.Count + 1);
+                else P.OpenPark(PageToday, P.Goals().Goals.Count + 2);
                 return;
             }
             if (_photos.Count == 0) return;
@@ -306,28 +306,7 @@ public sealed partial class PokeparkPage
             }
         }
 
-        // A copy with a readable name goes to Android's share sheet, its caption as the message.
-        private void Share()
-        {
-            if (_sharing) return;
-            _sharing = true;
-            var photo = _photos[Sel];
-            MainThread.BeginInvokeOnMainThread(async () =>
-            {
-                try
-                {
-                    var copy = Path.Combine(FileSystem.CacheDirectory, $"Poképark {photo.TakenAt:yyyy-MM-dd HH-mm-ss}.jpg");
-                    File.Copy(photo.Path, copy, overwrite: true);
-                    await Microsoft.Maui.ApplicationModel.DataTransfer.Share.Default.RequestAsync(new ShareFileRequest { Title = photo.Caption, File = new ShareFile(copy, "image/jpeg") });
-                }
-                catch (Exception error) when (error is not OutOfMemoryException)
-                {
-                    AppLog.Warn("album", $"Sharing a photo: {error.Message}");
-                    P.Failed(error);
-                }
-                finally { _sharing = false; }
-            });
-        }
+        private void Share() => P.SharePhoto(_photos[Sel].Path, _photos[Sel].Caption, _photos[Sel].TakenAt);
 
         private int First(int fit) => Math.Clamp(Sel - fit / 2, 0, Math.Max(0, _photos.Count - fit));
         private static int Fit(float wide) => Math.Max(1, (int)((wide - 40) / (Small + 9)));
@@ -460,7 +439,7 @@ public sealed partial class PokeparkPage
 
         public override void Press(PadButton button, int way)
         {
-            if (button == PadButton.B) { P.OpenPark(PageToday, P.Goals().Goals.Count + 2); return; }
+            if (button == PadButton.B) { P.OpenPark(PageToday, P.Goals().Goals.Count + 3); return; }
             if (button is PadButton.L or PadButton.R && _keepsakes.Length > 0) { (_shelf, Sel, _since) = (!_shelf, 0, Clock); return; }
             if (_shelf) { if (way is 0 or 2) Sel = Math.Clamp(Sel + (way == 2 ? 1 : -1), 0, _keepsakes.Length - 1); return; }
             if (way is 0 or 2)
@@ -637,15 +616,10 @@ public sealed partial class PokeparkPage
 
         private void Invite(ParkPokemon mon)
         {
-            var parts = mon.Id.Split(':');
-            var sent = parts is ["bank", var guid, ..] && Guid.TryParse(guid, out var id) ? P._park.AddBankVisitors([id])
-                : parts is ["save", _, var box, var slot, ..] && int.TryParse(box, out var b) && int.TryParse(slot, out var s) ? P._park.AddSaveVisitors([(b, s)]) : null;
-            if (sent is null) return;
-            if (sent.Joined.Count == 0) { P.Refuse(sent.Message); return; }
+            if (P.Welcome(mon) is not { } id) return;
             _joined = (mon.Name, Clock);
-            P.Reload();
             _here.UnionWith(Living());
-            P.Aim(sent.Joined[0].Id, false);
+            P.Aim(id, false);
         }
 
         public override void Draw()
@@ -866,7 +840,7 @@ public sealed partial class PokeparkPage
         new("Play", "Six games. Whether it plays depends on its temperament and your bond.", ParkMode.Games, 5400, (p, t) => p._sel = (int)(t / 900 % 6), (900, "▼"), (1800, "▼"), (2700, "▼"), (3600, "▼"), (4500, "▼")),
         new("Look around", "Left stick or a finger moves the park, right stick or a pinch zooms. L and R go to the next place, ◀ ▶ to the next Pokémon.", ParkMode.Explore, 5600, null, (900, KeyLr), (3000, KeyLr)),
         new("Go where it happens", "When something happens, it waits on the edge: X goes there. Leave the pad alone and the camera goes by itself.", ParkMode.Explore, 5200, null, (2200, KeyX)),
-        new("Take a photo", "X lines it up, A takes it. The photos are in +, Today, Photo album.", ParkMode.Photo, 4600, null, (400, KeyX), (2300, KeyA)),
+        new("Take a photo", "X lines it up, A takes it. The photos are in +, Today: special scenes fill the Notebook too.", ParkMode.Photo, 4600, null, (400, KeyX), (2300, KeyA)),
         new("Call it over", "Hold your finger on the grass. The Pokémon you picked comes if it trusts you.", ParkMode.Explore, 4200,
             (p, t) => { if (p.Aimed is { } a && t is > 1000 and < 1040) p._called = (new ParkPoint(a.X + 44, a.Y + 6), p.Clock); }),
         new("Know it", "X opens everything about it and its friends. Talk, Snack and Relax raise your bond a little each day, up to five hearts.", ParkMode.About, 5200, null, (300, KeyX)),
@@ -887,7 +861,7 @@ public sealed partial class PokeparkPage
 
         public override void Press(PadButton button, int way)
         {
-            if (button == PadButton.B) P.OpenPark(PageMore, 2);
+            if (button == PadButton.B) P.OpenPark(PageMore, 3);
             else if (way is 0 or 2) Sel = (Sel + (way == 2 ? 1 : Lessons.Length - 1)) % Lessons.Length;
             else if (button == PadButton.A) P.Teach(Sel);
         }
@@ -980,7 +954,7 @@ public sealed partial class PokeparkPage
 
     private sealed partial class CreditsWindow : ParkWindow
     {
-        private readonly bool _menu;
+        private readonly bool _menu, _statueMenu;
         private IReadOnlyList<ParkCreditsPaint.Section> _sections = [];
         private float _roll;
         private long _last;
@@ -988,8 +962,9 @@ public sealed partial class PokeparkPage
 
         /// <param name="page">The park.</param>
         /// <param name="menu">Opened from the menu, where B goes back; otherwise from the statue itself.</param>
-        public CreditsWindow(PokeparkPage page, bool menu) : base(page)
+        public CreditsWindow(PokeparkPage page, bool menu, bool statueMenu = false) : base(page)
         {
+            _statueMenu = statueMenu;
             _menu = menu;
             Look(545, 872, 6);
             Later(page.CreditsAsync, made => _sections = made);
@@ -1001,7 +976,7 @@ public sealed partial class PokeparkPage
 
         public override void Press(PadButton button, int way)
         {
-            if (button is PadButton.A or PadButton.B) { if (_menu) P.OpenPark(PageMore, 3); else P.LeavePark(); }
+            if (button is PadButton.A or PadButton.B) { if (_menu) P.OpenPark(PageMore, 4); else P.Go(ParkMode.Window, new StatueWindow(P, _statueMenu)); }
             else if (way is 0 or 2) (_roll, _held) = (Math.Max(0, _roll + (way == 2 ? 40 : -40)), true);
         }
 

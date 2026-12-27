@@ -43,6 +43,7 @@ internal static class InstalledEmulators
         new("Azahar", "3DS", EmulatorKind.Azahar, "its user folder", "org.azahar_emu.azahar", "io.github.lime3ds.android"),
         new("Citra MMJ", "3DS", EmulatorKind.CitraMmj, "the citra-emu folder", "org.citra.emu"),
         new("Eden", "Switch", EmulatorKind.Eden, "its files folder", "dev.eden.eden_emulator"),
+        new("Peanuts Native", "Switch", EmulatorKind.PeanutsNative, "the saves folder you set in its Library", "dev.nxnative.android.peanuts"),
         new("PokeDaisy", "GB, GBC, GBA, DS", EmulatorKind.PokeDaisy, "its saves folder"),
         new("Afterplay", "GB, GBC, GBA, DS", null, null, "io.afterplay.app"),
     ];

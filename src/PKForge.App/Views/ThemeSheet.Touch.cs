@@ -27,8 +27,9 @@ internal sealed class ThemeSheet : TouchOverlay
     private void End(ColorTheme? chosen)
     {
         if (Closed) return;
-        Close();
+        // Told before the sheet goes: closing answers "nothing" for whoever only left.
         _result.TrySetResult(chosen);
+        Close();
     }
 
     protected override void Close()
