@@ -18,7 +18,7 @@ Built on [PKHeX.Core](https://github.com/kwsch/PKHeX) with the
 legalizing a Pokémon works fully offline, on device.
 
 <p align="center">
-  <img src="docs/screenshots/dual-screen.png" alt="A box on the main screen, the Pokémon inspector on the second screen" width="100%" />
+  <img src="docs/screenshots/dual-screen.png" alt="A box and its Pokémon on the main screen, the details on the second screen" width="100%" />
 </p>
 
 Every screen, every emulator and every feature is explained with screenshots in the
@@ -59,6 +59,7 @@ Not affiliated with Nintendo, Game Freak, or The Pokémon Company.
   card, and manage trainer profiles.
 - **RNG tools.** Inspect PID, IVs, and nature, and reroll a nature while keeping
   shininess.
+- **Compare.** Put two Pokémon face to face: IVs, EVs, stats, moves and origin.
 - **Batch edit.** The organizer handles multi-select operations: copy, move, duplicate,
   delete, release, and send to the Bank or Poképark in bulk.
 - **Breed and hatch.** The egg factory and Day Care / Nursery tools generate eggs and
@@ -67,9 +68,12 @@ Not affiliated with Nintendo, Game Freak, or The Pokémon Company.
   what is missing. The National Pokédex gathers what all your games have seen and caught.
 - **Play with your Pokémon.** The Poképark is a living world where up to 30 of your
   Pokémon live by their tempers, friendships and rivalries, act out scenes together and
-  have rare events. Feed them, play with them, take photos. The Nuzlocke report tracks
-  first encounters and dupes per route, and the encounter browser shows every way to
-  catch a species in each game.
+  have rare events. Feed them, play with them, take photos.
+- **The park notebook.** 56 scenes to catch on camera, with a hint for the ones you haven't
+  seen. Each photo earns up to four stars, and the statue in the park goes from copper to
+  crystal as you fill the pages.
+- **Nuzlocke and encounters.** The Nuzlocke report tracks first encounters and dupes per
+  route, and How to get shows every way to catch a species in each game.
 - **Pokéwalker.** Take a Poképark resident on walks counted by your phone's step
   counter, with the Poké Radar, Dowsing, catches and HeartGold / SoulSilver sync.
 - **Battle tools.** Matchups, tiers, a team check, speed tiers and common sets.
@@ -117,22 +121,32 @@ Not affiliated with Nintendo, Game Freak, or The Pokémon Company.
 
 <p align="center">
   <img src="docs/screenshots/home.png" alt="Home" width="49%" />
-  <img src="docs/screenshots/editor.png" alt="Editor" width="49%" />
-</p>
-
-<p align="center">
   <img src="docs/screenshots/bank.png" alt="Bank" width="49%" />
-  <img src="docs/screenshots/living-dex.png" alt="Living Dex" width="49%" />
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/mystery-gift.png" alt="Mystery Gift" width="49%" />
-  <img src="docs/screenshots/bag.png" alt="Bag" width="49%" />
+  <img src="docs/screenshots/transfer.png" alt="Transfer preview" width="49%" />
+  <img src="docs/screenshots/editor.png" alt="Editing stats" width="49%" />
 </p>
 
 <p align="center">
   <img src="docs/screenshots/pokepark.png" alt="Poképark" width="49%" />
-  <img src="docs/screenshots/pokewalker.png" alt="Pokéwalker" width="49%" />
+  <img src="docs/screenshots/notebook.png" alt="Park notebook" width="49%" />
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/museum.png" alt="Hall of Fame" width="49%" />
+  <img src="docs/screenshots/compare.png" alt="Comparing two Pokémon" width="49%" />
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/mystery-gift.png" alt="Mystery Gift" width="49%" />
+  <img src="docs/screenshots/living-dex.png" alt="Living Dex" width="49%" />
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/generate.png" alt="A Pokémon being made" width="49%" />
+  <img src="docs/screenshots/autopilot.png" alt="Living Dex Autopilot" width="49%" />
 </p>
 
 <p align="center">
@@ -141,28 +155,30 @@ Not affiliated with Nintendo, Game Freak, or The Pokémon Company.
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/museum.png" alt="Hall of Fame museum" width="49%" />
-  <img src="docs/screenshots/rng.png" alt="RNG tools" width="49%" />
+  <img src="docs/screenshots/bag.png" alt="Bag" width="49%" />
+  <img src="docs/screenshots/trainer-card.png" alt="Trainer card" width="49%" />
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/trainer-card.png" alt="Trainer card" width="49%" />
-  <img src="docs/screenshots/showdown-qr.png" alt="Showdown QR" width="49%" />
+  <img src="docs/screenshots/park-photo.png" alt="Taking a photo in the park" width="49%" />
+  <img src="docs/screenshots/pokewalker.png" alt="Pokéwalker" width="49%" />
 </p>
 
 <p align="center">
   <img src="docs/screenshots/nuzlocke.png" alt="Nuzlocke report" width="49%" />
-  <img src="docs/screenshots/encounters.png" alt="Encounter browser" width="49%" />
+  <img src="docs/screenshots/encounters.png" alt="How to get" width="49%" />
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/generate.png" alt="Generate a Pokémon" width="49%" />
-  <img src="docs/screenshots/transfer.png" alt="Transfer preview" width="49%" />
+  <img src="docs/screenshots/restore-points.png" alt="Restore points" width="49%" />
+  <img src="docs/screenshots/setup.png" alt="Linking emulators in the setup" width="49%" />
 </p>
 
+By touch, on a phone:
+
 <p align="center">
-  <img src="docs/screenshots/autopilot.png" alt="Living Dex Autopilot" width="49%" />
-  <img src="docs/screenshots/link.png" alt="Linking an emulator" width="49%" />
+  <img src="docs/screenshots/phone-box.png" alt="A box on a phone" width="49%" />
+  <img src="docs/screenshots/phone-bank.png" alt="The Bank on a phone" width="49%" />
 </p>
 
 ## Supported games
