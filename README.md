@@ -140,6 +140,10 @@ Not affiliated with Nintendo, Game Freak, or The Pokémon Company.
 </p>
 
 <p align="center">
+  <img src="docs/screenshots/evolve.png" alt="Eevee and its eight evolutions, compared on the second screen" width="98%" />
+</p>
+
+<p align="center">
   <img src="docs/screenshots/mystery-gift.png" alt="Mystery Gift" width="49%" />
   <img src="docs/screenshots/living-dex.png" alt="Living Dex" width="49%" />
 </p>
